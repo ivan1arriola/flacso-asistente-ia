@@ -1,0 +1,37 @@
+services:
+  # PostgreSQL local para probar como en producción: docker compose --profile db up -d db
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: asistente
+      POSTGRES_PASSWORD: asistente
+      POSTGRES_DB: asistente
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U asistente"]
+      interval: 5s
+      retries: 10
+    profiles: ["db"]
+
+  # Consola interactiva: docker compose run --rm consola
+  # Con la base: DATABASE_URL=postgresql+asyncpg://asistente:asistente@db:5432/asistente
+  consola:
+    build: .
+    env_file: .env
+    stdin_open: true
+    tty: true
+    profiles: ["consola"]
+
+  # Pruebas: docker compose run --rm tests
+  tests:
+    build: .
+    profiles: ["tests"]
+    user: root
+    working_dir: /app
+    volumes:
+      - ./tests:/app/tests:ro
+    entrypoint: ["sh", "-c", "pip install --quiet '.[dev]' && pytest -q"]
+
+volumes:
+  pgdata:
