@@ -48,3 +48,11 @@ class Message:
 class LLMReply:
     text: str = ""
     tool_calls: tuple[ToolCall, ...] = ()
+
+
+class ProveedorNoDisponible(Exception):
+    """Fallo transitorio del proveedor (sin cuota, sobrecarga, timeout).
+
+    Cada cliente traduce sus errores de este tipo; el resto (pedido inválido, clave
+    incorrecta) se propaga tal cual porque un respaldo no lo arregla.
+    """

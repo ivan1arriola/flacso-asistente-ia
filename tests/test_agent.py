@@ -5,6 +5,10 @@ from pydantic import BaseModel
 
 from asistente.application.agent import FALLBACK_REPLY, Agent
 from asistente.application.guardrails import Limits, trim_history
+from asistente.application.intenciones import ClasificadorIntencion
+from asistente.application.proceso_precios import ProcesoPreciosFlow
+from asistente.application.use_cases.consultas import RegistrarConsultaPrecios
+from asistente.infrastructure.wordpress.consultas import SimuladorRegistroConsultas
 from asistente.application.llm import LLMReply, Message, ToolCall, ToolSpec
 from asistente.application.messages import IncomingMessage
 from asistente.application.ports import SessionStore
@@ -14,15 +18,27 @@ from asistente.infrastructure.gemini.client import _to_content, _to_reply
 from asistente.infrastructure.storage.memory import InMemorySessionStore
 
 
+def _clasifica(intencion: str) -> LLMReply:
+    return LLMReply(tool_calls=(ToolCall("clasificar_intencion", {"intencion": intencion}),))
+
+
 class FakeLLM:
-    """Responde con una lista fija de LLMReply y recuerda lo que recibió."""
+    """Responde con una lista fija de LLMReply y recuerda lo que recibió.
+
+    Cada mensaje del usuario empieza con una clasificación de intención: los tests
+    la anteponen con `_clasifica(...)`.
+    """
 
     def __init__(self, replies: list[LLMReply]) -> None:
         self._replies = iter(replies)
         self.seen: list[list[Message]] = []
 
     async def generate(
-        self, history: list[Message], system_prompt: str, tools: list[ToolSpec]
+        self,
+        history: list[Message],
+        system_prompt: str,
+        tools: list[ToolSpec],
+        forzar_herramienta: str | None = None,
     ) -> LLMReply:
         self.seen.append(list(history))
         return next(self._replies)
@@ -41,7 +57,13 @@ class EcoTool(Tool):
 
 def _agent(llm: Any, store: SessionStore | None = None) -> Agent:
     return Agent(
-        llm, ToolRegistry([EcoTool()]), store or InMemorySessionStore(), "prompt", Limits()
+        llm,
+        ToolRegistry([EcoTool()]),
+        store or InMemorySessionStore(),
+        "prompt",
+        Limits(),
+        clasificador=ClasificadorIntencion(llm),
+        precios=ProcesoPreciosFlow(llm, RegistrarConsultaPrecios(SimuladorRegistroConsultas())),
     )
 
 
@@ -50,25 +72,27 @@ def _msg(text: str) -> IncomingMessage:
 
 
 async def test_respuesta_directa():
-    agent = _agent(FakeLLM([LLMReply(text="Hola")]))
+    agent = _agent(FakeLLM([_clasifica("saludo"), LLMReply(text="Hola")]))
     assert await agent.reply(_msg("hola")) == "Hola"
 
 
 async def test_ejecuta_herramienta_y_devuelve_el_resultado_al_modelo():
     llm = FakeLLM(
         [
+            _clasifica("eventos"),
             LLMReply(tool_calls=(ToolCall("eco", {"valor": "x"}, "1"),)),
             LLMReply(text="Listo"),
         ]
     )
-    assert await _agent(llm).reply(_msg("dale")) == "Listo"
-    roles = [m.role for m in llm.seen[1]]
-    assert roles == ["user", "assistant", "tool"]
-    assert llm.seen[1][2].tool_results[0].data == {"valor": "x"}
+    agent = _agent(llm)
+    assert await agent.reply(_msg("dale")) == "Listo"
+    resultado = llm.seen[2][2].tool_results[0].data
+    assert "error" in resultado  # fuera de las herramientas de la intención
 
 
 async def test_respuesta_vacia_usa_fallback():
-    assert await _agent(FakeLLM([LLMReply()])).reply(_msg("hola")) == FALLBACK_REPLY
+    llm = FakeLLM([_clasifica("saludo"), LLMReply()])
+    assert await _agent(llm).reply(_msg("hola")) == FALLBACK_REPLY
 
 
 def test_trim_history_no_empieza_con_resultado_de_herramienta():
@@ -114,10 +138,16 @@ async def test_mensajes_concurrentes_mismo_usuario_no_se_pisan():
             self.turn = 0
 
         async def generate(
-            self, history: list[Message], system_prompt: str, tools: list[ToolSpec]
+            self,
+            history: list[Message],
+            system_prompt: str,
+            tools: list[ToolSpec],
+            forzar_herramienta: str | None = None,
         ) -> LLMReply:
-            self.turn += 1
             await asyncio.sleep(0.02)
+            if forzar_herramienta:
+                return _clasifica("saludo")
+            self.turn += 1
             return LLMReply(text=f"Respuesta {self.turn}")
 
     store = InMemorySessionStore()
@@ -140,8 +170,14 @@ async def test_mensajes_distintos_usuarios_se_procesan_en_paralelo():
 
     class EventLLM:
         async def generate(
-            self, history: list[Message], system_prompt: str, tools: list[ToolSpec]
+            self,
+            history: list[Message],
+            system_prompt: str,
+            tools: list[ToolSpec],
+            forzar_herramienta: str | None = None,
         ) -> LLMReply:
+            if forzar_herramienta:
+                return _clasifica("saludo")
             user = history[-1].text
             order.append(f"start_{user}")
             if user == "user1":
@@ -210,3 +246,23 @@ async def test_keyed_lock_limpieza_y_cancelacion():
 
     assert "k2" not in locks._locks
     assert "k2" not in locks._counts
+
+
+def test_gemini_devuelve_el_id_de_la_llamada_en_la_respuesta_de_herramienta():
+    from asistente.application.llm import ToolResult
+
+    content = _to_content(
+        Message(role="tool", tool_results=(ToolResult("eco", {"valor": "x"}, "call-7"),))
+    )
+    respuesta = content.parts[0].function_response
+    assert (respuesta.name, respuesta.id, respuesta.response) == ("eco", "call-7", {"valor": "x"})
+
+
+def test_gemini_valida_el_nivel_de_razonamiento():
+    import pytest
+
+    from asistente.infrastructure.gemini.client import GeminiClient
+
+    GeminiClient("clave", "modelo", "minimal")
+    with pytest.raises(ValueError):
+        GeminiClient("clave", "modelo", "enorme")

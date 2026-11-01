@@ -1,15 +1,19 @@
+from datetime import date
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from asistente.application.respuesta import Opcion
 from asistente.application.tools.base import Resultado, Tool
 from asistente.application.use_cases.programas import (
+    BuscarConvocatorias,
     BuscarProgramas,
     FichaPrograma,
     ObtenerPrograma,
 )
 from asistente.domain.conversacion import BusquedaRealizada, Foco, ProgramaConsultado
-from asistente.domain.programas import Categoria, Cohorte, Oferta
+from asistente.domain.reglas import EstadoInscripcion
+from asistente.domain.programas import TIPOS, TIPOS_SINGULAR, Categoria, Cohorte, Oferta
 
 _MAX_TEXTO = 1200
 
@@ -18,45 +22,159 @@ def _recortar(texto: str) -> str:
     return texto if len(texto) <= _MAX_TEXTO else texto[:_MAX_TEXTO].rstrip() + "…"
 
 
+def _pedir_info(nombre: str) -> str:
+    return f"Quiero más información de «{nombre}»"
+
+
 def _iso(fecha) -> str | None:
     return fecha.isoformat() if fecha else None
+
+
+_TIPO = Literal["maestria", "diploma", "diplomado", "especializacion", "seminario", "cualquiera"]
+_AYUDA_TIPO = (
+    "Pasá 'tipo' solo si la persona lo dijo; si no, 'cualquiera' (no lo adivines): "
+    "la herramienta le pregunta qué tipo busca."
+)
+_MAX_LISTA = 10
+
+
+def _tipo(valor: str) -> str | None:
+    return None if valor == "cualquiera" else valor
+
+
+def _preguntar_tipo(conteo: dict[str, int], acotada: bool) -> Resultado:
+    """Hay más de un tipo: no se listan programas, se pregunta cuál le interesa.
+
+    Así nunca se mezclan seminarios con maestrías, diplomas o diplomados.
+    """
+    ordenados = {t: conteo[t] for t in TIPOS if t in conteo}
+    opciones = tuple(
+        Opcion(f"{TIPOS[t]} ({n})", f"Me interesan los {TIPOS[t].lower()}", corto=TIPOS[t])
+        for t, n in ordenados.items()
+    )
+    return Resultado(
+        {
+            "necesita_elegir_tipo": True,
+            "cantidad_por_tipo": ordenados,
+            "instruccion": (
+                "No listes programas. Preguntá en una línea qué tipo de propuesta le interesa; "
+                "las opciones se muestran como botones, no las repitas."
+            ),
+        },
+        (BusquedaRealizada(sum(ordenados.values())),),
+        opciones,
+        respuesta_directa=(
+            "Encontramos propuestas de más de un tipo. ¿Cuál le interesa?"
+            if acotada
+            else "¿Qué tipo de propuesta le interesa?"
+        ),
+    )
+
+
+def _conteo(tipos: list[str]) -> dict[str, int]:
+    conteo: dict[str, int] = {}
+    for t in tipos:
+        conteo[t] = conteo.get(t, 0) + 1
+    return conteo
 
 
 class BuscarProgramasTool(Tool):
     name = "buscar_programas"
     description = (
-        "Busca posgrados (doctorados, maestrías, especializaciones, diplomados, diplomas) "
-        "y seminarios publicados de FLACSO Uruguay por nombre o tema. Devuelve id, "
-        "categoría, tipo y enlace. Sin 'consulta' lista el catálogo."
+        "Busca maestrías, diplomas, diplomados, especializaciones y seminarios publicados de "
+        "FLACSO Uruguay por nombre o tema. Devuelve id, categoría y tipo (el enlace se da en "
+        "la ficha). Si hay más de un tipo, devuelve 'necesita_elegir_tipo' en lugar de la "
+        "lista. " + _AYUDA_TIPO
     )
 
     class Input(BaseModel):
-        consulta: str = Field(default="", description="Nombre o tema, p. ej. 'género' o 'maestría'.")
-        categoria: Literal["oferta", "seminario", "cualquiera"] = Field(
-            default="cualquiera", description="'oferta' = posgrados; 'seminario' = seminarios."
-        )
+        consulta: str = Field(default="", description="Nombre o tema, p. ej. 'género'.")
+        tipo: _TIPO = "cualquiera"
 
     def __init__(self, caso_de_uso: BuscarProgramas) -> None:
         self._buscar = caso_de_uso
 
     async def run(self, args: Input) -> Resultado:
-        categoria = None if args.categoria == "cualquiera" else Categoria(args.categoria)
-        encontrados = await self._buscar.ejecutar(args.consulta, categoria)
+        encontrados = await self._buscar.ejecutar(args.consulta, None, _tipo(args.tipo))
+        conteo = _conteo([p.tipo for p in encontrados])
+        if args.tipo == "cualquiera" and len(conteo) > 1:
+            return _preguntar_tipo(conteo, acotada=bool(args.consulta.strip()))
+        mostrados = encontrados[:_MAX_LISTA]
         return Resultado(
             {
                 "total": len(encontrados),
+                "hay_mas_que_los_mostrados": len(encontrados) > len(mostrados),
+                "resultados": [
+                    {"id": p.id, "titulo": p.nombre, "tipo": p.tipo, "categoria": p.categoria.value}
+                    for p in mostrados
+                ],
+                "nota": "Se muestran como lista debajo: no los enumeres en el texto.",
+            },
+            (BusquedaRealizada(len(encontrados)),),
+            tuple(
+                Opcion(p.nombre, _pedir_info(p.nombre), detalle=TIPOS_SINGULAR.get(p.tipo, p.tipo))
+                for p in mostrados
+            ),
+        )
+
+
+class BuscarConvocatoriasTool(Tool):
+    name = "buscar_convocatorias"
+    description = (
+        "Lista las cohortes y ediciones que EMPIEZAN en un período, ordenadas por fecha. "
+        "Úsala para preguntas por fechas o meses («qué abre en noviembre»). Sin fechas, lista "
+        "desde hoy. Si hay más de un tipo, devuelve 'necesita_elegir_tipo' en lugar de la "
+        "lista. " + _AYUDA_TIPO
+    )
+
+    class Input(BaseModel):
+        desde: str = Field(default="", description="Primer día del período, AAAA-MM-DD.")
+        hasta: str = Field(default="", description="Último día del período, AAAA-MM-DD.")
+        tipo: _TIPO = "cualquiera"
+
+    def __init__(self, caso_de_uso: BuscarConvocatorias) -> None:
+        self._buscar = caso_de_uso
+
+    async def run(self, args: Input) -> Resultado:
+        try:
+            desde = date.fromisoformat(args.desde) if args.desde else None
+            hasta = date.fromisoformat(args.hasta) if args.hasta else None
+        except ValueError:
+            return Resultado({"error": "Las fechas deben tener el formato AAAA-MM-DD."})
+        encontradas = await self._buscar.ejecutar(desde, hasta, None, _tipo(args.tipo))
+        conteo = _conteo([p.tipo for p, _ in encontradas])
+        if args.tipo == "cualquiera" and len(conteo) > 1:
+            return _preguntar_tipo(conteo, acotada=False)
+        mostradas = encontradas[:_MAX_LISTA]
+        return Resultado(
+            {
+                "total": len(encontradas),
+                "hay_mas_que_las_mostradas": len(encontradas) > len(mostradas),
                 "resultados": [
                     {
                         "id": p.id,
                         "titulo": p.nombre,
                         "tipo": p.tipo,
                         "categoria": p.categoria.value,
-                        "enlace": p.url,
+                        "convocatoria": c.nombre,
+                        "estado": c.estado,
+                        "inicio": _iso(c.fecha_inicio),
+                        "fin": _iso(c.fecha_fin),
+                        "modalidad": c.modalidad,
                     }
-                    for p in encontrados
+                    for p, c in mostradas
                 ],
+                "nota": "Se muestran como lista debajo: no los enumeres en el texto.",
             },
-            (BusquedaRealizada(len(encontrados)),),
+            (BusquedaRealizada(len(encontradas)),),
+            tuple(
+                Opcion(
+                    p.nombre,
+                    _pedir_info(p.nombre),
+                    detalle=f"Empieza el {c.fecha_inicio:%d/%m/%Y}",
+                )
+                for p, c in mostradas
+            ),
         )
 
 
@@ -80,8 +198,31 @@ class ObtenerProgramaTool(Tool):
         if ficha is None:
             return Resultado({"error": "No existe un programa publicado con ese id."})
         programa = ficha.programa
-        foco = Foco(Categoria(args.categoria), programa.id, programa.nombre)
-        return Resultado(self._serializar(ficha), (ProgramaConsultado(foco),))
+        foco = Foco(
+            Categoria(args.categoria),
+            programa.id,
+            programa.nombre,
+            programa.url,
+            ficha.inscripcion is EstadoInscripcion.ABIERTA,
+        )
+        return Resultado(
+            self._serializar(ficha),
+            (ProgramaConsultado(foco),),
+            self._opciones(ficha),
+        )
+
+    @staticmethod
+    def _opciones(ficha: FichaPrograma) -> tuple[Opcion, ...]:
+        p, c = ficha.programa, ficha.convocatoria
+        opciones = []
+        if p.url:
+            opciones.append(Opcion("Ver programa", url=p.url))
+        if c is not None and c.preinscripcion_abierta and c.preinscripcion_url:
+            opciones.append(Opcion("Preinscribirme", url=c.preinscripcion_url))
+        opciones.append(
+            Opcion("Recibir valores", "Quiero recibir los valores de este programa por correo")
+        )
+        return tuple(opciones)
 
     @staticmethod
     def _serializar(ficha: FichaPrograma) -> dict[str, Any]:

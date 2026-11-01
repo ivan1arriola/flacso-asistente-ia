@@ -12,3 +12,4 @@ class IncomingMessage:
     @property
     def session_key(self) -> str:
         return f"{self.channel}:{self.user_id}"
+

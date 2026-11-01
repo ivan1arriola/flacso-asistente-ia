@@ -30,11 +30,22 @@ interfaces/ → application/ → domain/        infrastructure/ implementa los p
    Gemini guarda ahí la firma de razonamiento (`thought_signature`, base64) y exige
    recibirla de vuelta.
 3. Las herramientas son **solo lectura** y nunca lanzan: `ToolRegistry.execute` devuelve un
-   error que el modelo explica.
+   error que el modelo explica. La única escritura del bot (registrar la consulta de precios)
+   **no es una herramienta**: la dispara el código (`RegistrarConsultaPrecios`) después de que
+   la persona confirma, nunca el modelo por su cuenta.
 4. Una herramienta es un adaptador fino: valida con Pydantic, llama a un caso de uso,
    serializa, y puede emitir eventos que mueven la máquina de estados.
 5. Los textos de WordPress se limpian con `infrastructure/wordpress/texto.py` antes de llegar
    al modelo.
+6. Las intenciones son un conjunto **cerrado** (`domain/intenciones.py`). Cada turno la IA elige
+   una (`ClasificadorIntencion`, herramienta forzada) y solo puede usar las herramientas que esa
+   intención habilita (`RUTAS`). Para sumar una intención: agregarla al enum, a `_DESCRIPCIONES`
+   y a `RUTAS`.
+7. Los precios **nunca** se informan en el chat: se envían por correo. El proceso (`PRECIOS`) pide
+   nombre, apellido, correo, país, profesión y nivel académico (los campos del formulario web
+   «Más información»), resume, pide confirmación y registra la consulta en el puente
+   `POST /flacso/v1/chatbot/consultas` del plugin; el correo lo manda Mautic desde el plugin.
+   Los datos personales no quedan en el historial (se redactan) ni en los logs.
 
 ## Cómo correr
 
@@ -44,7 +55,7 @@ Python ≥ 3.12 (probado con 3.14). Docker disponible.
 python -m venv .venv
 .venv\Scripts\activate
 pip install -e ".[dev]"
-pytest -q                 # 10 tests, sin red
+pytest -q                 # 109 tests, sin red
 asistente-consola         # requiere GEMINI_API_KEY en .env
 ```
 
@@ -54,7 +65,9 @@ Con Docker: `docker compose run --rm consola`. PostgreSQL local:
 
 Configuración en `.env` (ver `.env.example`; **nunca commitear `.env`**): `GEMINI_API_KEY`,
 `GEMINI_MODEL`, `DATABASE_URL` (vacío = memoria), `WORDPRESS_BASE_URL`, `TIMEZONE`,
-`INSCRIPCIONES_EMAIL`, `MAX_TOOL_ROUNDS`, `HISTORY_MAX_MESSAGES`.
+`INSCRIPCIONES_EMAIL`, `MAX_TOOL_ROUNDS`, `HISTORY_MAX_MESSAGES`, `FLACSO_INQUIRIES_TOKEN`
+(mismo valor que `FLACSO_METABOT_INQUIRY_TOKEN` en `wp-config.php`; **vacío = modo prueba**: el
+proceso de precios muestra lo que registraría pero no registra ni envía nada).
 
 ## Fuentes de datos (WordPress, solo GET, sin autenticación)
 
@@ -68,12 +81,58 @@ Configuración en `.env` (ver `.env.example`; **nunca commitear `.env`**): `GEMI
 
 ## Estado actual
 
-- Chat de punta a punta verificado por consola con `gemini-3.6-flash` y `gemini-3.5-flash`: búsqueda de
-  programas, ficha con estado de inscripción, `/estado`, eventos. 10 tests pasan.
-- **Modelo:** `gemini-2.5-flash` ya no está disponible para cuentas nuevas. El
-  predeterminado es `gemini-3.5-flash` (8-13 s por consulta con herramientas). Al probar,
-  `gemini-3.8-flash` se colgaba por sobrecarga y `gemini-3.6-flash` tardó hasta 80 s o dio 504:
-  la latencia de Gemini varía mucho, conviene medirla antes de fijar un modelo.
+- Chat de punta a punta verificado por consola con `gemini-3.5-flash-lite`, `gemini-3.6-flash` y `gemini-3.5-flash`: búsqueda de
+  programas, ficha con estado de inscripción, `/estado`, eventos. Tests pasando sin red.
+- **Modelo:** El predeterminado es `gemini-3.5-flash-lite` con `GEMINI_THINKING_LEVEL=minimal`
+  (1-2 s por consulta con herramientas, el más económico y con menor latencia). Como respaldo
+  se usa `gemini-3.5-flash` (`GEMINI_FALLBACK_MODEL`). `gemini-3.8-flash` se colgaba por sobrecarga
+  y `gemini-3.6-flash` tardó hasta 80 s o dio 504.
+- **Intenciones y precios:** cada mensaje cuesta una llamada de clasificación más las de
+  respuesta (3 o más), y los turnos del proceso de precios agregan una de interpretación. Con el
+  plan gratuito (20 pedidos por día por modelo en las pruebas) se agota enseguida. Probado con
+  Gemini real: la clasificación con herramienta forzada anda; el proceso completo se verificó con
+  tests con modelo guionado, no con Gemini de punta a punta. El puente del plugin
+  (`class-flacso-chatbot-inquiry-api.php`) se extendió con el canal `consola` y los campos país,
+  profesión y nivel académico; hay que **desplegarlo** y configurar el token antes del registro real.
+- **Ahorro de pedidos:** los mensajes que son solo un saludo, agradecimiento o despedida
+  (`application/heuristicas.py`) se resuelven sin consultar al modelo para clasificar. Cualquier
+  otra palabra manda el mensaje al clasificador.
+- **Respaldo de proveedor:** con `GEMINI_FALLBACK_MODEL`, `LLMConRespaldo` conmuta ante
+  `ProveedorNoDisponible` (429, 5xx, timeout) y deja descansar al principal 60 s. **Sin verificar
+  con la API real:** si Gemini rechaza las firmas de razonamiento de un modelo cuando las recibe
+  otro, la conmutación a mitad de un turno con herramientas fallaría.
+- **Listas y botones (Strategy por canal):** `Agent.responder` devuelve una `Respuesta` neutral
+  (texto + `Opcion`es, `application/respuesta.py`) sin límites de ningún medio; `Agent.reply`
+  devuelve solo el texto. Cada canal tiene una estrategia (`Presentador`, en
+  `application/presentacion.py`) que la convierte en los mensajes que ese medio admite
+  (`MensajeTexto`, `MensajeRespuestasRapidas`, `MensajeBotones`, `MensajeLista`) y degrada lo que no
+  soporta: sin botones de enlace la URL pasa al texto, sin botones las opciones se escriben debajo.
+  Los límites viven en `Capacidades` (largo del mensaje, cantidad y largo de botones, carrusel). Para
+  un canal nuevo: declarar sus `Capacidades` y registrar su presentador en `PRESENTADORES`; el
+  transporte solo traduce esos mensajes a su formato (consola hoy, API de Meta después) y no decide
+  nada. Las opciones las generan las herramientas (`Resultado.opciones`, con datos reales) y el
+  proceso de precios; elegir una equivale a escribir su `valor`. La consola simula un DM de Instagram;
+  `asistente-consola --como instagram|messenger|texto` simula otro medio. Los límites de Instagram y
+  Messenger (botones de 20 caracteres, carrusel de 10, plantilla de 3 botones) están tomados de la
+  documentación de Meta que se conocía al escribirlos: **verificarlos contra la actual** al construir
+  el adaptador.
+- **Carta con UTM:** al registrar la consulta de precios, si el programa es una **oferta** con
+  inscripción **abierta**, el chat muestra además el enlace a su carta (`<url>/carta`, como arma el
+  plugin) con `utm_source=<canal>&utm_medium=dm&utm_campaign=asistente_ia&utm_content=carta`
+  (`carta_con_utm`, en `domain/consulta_precios.py`). Lo agrega el código al final del texto y como
+  botón «Ver carta»; el modelo no escribe la URL. Seminarios y ofertas cerradas no la llevan. La
+  convención UTM es del asistente (el plugin no define una): confirmarla con quien lee las métricas.
+- **Tipo antes de listar:** `buscar_programas` y `buscar_convocatorias` no mezclan tipos. Si la
+  persona no dijo si busca maestrías, diplomas, diplomados, especializaciones o seminarios (los
+  tipos del catálogo, `TIPOS` en `domain/programas.py`) y hay resultados de más de uno, la
+  herramienta devuelve `necesita_elegir_tipo` con la cantidad por tipo y las opciones para elegir,
+  en lugar de la lista. Con un solo tipo lista hasta 10, con título y fecha o tipo, sin enlaces
+  (el enlace llega con la ficha). Lo hace el código, no el prompt.
+- **Mensajes directos:** el bot está pensado para DM de Instagram y Messenger: texto plano
+  (`a_texto_plano` quita el Markdown aunque el modelo lo use) y tope por mensaje
+  (`dividir_mensajes`, con el tope de cada canal en su `Capacidades`). La consola simula un DM de hasta 1000 caracteres.
+  Pendiente para el canal real: responder 200 al webhook y procesar aparte, agrupar mensajes
+  seguidos de la misma persona y respetar la ventana de 24 h de Meta.
 - **Resiliencia:** el cliente de Gemini tiene tiempo máximo de 25 s por pedido y 3 intentos
   para 429 y 503 (`_TIMEOUT_MS` y `HttpRetryOptions` en `gemini/client.py`).
 - **Plan gratuito:** 5 pedidos/min por modelo. Cada mensaje del usuario gasta 2 o más
@@ -93,8 +152,7 @@ Configuración en `.env` (ver `.env.example`; **nunca commitear `.env`**): `GEMI
    crece.
 5. **Verificar** los campos de `/flacso/v1/cohortes` y `/ediciones` contra el sitio (la
    regla de inscripción depende de `estado`, `estado_publicacion` y `preinscripcion`).
-6. Definir `INSCRIPCIONES_EMAIL` en `.env`: sin él, la derivación no tiene correo general.
-7. Sumar tests de herramientas y repositorios (hoy: agente con `FakeLLM`, mapeo de Gemini y
+6. Sumar tests de herramientas y repositorios (hoy: agente con `FakeLLM`, mapeo de Gemini y
    el store SQL con SQLite).
 
 ## Cómo agregar cosas

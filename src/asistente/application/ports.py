@@ -27,4 +27,8 @@ class LLMClient(Protocol):
         history: list[Message],
         system_prompt: str,
         tools: list[ToolSpec],
-    ) -> LLMReply: ...
+        forzar_herramienta: str | None = None,
+    ) -> LLMReply:
+        """Con `forzar_herramienta` el modelo debe responder llamando a esa herramienta
+        (así se obtienen datos estructurados, no texto libre)."""
+        ...

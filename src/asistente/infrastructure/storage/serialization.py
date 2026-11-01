@@ -1,24 +1,58 @@
-"""Sesion <-> dict JSON. Versionado para poder migrar el formato guardado."""
+"""Sesion <-> dict JSON. Versionado para poder migrar el formato guardado.
 
+v2 agrega `estado.precios` (proceso «pedir precios»); `desde_dict` sigue leyendo v1.
+"""
+
+from dataclasses import asdict
 from typing import Any
 
 from asistente.application.llm import Message, ToolCall, ToolResult
 from asistente.application.ports import Sesion
-from asistente.domain.conversacion import EstadoConversacion, Etapa, Foco
-from asistente.domain.programas import Categoria
+from asistente.domain.consulta_precios import DatosContacto, EtapaPrecios, ProcesoPrecios
+from asistente.domain.conversacion import EstadoConversacion, Etapa
+from asistente.domain.programas import Categoria, Foco
 
-VERSION = 1
+VERSION = 2
+
+
+def _foco_a_dict(foco: Foco | None) -> dict[str, Any] | None:
+    if foco is None:
+        return None
+    return {
+        "categoria": foco.categoria.value,
+        "id": foco.id,
+        "nombre": foco.nombre,
+        "url": foco.url,
+        "inscripcion_abierta": foco.inscripcion_abierta,
+    }
+
+
+def _foco_desde_dict(data: dict[str, Any] | None) -> Foco | None:
+    if not data:
+        return None
+    return Foco(
+        Categoria(data["categoria"]),
+        data["id"],
+        data["nombre"],
+        data.get("url", ""),  # formatos anteriores no los guardaban
+        data.get("inscripcion_abierta", False),
+    )
 
 
 def a_dict(sesion: Sesion) -> dict[str, Any]:
-    foco = sesion.estado.foco
+    precios = sesion.estado.precios
     return {
         "v": VERSION,
         "estado": {
             "etapa": sesion.estado.etapa.value,
-            "foco": (
-                {"categoria": foco.categoria.value, "id": foco.id, "nombre": foco.nombre}
-                if foco
+            "foco": _foco_a_dict(sesion.estado.foco),
+            "precios": (
+                {
+                    "etapa": precios.etapa.value,
+                    "datos": asdict(precios.datos),
+                    "programa": _foco_a_dict(precios.programa),
+                }
+                if precios
                 else None
             ),
         },
@@ -41,10 +75,19 @@ def a_dict(sesion: Sesion) -> dict[str, Any]:
 
 
 def desde_dict(data: dict[str, Any]) -> Sesion:
-    foco = data["estado"]["foco"]
+    precios = data["estado"].get("precios")
     estado = EstadoConversacion(
         etapa=Etapa(data["estado"]["etapa"]),
-        foco=Foco(Categoria(foco["categoria"]), foco["id"], foco["nombre"]) if foco else None,
+        foco=_foco_desde_dict(data["estado"]["foco"]),
+        precios=(
+            ProcesoPrecios(
+                EtapaPrecios(precios["etapa"]),
+                DatosContacto(**precios["datos"]),
+                _foco_desde_dict(precios["programa"]),
+            )
+            if precios
+            else None
+        ),
     )
     history = [
         Message(

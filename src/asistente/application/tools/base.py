@@ -5,6 +5,7 @@ from typing import Any, ClassVar
 from pydantic import BaseModel
 
 from asistente.application.llm import ToolSpec
+from asistente.application.respuesta import Opcion
 from asistente.domain.conversacion import EventoConversacion
 
 
@@ -15,6 +16,10 @@ class Resultado:
 
     datos: dict[str, Any]
     eventos: tuple[EventoConversacion, ...] = ()
+    # Opciones que el canal puede ofrecer a la persona (botones, lista).
+    opciones: tuple[Opcion, ...] = ()
+    # Si está, es la respuesta final: el agente la entrega tal cual, sin otra llamada al modelo.
+    respuesta_directa: str = ""
 
 
 class Tool(ABC):

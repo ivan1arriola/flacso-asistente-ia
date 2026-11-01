@@ -3,11 +3,12 @@ from dataclasses import dataclass
 from datetime import date
 
 from asistente.domain import reglas
-from asistente.domain.busqueda import puntaje
+from asistente.domain.busqueda import cantidad_palabras, contiene_titulo, puntaje
 from asistente.domain.ports import ProgramasRepository
 from asistente.domain.programas import (
     Categoria,
     Cohorte,
+    Convocatoria,
     Edicion,
     Oferta,
     ResumenPrograma,
@@ -21,15 +22,61 @@ class BuscarProgramas:
         self._programas = programas
 
     async def ejecutar(
-        self, consulta: str, categoria: Categoria | None = None, limite: int = 10
+        self,
+        consulta: str,
+        categoria: Categoria | None = None,
+        tipo: str | None = None,
     ) -> list[ResumenPrograma]:
         todos = await self._programas.listar()
         if categoria is not None:
             todos = [p for p in todos if p.categoria is categoria]
+        if tipo is not None:
+            todos = [p for p in todos if p.tipo == tipo]
         if not consulta.strip():
-            return todos[:limite]
+            return todos
+        # Si trae un título completo, es ese programa (no los que lo mencionan de pasada).
+        exactos = [p for p in todos if contiene_titulo(consulta, p.nombre)]
+        if exactos:
+            return [max(exactos, key=lambda p: cantidad_palabras(p.nombre))]
         # Deben estar todas las palabras: «maestría género» no devuelve «diploma».
-        return [p for p in todos if puntaje(consulta, f"{p.nombre} {p.tipo}") == 1.0][:limite]
+        return [p for p in todos if puntaje(consulta, f"{p.nombre} {p.tipo}") == 1.0]
+
+
+class BuscarConvocatorias:
+    """Cohortes y ediciones que empiezan en un período, con su programa."""
+
+    _NO_VIGENTES = {"cancelada", "finalizada"}
+
+    def __init__(self, programas: ProgramasRepository, hoy: Callable[[], date]) -> None:
+        self._programas = programas
+        self._hoy = hoy
+
+    async def ejecutar(
+        self,
+        desde: date | None = None,
+        hasta: date | None = None,
+        categoria: Categoria | None = None,
+        tipo: str | None = None,
+    ) -> list[tuple[ResumenPrograma, Convocatoria]]:
+        desde = desde or self._hoy()
+        catalogo = {(p.categoria, p.id): p for p in await self._programas.listar()}
+        encontradas = []
+        for c in await self._programas.convocatorias():
+            programa = catalogo.get((c.categoria, c.programa_id))
+            if (
+                programa is None  # no está publicado en el catálogo
+                or not c.publicada
+                or c.estado in self._NO_VIGENTES
+                or c.fecha_inicio is None
+                or c.fecha_inicio < desde
+                or (hasta is not None and c.fecha_inicio > hasta)
+                or (categoria is not None and c.categoria is not categoria)
+                or (tipo is not None and programa.tipo != tipo)
+            ):
+                continue
+            encontradas.append((programa, c))
+        encontradas.sort(key=lambda par: (par[1].fecha_inicio, par[0].nombre))
+        return encontradas
 
 
 @dataclass(frozen=True)

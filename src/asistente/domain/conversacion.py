@@ -13,7 +13,8 @@ actualiza con lo que hacen las herramientas y se informa al modelo en cada turno
 from dataclasses import dataclass, replace
 from enum import StrEnum
 
-from asistente.domain.programas import Categoria
+from asistente.domain.consulta_precios import ProcesoPrecios
+from asistente.domain.programas import Foco
 
 
 class Etapa(StrEnum):
@@ -24,18 +25,11 @@ class Etapa(StrEnum):
 
 
 @dataclass(frozen=True)
-class Foco:
-    """Programa sobre el que se está conversando («ese posgrado»)."""
-
-    categoria: Categoria
-    id: int
-    nombre: str
-
-
-@dataclass(frozen=True)
 class EstadoConversacion:
     etapa: Etapa = Etapa.INICIO
     foco: Foco | None = None
+    # Proceso «pedir precios» en curso; None si no hay ninguno.
+    precios: ProcesoPrecios | None = None
 
 
 @dataclass(frozen=True)

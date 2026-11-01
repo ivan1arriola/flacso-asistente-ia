@@ -10,6 +10,35 @@ class Categoria(StrEnum):
     SEMINARIO = "seminario"
 
 
+# Tipos del catálogo y cómo se nombran en plural. El orden es el de las opciones que se
+# ofrecen. Diploma y Diplomado son tipos distintos; los seminarios no son posgrados.
+TIPOS = {
+    "maestria": "Maestrías",
+    "diploma": "Diplomas",
+    "diplomado": "Diplomados",
+    "especializacion": "Especializaciones",
+    "seminario": "Seminarios",
+}
+TIPOS_SINGULAR = {
+    "maestria": "Maestría",
+    "diploma": "Diploma",
+    "diplomado": "Diplomado",
+    "especializacion": "Especialización",
+    "seminario": "Seminario",
+}
+
+
+@dataclass(frozen=True)
+class Foco:
+    """Programa sobre el que se está conversando («ese posgrado»)."""
+
+    categoria: Categoria
+    id: int
+    nombre: str
+    url: str = ""
+    inscripcion_abierta: bool = False  # al momento de consultar la ficha
+
+
 @dataclass(frozen=True)
 class ResumenPrograma:
     id: int
@@ -25,6 +54,22 @@ class Cohorte:
 
     id: int
     numero: int
+    fecha_inicio: date | None
+    fecha_fin: date | None
+    estado: str
+    modalidad: str
+    publicada: bool
+    preinscripcion_abierta: bool
+    preinscripcion_url: str
+
+
+@dataclass(frozen=True)
+class Convocatoria:
+    """Cohorte de una oferta o edición de un seminario, vista desde el calendario."""
+
+    categoria: Categoria
+    programa_id: int
+    nombre: str
     fecha_inicio: date | None
     fecha_fin: date | None
     estado: str

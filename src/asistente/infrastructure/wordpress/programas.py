@@ -3,6 +3,7 @@ from typing import Any
 from asistente.domain.programas import (
     Categoria,
     Cohorte,
+    Convocatoria,
     Edicion,
     Oferta,
     ResumenPrograma,
@@ -70,6 +71,32 @@ class WordPressProgramasRepository:
             for i in datos.get("items", [])
             if i.get("kind") in _CATEGORIAS
         ]
+
+    async def convocatorias(self) -> list[Convocatoria]:
+        """Todas las cohortes y ediciones del sitio, para consultar por fecha."""
+        parametros = {"per_page": 200}
+        ediciones = await self._api.get_json("/wp-json/flacso/v1/ediciones", parametros) or []
+        cohortes = await self._api.get_json("/wp-json/flacso/v1/cohortes", parametros) or []
+        resultado = []
+        for d in ediciones:
+            e = _edicion(d)
+            resultado.append(
+                Convocatoria(
+                    Categoria.SEMINARIO, texto.entero(d.get("seminario_id")) or 0, e.nombre,
+                    e.fecha_inicio, e.fecha_fin, e.estado, e.modalidad, e.publicada,
+                    e.preinscripcion_abierta, e.preinscripcion_url,
+                )
+            )
+        for d in cohortes:
+            c = _cohorte(d)
+            resultado.append(
+                Convocatoria(
+                    Categoria.OFERTA, texto.entero(d.get("oferta_academica_id")) or 0,
+                    f"Cohorte {c.numero}", c.fecha_inicio, c.fecha_fin, c.estado, c.modalidad,
+                    c.publicada, c.preinscripcion_abierta, c.preinscripcion_url,
+                )
+            )
+        return resultado
 
     async def _url(self, categoria: Categoria, id: int) -> str:
         for p in await self.listar():

@@ -16,6 +16,26 @@ def _palabras(texto: str) -> set[str]:
     return {p[:-1] if len(p) > 3 and p.endswith("s") else p for p in palabras}
 
 
+def cantidad_palabras(texto: str) -> int:
+    return len(_palabras(texto))
+
+
+def _secuencia(texto: str) -> list[str]:
+    palabras = re.findall(r"[a-z0-9]+", _sin_tildes(texto))
+    return [p[:-1] if len(p) > 3 and p.endswith("s") else p for p in palabras]
+
+
+def contiene_titulo(consulta: str, titulo: str) -> bool:
+    """La consulta trae el título completo, en orden (p. ej. al tocar una opción de la lista).
+
+    Tener las mismas palabras en otro orden no alcanza: «género y cambio climático» no
+    es el título «Cambio Climático y Género», sino un tema que otros programas comparten.
+    """
+    buscada, texto = _secuencia(titulo), _secuencia(consulta)
+    n = len(buscada)
+    return n >= 2 and any(texto[i : i + n] == buscada for i in range(len(texto) - n + 1))
+
+
 def puntaje(consulta: str, texto: str) -> float:
     """Fracción de las palabras de la consulta presentes en el texto (0 a 1)."""
     buscadas = _palabras(consulta)

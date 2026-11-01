@@ -40,3 +40,4 @@ class KeyedLock:
                 if self._counts[key] == 0:
                     self._locks.pop(key, None)
                     self._counts.pop(key, None)
+

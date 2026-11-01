@@ -1,10 +1,15 @@
 import base64
+import logging
 
+import httpx
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 
-from asistente.application.llm import LLMReply, Message, ToolCall, ToolSpec
+from asistente.application.llm import LLMReply, Message, ProveedorNoDisponible, ToolCall, ToolSpec
 
+log = logging.getLogger(__name__)
+
+_TRANSITORIOS = {429, 500, 502, 503, 504}
 
 # Por pedido; con los reintentos, una respuesta fallida tarda como máximo ~80 s.
 _TIMEOUT_MS = 25_000
@@ -15,7 +20,11 @@ def _to_content(message: Message) -> types.Content:
         return types.Content(
             role="user",
             parts=[
-                types.Part.from_function_response(name=r.name, response=r.data)
+                types.Part(
+                    function_response=types.FunctionResponse(
+                        name=r.name, response=r.data, id=r.call_id
+                    )
+                )
                 for r in message.tool_results
             ],
         )
@@ -36,6 +45,8 @@ def _to_content(message: Message) -> types.Content:
 
 def _to_reply(response: types.GenerateContentResponse) -> LLMReply:
     if not response.candidates or not response.candidates[0].content:
+        motivo = response.candidates[0].finish_reason if response.candidates else "sin candidatos"
+        log.warning("Gemini devolvió una respuesta sin contenido (motivo: %s)", motivo)
         return LLMReply()
     text: list[str] = []
     calls: list[ToolCall] = []
@@ -60,7 +71,7 @@ class GeminiClient:
     se configuran acá y no salen de esta carpeta.
     """
 
-    def __init__(self, api_key: str, model: str) -> None:
+    def __init__(self, api_key: str, model: str, thinking_level: str = "low") -> None:
         self._client = genai.Client(
             api_key=api_key,
             http_options=types.HttpOptions(
@@ -69,17 +80,23 @@ class GeminiClient:
                     attempts=3,
                     initial_delay=1.0,
                     max_delay=8.0,
-                    http_status_codes=[429, 503],
+                    http_status_codes=[429, 500, 502, 503, 504],
                 ),
             ),
         )
         self._model = model
+        niveles = {"MINIMAL", "LOW", "MEDIUM", "HIGH"}
+        if thinking_level.upper() not in niveles:
+            # El enum del SDK acepta cualquier valor con solo un aviso: se valida acá.
+            raise ValueError(f"Nivel de razonamiento inválido: {thinking_level!r}")
+        self._thinking_level = types.ThinkingLevel(thinking_level.upper())
 
     async def generate(
         self,
         history: list[Message],
         system_prompt: str,
         tools: list[ToolSpec],
+        forzar_herramienta: str | None = None,
     ) -> LLMReply:
         declarations = [
             types.FunctionDeclaration(
@@ -90,11 +107,32 @@ class GeminiClient:
         config = types.GenerateContentConfig(
             system_instruction=system_prompt,
             tools=[types.Tool(function_declarations=declarations)] if declarations else None,
-            temperature=0.3,
+            tool_config=(
+                types.ToolConfig(
+                    function_calling_config=types.FunctionCallingConfig(
+                        mode=types.FunctionCallingConfigMode.ANY,
+                        allowed_function_names=[forzar_herramienta],
+                    )
+                )
+                if forzar_herramienta
+                else None
+            ),
+            # Menos razonamiento = menos latencia en un bucle de varias llamadas por turno.
+            thinking_config=types.ThinkingConfig(thinking_level=self._thinking_level),
             # El bucle de herramientas lo controla Agent, con límites propios.
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         )
-        response = await self._client.aio.models.generate_content(
-            model=self._model, contents=[_to_content(m) for m in history], config=config
-        )
+        try:
+            response = await self._client.aio.models.generate_content(
+                model=self._model, contents=[_to_content(m) for m in history], config=config
+            )
+        except errors.APIError as error:
+            if error.code in _TRANSITORIOS:
+                raise ProveedorNoDisponible(f"Gemini {error.code}") from error
+            raise
+        except httpx.HTTPError as error:
+            raise ProveedorNoDisponible(type(error).__name__) from error
         return _to_reply(response)
+
+    async def close(self) -> None:
+        await self._client.aio.aclose()

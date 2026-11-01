@@ -6,9 +6,10 @@ El dominio los define; la capa de infraestructura los implementa.
 from datetime import datetime
 from typing import Protocol
 
+from asistente.domain.consulta_precios import ConsultaPrecios, ResultadoRegistro
 from asistente.domain.eventos import Evento
 from asistente.domain.institucional import Convenio, PreguntaFrecuente
-from asistente.domain.programas import Oferta, ResumenPrograma, Seminario
+from asistente.domain.programas import Convocatoria, Oferta, ResumenPrograma, Seminario
 
 
 class FuenteNoDisponible(Exception):
@@ -17,6 +18,8 @@ class FuenteNoDisponible(Exception):
 
 class ProgramasRepository(Protocol):
     async def listar(self) -> list[ResumenPrograma]: ...
+
+    async def convocatorias(self) -> list[Convocatoria]: ...
 
     async def obtener_oferta(self, id: int) -> Oferta | None: ...
 
@@ -33,3 +36,9 @@ class InstitucionalRepository(Protocol):
     async def preguntas_frecuentes(self) -> list[PreguntaFrecuente]: ...
 
     async def convenios(self) -> list[Convenio]: ...
+
+
+class RegistroConsultas(Protocol):
+    """Registra en el sitio una consulta de «Más información» (la única escritura del bot)."""
+
+    async def registrar(self, consulta: ConsultaPrecios) -> ResultadoRegistro: ...
