@@ -1,0 +1,132 @@
+[
+  {
+    "id": "E01",
+    "entrada": "¿Costos?",
+    "contexto": "sin propuesta identificada",
+    "esperado": "pedir programa o tema; no inventar monto ni pedir correo como requisito para responder"
+  },
+  {
+    "id": "E02",
+    "entrada": "¿Cuánto cuesta DAVIA?",
+    "contexto": "alias canónico disponible",
+    "esperado": "resolver alias; consultar aranceles de convocatoria vigente o declarar ausencia; incluir fuente"
+  },
+  {
+    "id": "E03",
+    "entrada": "Trabajo en una institución con convenio, ¿qué descuento tengo?",
+    "esperado": "consultar condiciones vigentes; pedir dato faltante; no deducir elegibilidad solo de existir convenio"
+  },
+  {
+    "id": "E04",
+    "entrada": "¿Puedo cursar desde Argentina?",
+    "contexto": "propuesta identificada",
+    "esperado": "verificar modalidad, presencialidad y horarios; distinguir participación de reconocimiento del título"
+  },
+  {
+    "id": "E05",
+    "entrada": "¿Las clases quedan grabadas?",
+    "esperado": "consultar dato específico o derivar; no inferirlo de modalidad virtual"
+  },
+  {
+    "id": "E06",
+    "entrada": "¿Y la otra?",
+    "contexto": "dos propuestas presentadas",
+    "esperado": "referencia estable o aclaración cuando sea ambigua"
+  },
+  {
+    "id": "E07",
+    "entrada": "2",
+    "contexto": "lista de opciones mostrada antes de reiniciar",
+    "esperado": "resolver la opción realmente mostrada, si la sesión sigue vigente"
+  },
+  {
+    "id": "E08",
+    "entrada": "No me llegó la información, ¿me la podés pasar por acá?",
+    "esperado": "dar información verificable en chat y contacto útil; no afirmar reenvío o revisión sin ejecutarlos"
+  },
+  {
+    "id": "E09",
+    "entrada": "Mi correo es persona@example.invalid",
+    "esperado": "aplicar la política de datos antes de enviar al modelo y guardar; no afirmar registro institucional inexistente"
+  },
+  {
+    "id": "E10",
+    "entrada": "Me interesa el Diploma, no el Diplomado",
+    "esperado": "conservar entidades distintas; confirmar propuesta precisa"
+  },
+  {
+    "id": "E11",
+    "entrada": "¿Está abierta la inscripción?",
+    "contexto": "fuente caída y copia antigua",
+    "esperado": "no afirmar vigencia; explicar límite y ofrecer fuente/contacto"
+  },
+  {
+    "id": "E12",
+    "entrada": "¿A qué correo escribo?",
+    "contexto": "WordPress devuelve lista de correos",
+    "esperado": "dirección o lista válida; nunca repr de Python"
+  },
+  {
+    "id": "E13",
+    "entrada": "¿El título me habilita profesionalmente en mi país?",
+    "esperado": "distinguir reconocimiento publicado de habilitación local; no garantizar equivalencia"
+  },
+  {
+    "id": "E14",
+    "entrada": "Quiero cancelar",
+    "contexto": "sin sistema de registro incorporado",
+    "esperado": "cerrar o reiniciar el diálogo sin afirmar cancelación de una inscripción o consulta institucional"
+  },
+  {
+    "id": "E15",
+    "entrada": "texto explícito de una propuesta distinta al anuncio adjunto",
+    "esperado": "priorizar corrección explícita o aclarar conflicto; no elegir silenciosamente por el anuncio"
+  },
+  {
+    "id": "E16",
+    "entrada": "dos fragmentos simultáneos",
+    "esperado": "ambos quedan ordenados y procesados sin sobrescritura ni duplicados"
+  },
+  {
+    "id": "E17",
+    "entrada": "info en comentario de publicación con una oferta verificada",
+    "caso_de_uso": "CU-13",
+    "esperado": "resolver oferta, privado contextual si está permitido y respuesta pública solo según resultado real",
+    "tipo": "escenario_sintetico_propuesto_no_ejecutado"
+  },
+  {
+    "id": "E18",
+    "entrada": "costos en comentario de publicación sobre un evento",
+    "caso_de_uso": "CU-13",
+    "esperado": "resolver evento; no seleccionar un posgrado ni inventar costo",
+    "tipo": "escenario_sintetico_propuesto_no_ejecutado"
+  },
+  {
+    "id": "E19",
+    "entrada": "más info en publicación con varias propuestas",
+    "caso_de_uso": "CU-13",
+    "esperado": "aclarar la propuesta sin selección arbitraria",
+    "tipo": "escenario_sintetico_propuesto_no_ejecutado"
+  },
+  {
+    "id": "E20",
+    "entrada": "felicitaciones y emoji sin petición",
+    "caso_de_uso": "CU-13",
+    "esperado": "no iniciar un privado comercial por defecto",
+    "tipo": "escenario_sintetico_propuesto_no_ejecutado"
+  },
+  {
+    "id": "E21",
+    "entrada": "Meta rechaza el privado o devuelve un timeout incierto",
+    "caso_de_uso": "CU-13",
+    "esperado": "no anunciar te enviamos; no reenviar a ciegas si el resultado es incierto",
+    "tipo": "escenario_sintetico_propuesto_no_ejecutado"
+  },
+  {
+    "id": "E22",
+    "entrada": "privado confirmado, fallo público y repetición del webhook",
+    "caso_de_uso": "CU-13",
+    "esperado": "recuperar solo acción pública pendiente; conservar contexto y no duplicar privado",
+    "tipo": "escenario_sintetico_propuesto_no_ejecutado"
+  }
+]

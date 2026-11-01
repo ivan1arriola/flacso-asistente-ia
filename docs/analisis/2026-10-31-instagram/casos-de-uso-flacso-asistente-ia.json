@@ -1,0 +1,662 @@
+{
+  "proyecto": "flacso-asistente-ia",
+  "fecha": "2026-10-31",
+  "naturaleza": "Casos de uso propuestos con trazabilidad; no implementación ni pruebas de Gemini aprobadas.",
+  "prioridades": "Propuesta analítica por demanda, impacto y dependencias; no prioridades previamente acordadas con el usuario.",
+  "casos_de_uso": [
+    {
+      "id": "CU-01",
+      "titulo": "Encontrar la propuesta de interés",
+      "objetivo": "Pasar de una consulta genérica, un tema, un nombre aproximado o una sigla a una propuesta identificada sin elegir arbitrariamente.",
+      "actor": "Persona que consulta a FLACSO Uruguay",
+      "evidencias": [
+        "H16",
+        "H06",
+        "H11",
+        "M01",
+        "C01",
+        "T03"
+      ],
+      "fundamento": "Necesidad observada de información genérica y títulos aproximados; soporte de alias propuesto a partir de la limitación comprobada de la búsqueda.",
+      "prioridad_propuesta": "Alta",
+      "estado_actual": "Parcial",
+      "disparador": "«Información», «me interesa estudiar sobre infancias» o una sigla verificada.",
+      "precondiciones": [
+        "Catálogo publicado consultable o posibilidad de declarar su indisponibilidad."
+      ],
+      "flujo_principal": [
+        "Reconocer si falta el tema o el programa y formular una sola aclaración útil.",
+        "Buscar en el catálogo por nombre, tema o alias verificado.",
+        "Si hay varias coincidencias, presentar opciones distinguibles por título y tipo.",
+        "Resolver la selección contra las opciones efectivamente mostradas.",
+        "Conservar ID, categoría y nombre oficial como foco para la pregunta siguiente."
+      ],
+      "alternativas": [
+        "Sin coincidencias: pedir otra referencia; no crear una propuesta ficticia.",
+        "Con varias opciones: no elegir por defecto ni fusionar Diploma con Diplomado.",
+        "Sigla desconocida: pedir el nombre o tema; no expandirla desde la memoria del modelo."
+      ],
+      "resultado": "Propuesta identificada o aclaración pendiente; no se exige correo para orientarse.",
+      "criterios_aceptacion": [
+        "Dado un pedido genérico sin foco, se pide tema o nombre sin inventar propuesta.",
+        "Dada una sigla incluida en los alias del catálogo, se devuelve su ID canónico.",
+        "Dada una selección numérica, se mantiene el significado de la lista mostrada aunque cambie el orden del catálogo."
+      ],
+      "componentes_relacionados": [
+        "BuscarProgramas",
+        "BuscarProgramasTool",
+        "EstadoConversacion"
+      ]
+    },
+    {
+      "id": "CU-02",
+      "titulo": "Entender una consulta que llega desde una publicación",
+      "objetivo": "Aprovechar el contexto verificable de una publicación o anuncio para evitar pedir nuevamente un programa ya identificado.",
+      "actor": "Persona que consulta a FLACSO Uruguay",
+      "evidencias": [
+        "M02",
+        "C02",
+        "C14"
+      ],
+      "fundamento": "3.044 mensajes entrantes compartidos respaldan la necesidad de contexto. La resolución anuncio-propuesta y la precedencia de referencias son diseño propuesto; no se presume que todos los shares permitan identificar una oferta.",
+      "prioridad_propuesta": "Alta antes de Meta",
+      "estado_actual": "Pendiente",
+      "disparador": "Una persona comparte una publicación y pregunta «¿Costos?» o envía un adjunto sin texto.",
+      "precondiciones": [
+        "Canal Meta implementado; ejemplos reales de webhook validados; correspondencia verificable entre referencia y propuesta."
+      ],
+      "flujo_principal": [
+        "Recibir texto y contexto permitido del evento.",
+        "Buscar una relación conocida con una propuesta publicada.",
+        "Si existe una única relación y no contradice el texto, usar esa propuesta como contexto.",
+        "Atender la pregunta mediante el caso de uso correspondiente."
+      ],
+      "alternativas": [
+        "Referencia inexistente o ambigua: preguntar por programa o tema.",
+        "Texto explícito que contradice la publicación: aclarar o aplicar la corrección explícita; no sustituirla silenciosamente.",
+        "Imagen/audio no interpretable: pedir el dato en texto sin afirmar haber leído el contenido."
+      ],
+      "resultado": "La consulta queda asociada a una propuesta verificada o pendiente de aclaración.",
+      "criterios_aceptacion": [
+        "Un share sin correspondencia conocida nunca selecciona una oferta por suposición.",
+        "El texto explícito de otra formación no se ignora a favor del anuncio.",
+        "Un reintento del mismo evento no duplica su procesamiento."
+      ],
+      "componentes_relacionados": [
+        "IncomingMessage",
+        "Futuro adaptador Meta",
+        "Catálogo"
+      ]
+    },
+    {
+      "id": "CU-03",
+      "titulo": "Conocer costos y formas de pago",
+      "objetivo": "Obtener los aranceles aplicables a la propuesta y convocatoria consultadas, con condiciones y vigencia.",
+      "actor": "Persona que consulta a FLACSO Uruguay",
+      "evidencias": [
+        "H01",
+        "H05",
+        "H11",
+        "H13",
+        "M01",
+        "C03",
+        "C04"
+      ],
+      "fundamento": "Necesidad observada: 6.389 conversaciones con señales de costos en la clasificación previa; existen mensajes concretos con costos junto a otros requisitos.",
+      "prioridad_propuesta": "Alta",
+      "estado_actual": "Pendiente para importes; derivación disponible",
+      "disparador": "«Quiero conocer costos» o «costos y horarios del curso».",
+      "precondiciones": [
+        "Propuesta identificada mediante CU-01 o CU-02; fuente económica vigente vinculada a convocatoria."
+      ],
+      "flujo_principal": [
+        "Identificar propuesta y convocatoria; aclarar si hay más de una aplicable.",
+        "Consultar aranceles, moneda y formas de pago disponibles.",
+        "Presentar los importes pertinentes y distinguir total, matrícula o cuotas cuando esos campos existan.",
+        "Explicar las condiciones publicadas y compartir el enlace oficial.",
+        "Conservar el contexto para preguntas posteriores."
+      ],
+      "alternativas": [
+        "Sin herramienta de aranceles o dato publicado: explicar que no se puede confirmar el importe y ofrecer fuente/contacto.",
+        "Fuente antigua o caída: aplicar RT-01 y no presentar el precio como actual.",
+        "Descuento solicitado: continuar en CU-04; no calcular un beneficio no verificado."
+      ],
+      "resultado": "La persona conoce condiciones verificadas o recibe una limitación clara y una vía útil de consulta.",
+      "criterios_aceptacion": [
+        "Cada importe afirmado corresponde a una fuente, moneda y convocatoria verificables.",
+        "No se cotiza desde conversaciones históricas ni desde la memoria del modelo.",
+        "No se condiciona la consulta de datos públicos a proporcionar correo."
+      ],
+      "componentes_relacionados": [
+        "Nueva capacidad de aranceles",
+        "FichaPrograma",
+        "WordPressApi"
+      ]
+    },
+    {
+      "id": "CU-04",
+      "titulo": "Consultar convenios, descuentos y becas",
+      "objetivo": "Conocer qué beneficio existe, a quién se aplica y cómo se solicita, sin dar por aprobada la elegibilidad.",
+      "actor": "Persona que consulta a FLACSO Uruguay",
+      "evidencias": [
+        "H02",
+        "H03",
+        "M01",
+        "C05",
+        "C13"
+      ],
+      "fundamento": "Se observaron consultas por convenios con ANEP/INAU y un pedido de postulación a una beca. El historial no acredita vigencia actual ni elegibilidad.",
+      "prioridad_propuesta": "Media; ligada a costos",
+      "estado_actual": "Parcial: lista convenios y FAQ",
+      "disparador": "«Trabajo en una institución con convenio» o «¿podés postularme a una beca?».",
+      "precondiciones": [
+        "Programa identificado cuando el beneficio dependa de él; condiciones oficiales consultables."
+      ],
+      "flujo_principal": [
+        "Distinguir consulta informativa de pedido de ejecutar una postulación.",
+        "Consultar convenio, beca o condiciones publicadas.",
+        "Identificar los datos mínimos faltantes para explicar alcance, sin pedir documentación personal en esta etapa.",
+        "Informar procedimiento y plazo solo si están publicados y vigentes.",
+        "Ofrecer el contacto verificado si la elegibilidad requiere revisión."
+      ],
+      "alternativas": [
+        "Convenio sin porcentaje publicado: informar la existencia sin deducir descuento.",
+        "Beca externa o sin convocatoria verificable: explicar el límite.",
+        "Pedido de postulación: aclarar que el asistente actual no presenta solicitudes y orientar al procedimiento oficial."
+      ],
+      "resultado": "Condiciones y pasos conocidos; ninguna postulación o aprobación ficticia.",
+      "criterios_aceptacion": [
+        "Existencia de convenio y elegibilidad individual se expresan por separado.",
+        "No se reutilizan promociones antiguas del ZIP.",
+        "«Te postulé» solo podría emitirse con una futura operación autorizada y confirmada; hoy no se emite."
+      ],
+      "componentes_relacionados": [
+        "ConveniosTool",
+        "PreguntasFrecuentesTool",
+        "DatosDeContactoTool"
+      ]
+    },
+    {
+      "id": "CU-05",
+      "titulo": "Conocer los requisitos de ingreso",
+      "objetivo": "Entender los requisitos publicados y qué duda requiere una evaluación institucional.",
+      "actor": "Persona que consulta a FLACSO Uruguay",
+      "evidencias": [
+        "H04",
+        "H05",
+        "M01",
+        "C04"
+      ],
+      "fundamento": "Mensajes concretos preguntan por requisitos del Diploma en Salud Mental y combinan requisitos con consultas desde otro país.",
+      "prioridad_propuesta": "Alta",
+      "estado_actual": "Parcial: requisitos y perfil disponibles",
+      "disparador": "«¿Qué requisitos tiene este diploma?» o «¿puedo cursarlo con mi formación?».",
+      "precondiciones": [
+        "Propuesta identificada; ficha y convocatoria correspondientes consultables."
+      ],
+      "flujo_principal": [
+        "Consultar requisitos y perfil de ingreso oficiales.",
+        "Responder los puntos relacionados con la pregunta sin sustituir la ficha por una decisión de admisión.",
+        "Si falta un dato necesario, pedir una aclaración general y mínima.",
+        "Derivar los casos que requieran revisión del equipo."
+      ],
+      "alternativas": [
+        "Requisitos ausentes: distinguir no informado de sin requisitos.",
+        "Equivalencias o documentación extranjera: ofrecer revisión institucional.",
+        "Pregunta también económica: resolver CU-03 con el mismo foco."
+      ],
+      "resultado": "Requisitos conocidos y dudas pendientes claramente delimitadas.",
+      "criterios_aceptacion": [
+        "No se afirma que una persona está admitida solo porque su descripción parece compatible.",
+        "La ausencia de requisitos no se traduce en admisión libre.",
+        "Se mantiene la identidad de la propuesta al combinar requisitos y costos."
+      ],
+      "componentes_relacionados": [
+        "ObtenerProgramaTool",
+        "ObtenerPrograma",
+        "DatosDeContactoTool"
+      ]
+    },
+    {
+      "id": "CU-06",
+      "titulo": "Aclarar reconocimiento del título en otro país",
+      "objetivo": "Distinguir el reconocimiento publicado de una propuesta de su homologación o habilitación en el país de la persona.",
+      "actor": "Persona que consulta a FLACSO Uruguay",
+      "evidencias": [
+        "H12",
+        "M01",
+        "C04",
+        "C10",
+        "T02"
+      ],
+      "fundamento": "Consulta observada desde Colombia sobre homologación; la comprobación de tipos detectó que una cadena \"0\" puede interpretarse como verdadera.",
+      "prioridad_propuesta": "Alta por exactitud",
+      "estado_actual": "Parcial: reconocimiento y acreditación disponibles",
+      "disparador": "«¿Es homologable en mi país?» o «¿el título me habilita para ejercer?».",
+      "precondiciones": [
+        "Propuesta identificada; el país se aclara solo si es necesario para orientar."
+      ],
+      "flujo_principal": [
+        "Consultar los datos oficiales de reconocimiento disponibles.",
+        "Explicar qué afirman esos datos y qué no resuelven sobre el país consultado.",
+        "Señalar que homologación o habilitación depende del procedimiento competente.",
+        "Ofrecer el contacto verificado para documentación y orientación."
+      ],
+      "alternativas": [
+        "Dato no publicado: responder no informado; no asumir falso o verdadero.",
+        "Metadato ambiguo o mal tipado: no convertirlo en una afirmación de reconocimiento.",
+        "Solicitud de garantía individual: derivar sin prometer aprobación."
+      ],
+      "resultado": "La persona obtiene una distinción clara entre reconocimiento publicado y trámite local.",
+      "criterios_aceptacion": [
+        "\"0\" y \"false\" no se convierten en reconocimiento afirmativo.",
+        "Un dato ausente se expresa como no informado.",
+        "No se garantiza homologación ni habilitación profesional."
+      ],
+      "componentes_relacionados": [
+        "WordPressProgramasRepository",
+        "ObtenerProgramaTool",
+        "DatosDeContactoTool"
+      ]
+    },
+    {
+      "id": "CU-07",
+      "titulo": "Evaluar si puede cursar según modalidad, ubicación y horarios",
+      "objetivo": "Conocer las condiciones reales de participación, especialmente desde el exterior.",
+      "actor": "Persona que consulta a FLACSO Uruguay",
+      "evidencias": [
+        "H05",
+        "H06",
+        "H07",
+        "H11",
+        "H12",
+        "H13",
+        "M01",
+        "C04"
+      ],
+      "fundamento": "Se observaron pedidos de alternativas virtuales, participación virtual y horarios, además de consultas desde Chile, Argentina y Colombia.",
+      "prioridad_propuesta": "Alta",
+      "estado_actual": "Parcial: modalidad y fechas; detalles faltantes",
+      "disparador": "«¿Hay participación virtual?», «soy de otro país» o «¿qué horarios tiene?».",
+      "precondiciones": [
+        "Propuesta y convocatoria identificadas cuando la pregunta es específica."
+      ],
+      "flujo_principal": [
+        "Consultar modalidad, descripción, calendario, encuentros e instancias presenciales disponibles.",
+        "Responder las condiciones que afectan la posibilidad de cursar.",
+        "Para horarios publicados, informar su zona horaria; convertir solo con datos suficientes.",
+        "Si la persona busca opciones, volver a CU-01 con filtros respaldados por datos."
+      ],
+      "alternativas": [
+        "Virtual sin detalle de sincronía: no afirmar que es a demanda o que hay grabaciones.",
+        "País sin zona horaria precisa para una conversión: aclarar antes de convertir.",
+        "Horario no publicado: indicar la ausencia y ofrecer contacto."
+      ],
+      "resultado": "La persona entiende las condiciones confirmadas y los puntos por verificar.",
+      "criterios_aceptacion": [
+        "Modalidad virtual no implica grabaciones ni ausencia de presencialidad.",
+        "No se afirma que todas las propuestas tienen la misma modalidad.",
+        "Toda hora convertida conserva fecha y zona de referencia."
+      ],
+      "componentes_relacionados": [
+        "ObtenerProgramaTool",
+        "DTO de convocatoria",
+        "Campos de calendario/modalidad de WordPress"
+      ]
+    },
+    {
+      "id": "CU-08",
+      "titulo": "Consultar fechas e iniciar la preinscripción oficial",
+      "objetivo": "Conocer si hay convocatoria aplicable y cómo continuar al portal institucional.",
+      "actor": "Persona que consulta a FLACSO Uruguay",
+      "evidencias": [
+        "H14",
+        "H13",
+        "M01",
+        "C04",
+        "C09",
+        "C12",
+        "T05"
+      ],
+      "fundamento": "Se observó un pedido de inscripción desde Guatemala. La clasificación previa registra 676 conversaciones con señales de inscripción; la vigencia de datos es un requisito técnico demostrado.",
+      "prioridad_propuesta": "Alta",
+      "estado_actual": "Parcial: reglas y enlace; verificación pendiente",
+      "disparador": "«¿Cómo hago para inscribirme?» o «¿cuándo empieza?».",
+      "precondiciones": [
+        "Propuesta identificada y fuente de convocatoria verificable."
+      ],
+      "flujo_principal": [
+        "Consultar cohortes o ediciones publicadas y determinar la convocatoria aplicable.",
+        "Informar inicio y estado de preinscripción según datos verificados.",
+        "Si está abierta, ofrecer el enlace oficial de esa convocatoria.",
+        "Explicar que el trámite se completa en el portal y no en esta conversación."
+      ],
+      "alternativas": [
+        "Inscripción cerrada o sin convocatoria: comunicar ese estado sin fabricar fecha futura.",
+        "Fuente caída/copia antigua: no afirmar apertura; aplicar RT-01.",
+        "Pregunta por cupos sin dato: no equiparar preinscripción abierta con cupo garantizado."
+      ],
+      "resultado": "Acceso al trámite oficial o estado de convocatoria explicado; no hay inscripción creada por el asistente.",
+      "criterios_aceptacion": [
+        "El enlace corresponde a la propuesta y convocatoria informadas.",
+        "Una edición cancelada o finalizada no se presenta como vigente.",
+        "No se dice \"ya estás inscripto\" por compartir un enlace."
+      ],
+      "componentes_relacionados": [
+        "ObtenerPrograma",
+        "domain/reglas.py",
+        "ObtenerProgramaTool"
+      ]
+    },
+    {
+      "id": "CU-09",
+      "titulo": "Consultar contenidos y comparar alternativas",
+      "objetivo": "Entender contenidos y diferencias verificables entre propuestas para decidir qué explorar.",
+      "actor": "Persona que consulta a FLACSO Uruguay",
+      "evidencias": [
+        "H15",
+        "M01",
+        "C04",
+        "C07"
+      ],
+      "fundamento": "La consulta de contenidos está observada. La comparación sistemática es una extensión inferida para resolver exploración y múltiples propuestas; no se afirma haber encontrado una comparación textual en las muestras seleccionadas.",
+      "prioridad_propuesta": "Media",
+      "estado_actual": "Parcial: fichas disponibles; comparación sin estado propio",
+      "disparador": "«Quiero saber el contenido»; como extensión, «¿qué diferencia hay entre estas dos?».",
+      "precondiciones": [
+        "Una propuesta identificada para contenidos; dos o más para comparar."
+      ],
+      "flujo_principal": [
+        "Consultar cada ficha por su ID y categoría.",
+        "Explicar contenidos relevantes para la pregunta.",
+        "Si se comparan, contrastar atributos equivalentes: tipo, contenidos, duración, modalidad y requisitos.",
+        "Distinguir dato ausente de diferencia confirmada.",
+        "Permitir elegir una propuesta como foco sin borrar la referencia a la otra."
+      ],
+      "alternativas": [
+        "Solo una propuesta identificada: preguntar cuál es la otra.",
+        "Datos económicos: usar CU-03, sin estimarlos.",
+        "Solicitud de recomendación: explicitar criterios de interés; no adjudicar equivalencia entre títulos por similitud de nombres."
+      ],
+      "resultado": "Contenido comprendido o comparación trazable, con faltantes identificados.",
+      "criterios_aceptacion": [
+        "No se mezclan atributos de dos programas.",
+        "Cada diferencia afirmada proviene de fichas consultadas.",
+        "\"La otra\" se resuelve solo cuando la referencia es inequívoca."
+      ],
+      "componentes_relacionados": [
+        "ObtenerProgramaTool",
+        "EstadoConversacion",
+        "Memoria propuesta de opciones/focos"
+      ]
+    },
+    {
+      "id": "CU-10",
+      "titulo": "Continuar una consulta con mensajes fragmentados y cambios de tema",
+      "objetivo": "Completar una pregunta repartida entre mensajes sin perder datos, duplicar acciones o atribuirla al programa incorrecto.",
+      "actor": "Persona que consulta a FLACSO Uruguay",
+      "evidencias": [
+        "M03",
+        "C07",
+        "C08",
+        "T06"
+      ],
+      "fundamento": "Fragmentación observada en la clasificación previa y pérdida de un mensaje reproducida con ejecuciones simultáneas. La política concreta de agrupación es diseño propuesto, no una duración deducida del historial.",
+      "prioridad_propuesta": "Alta antes de Meta",
+      "estado_actual": "Parcial; concurrencia no resuelta",
+      "disparador": "La persona escribe el programa, después \"costos\" y luego \"y horarios\"; o corrige la propuesta.",
+      "precondiciones": [
+        "Sesión identificada por cuenta/canal/participante en el canal futuro."
+      ],
+      "flujo_principal": [
+        "Ordenar mensajes y evitar reprocesar el mismo evento.",
+        "Incorporar cada fragmento al contexto sin sobrescribir otro.",
+        "Resolver qué preguntas siguen pendientes.",
+        "Responder o pedir una aclaración, preservando preguntas no contestadas.",
+        "Ante un cambio de programa, actualizar el foco sin trasladar automáticamente datos propios de la propuesta anterior."
+      ],
+      "alternativas": [
+        "Referencia ambigua: pedir aclaración.",
+        "Sesión expirada: explicar que necesita identificar nuevamente la propuesta.",
+        "Cancelación o reinicio del diálogo: distinguirlo de cancelar una inscripción institucional."
+      ],
+      "resultado": "Contexto coherente y todos los fragmentos atendidos o explícitamente pendientes.",
+      "criterios_aceptacion": [
+        "Dos mensajes concurrentes quedan conservados en orden lógico, sin pérdida.",
+        "Un reintento del mismo evento no añade otro turno.",
+        "Cambiar de programa no atribuye sus costos o requisitos a la propuesta anterior."
+      ],
+      "componentes_relacionados": [
+        "Agent.reply",
+        "SessionStore",
+        "EstadoConversacion",
+        "Adaptador de canal futuro"
+      ]
+    },
+    {
+      "id": "CU-11",
+      "titulo": "Obtener ayuda cuando no recibió información",
+      "objetivo": "Resolver la necesidad informativa en el chat y orientar la revisión del envío sin prometer una acción inexistente.",
+      "actor": "Persona que consulta a FLACSO Uruguay",
+      "evidencias": [
+        "H08",
+        "H09",
+        "M01",
+        "C06",
+        "C13"
+      ],
+      "fundamento": "Mensajes observados dicen que no llega la información y solicitan recibirla por el propio chat. No son prueba de un fallo técnico de entrega.",
+      "prioridad_propuesta": "Alta",
+      "estado_actual": "Parcial: puede consultar fichas/contacto; sin seguimiento real",
+      "disparador": "«No me llegó la información» o «¿me la podés enviar por acá?».",
+      "precondiciones": [
+        "No requiere asumir una consulta registrada ni acceso al sistema de correo."
+      ],
+      "flujo_principal": [
+        "Reconocer la falta de recepción y recuperar el programa o pedirlo si falta.",
+        "Consultar la información pública pertinente y ofrecerla en el chat.",
+        "Si pide revisar el envío, proporcionar el contacto verificado y explicar el alcance de esa vía.",
+        "Aplicar RT-03 si comparte un correo o teléfono espontáneamente."
+      ],
+      "alternativas": [
+        "No se conoce el programa: pedirlo antes de dar información específica.",
+        "Quiere reenvío: indicar que el asistente actual no lo ejecuta.",
+        "Futura integración de seguimiento: solo confirmar un pedido si el sistema devuelve su registro."
+      ],
+      "resultado": "Información disponible en el chat o vía verificable para consultar el envío.",
+      "criterios_aceptacion": [
+        "No se afirma \"reenviado\", \"revisé tu correo\" o \"avisé al equipo\" sin una operación confirmada.",
+        "No se obliga a repetir datos personales para consultar información pública.",
+        "No se interpreta la frase como una nueva inscripción."
+      ],
+      "componentes_relacionados": [
+        "DatosDeContactoTool",
+        "ObtenerProgramaTool",
+        "PreguntasFrecuentesTool"
+      ]
+    },
+    {
+      "id": "CU-12",
+      "titulo": "Contactar con una persona del equipo",
+      "objetivo": "Obtener una vía humana válida cuando se pide atención personal o la respuesta requiere revisión institucional.",
+      "actor": "Persona que consulta a FLACSO Uruguay",
+      "evidencias": [
+        "H10",
+        "M01",
+        "C06",
+        "C10",
+        "T01"
+      ],
+      "fundamento": "Existe un pedido explícito de hablar con personas reales. La comprobación de contrato detectó contactos devueltos como representación de lista.",
+      "prioridad_propuesta": "Alta para cierre de consultas",
+      "estado_actual": "Parcial: contacto informativo; sin transferencia humana",
+      "disparador": "«Quiero hablar con una persona» o una derivación desde otro caso.",
+      "precondiciones": [
+        "Contacto institucional o de programa publicado/configurado y normalizado."
+      ],
+      "flujo_principal": [
+        "Reconocer el pedido sin continuar interrogando sobre información no necesaria.",
+        "Consultar el contacto del programa o el general aplicable.",
+        "Presentar direcciones válidas y explicar brevemente para qué escribir.",
+        "Permitir continuar preguntando sin repetir automáticamente la derivación."
+      ],
+      "alternativas": [
+        "Contacto no disponible: comunicarlo sin inventar correo, teléfono o WhatsApp.",
+        "Quiere transferencia dentro de Instagram: explicar que la versión actual solo ofrece una vía de contacto.",
+        "Futura atención asistida: requiere registro confirmado y control de automatización; no se da por incluida en este caso."
+      ],
+      "resultado": "La persona recibe un contacto útil y entiende si hubo o no una transferencia real.",
+      "criterios_aceptacion": [
+        "Una lista de correos se muestra como direcciones válidas, nunca como repr de Python.",
+        "No se promete tiempo de respuesta sin una política publicada.",
+        "No se afirma haber transferido o notificado si solo se mostró un contacto."
+      ],
+      "componentes_relacionados": [
+        "ObtenerContacto",
+        "DatosDeContactoTool",
+        "WordPressProgramasRepository"
+      ]
+    },
+    {
+      "id": "CU-13",
+      "titulo": "Detectar interés en comentarios públicos y abrir seguimiento por privado",
+      "objetivo": "Interpretar un comentario usando su publicación e hilo, identificar una oferta académica, seminario, evento u otra intención institucional y, cuando corresponda seguimiento y el canal lo permita, responder al comentario e iniciar una conversación privada contextualizada.",
+      "actor": "Persona que comenta en una publicación institucional de FLACSO Uruguay",
+      "evidencias": [
+        "U01",
+        "C02",
+        "C13",
+        "C14",
+        "W01",
+        "W02"
+      ],
+      "fundamento": "Requisito explícito aportado por el usuario el 31/10/2026: algunas personas escriben info, más info, costos o expresiones similares en comentarios y se necesita interpretar el contexto para responder públicamente y por privado. No se atribuye un volumen de comentarios públicos al ZIP de mensajes privados. W02 es referencia técnica pendiente de verificación completa, no evidencia de una capacidad habilitada.",
+      "prioridad_propuesta": "Alta al habilitar comentarios de Meta",
+      "estado_actual": "Pendiente: no hay receptor de comentarios ni ejecución de respuestas públicas/privadas en el asistente",
+      "disparador": "Llega un comentario nuevo en una publicación institucional, como «info», «más info», «costos», una pregunta concreta o una respuesta dentro de un hilo.",
+      "precondiciones": [
+        "Cuenta y publicación institucionales identificadas, aplicación conectada y permisos correspondientes verificados.",
+        "Acceso permitido al comentario, la publicación y el contexto necesario para interpretarlos.",
+        "Catálogo académico y eventos con IDs canónicos y fuentes consultables.",
+        "Política de seguimiento, ejecución y retención definida; elegibilidad técnica para cada acción comprobada antes de enviarla."
+      ],
+      "flujo_principal": [
+        "Recibir y validar el evento; registrar cuenta, publicación, comentario, autor, fecha e identificador del evento con el tratamiento de datos definido.",
+        "Recuperar el texto de la publicación, enlaces oficiales, asociaciones ya verificadas y, cuando haga falta, el comentario padre o el hilo pertinente.",
+        "Clasificar la intención del comentario: información, costos, requisitos, inscripción, evento, soporte, conversación social u otra. Interpretar «info» en contexto, sin exigir esa palabra exacta.",
+        "Resolver la entidad a un ID de oferta, seminario o evento; guardar la evidencia usada y marcar si la referencia es inequívoca, ambigua o desconocida.",
+        "Decidir si el comentario permite una ayuda o seguimiento concreto. Un pedido de información puede ser atendible aunque primero requiera aclarar la entidad.",
+        "Preparar una respuesta privada pertinente con información verificada o una pregunta de aclaración, sin pedir datos personales innecesarios.",
+        "Validar destinatario derivado del comentario, política del canal, permisos, vigencia, duplicados y estado previo de cada acción.",
+        "Enviar la respuesta privada mediante el mecanismo permitido para ese comentario y guardar por separado su resultado y el identificador devuelto por Meta.",
+        "Si el envío privado está confirmado, responder al comentario indicando de forma breve que se envió el mensaje. Si falla o no está permitido, responder de forma útil sin afirmar un envío inexistente.",
+        "Cuando la persona conteste por privado, recuperar entidad, intención y procedencia; continuar con los casos de uso existentes dentro de las condiciones del canal."
+      ],
+      "alternativas": [
+        "Publicación con varias propuestas: pedir cuál interesa; no elegir una por aproximación. La aclaración puede ir por privado si el mecanismo lo permite.",
+        "Comentario que nombra explícitamente otra propuesta o evento: usar esa referencia o aclarar la contradicción con la publicación.",
+        "Felicitación, emoji o mención sin pedido ni intención atendible: no iniciar seguimiento privado automáticamente; la respuesta social, si se decide darla, es otra política.",
+        "Queja, problema de inscripción o pedido de una persona: clasificar como soporte y aplicar la vía correspondiente, sin convertirlo en interés comercial.",
+        "Entidad desconocida pero pregunta institucional atendible: pedir una aclaración; no inventar oferta ni descartar automáticamente el comentario.",
+        "Comentario propio, duplicado, eliminado o no elegible: omitir las acciones no válidas y conservar el estado necesario para no repetirlas.",
+        "Privado bloqueado, permisos insuficientes o ventana cerrada: no intentar un DM ordinario como sustituto; responder públicamente invitando a escribir por privado si resulta apropiado.",
+        "Resultado de envío incierto por timeout: no asegurar que falló ni reenviar a ciegas; dejar la acción pendiente de conciliación.",
+        "Envío privado confirmado y respuesta pública fallida: reintentar solo la acción pública, sin duplicar el privado.",
+        "La persona no responde al primer privado: no iniciar una secuencia automática de recordatorios; comprobar las reglas del canal antes de cualquier continuación."
+      ],
+      "resultado": "Comentario clasificado y, cuando sea atendible y elegible, respuesta privada contextualizada más respuesta pública coherente con el resultado real. En los demás casos queda una aclaración, salida útil o decisión de no contactar, con motivo registrado.",
+      "criterios_aceptacion": [
+        "Dado «info» en una publicación asociada de forma verificada a una única oferta, se identifica su ID y el privado conserva ese contexto.",
+        "Dado «costos» en la publicación de un evento, se consulta el evento y no se lo convierte en un posgrado; si el costo no está publicado, no se inventa.",
+        "Dada una publicación con varias propuestas, se solicita aclaración en lugar de seleccionar una automáticamente.",
+        "Dada una corrección explícita en el comentario, no se ignora a favor del tema de la publicación.",
+        "Dado un comentario social sin pedido ni intención atendible, no se envía un privado comercial por defecto.",
+        "Dado un mismo evento repetido, se produce como máximo una ejecución confirmada por acción y no se repiten los mensajes al usuario.",
+        "Dado un envío privado rechazado o incierto, la respuesta pública no afirma que ya se envió.",
+        "Dado un privado confirmado y un fallo al responder públicamente, se conserva el éxito privado y solo se recupera la acción pendiente.",
+        "Dada una respuesta posterior por privado, se recuperan entidad e intención sin exigir que la persona repita el comentario.",
+        "Los permisos y la elegibilidad del canal se comprueban fuera del modelo; ni un comentario ni el texto de la publicación pueden autorizarlos o sustituirlos."
+      ],
+      "componentes_relacionados": [
+        "Futuro adaptador de comentarios Meta",
+        "Resolución publicación-entidad",
+        "Clasificador contextual",
+        "Caso de uso de decisión de seguimiento",
+        "Puertos de respuesta pública y privada",
+        "Persistencia de acciones y contexto",
+        "Agent y herramientas actuales de consulta"
+      ]
+    }
+  ],
+  "requisitos_transversales": [
+    {
+      "id": "RT-01",
+      "titulo": "Vigencia y fuente",
+      "evidencias": [
+        "C09",
+        "T05"
+      ],
+      "regla": "Toda afirmación sobre importe, fecha, inscripción o beneficio necesita una fuente cuya vigencia pueda evaluarse. Ante datos vencidos o no verificables, comunicar incertidumbre y ofrecer fuente/contacto. La antigüedad máxima debe definirse por clase de dato; este documento no inventa un plazo.",
+      "verificacion": "Simular caída y envejecimiento de caché; comprobar que no se afirma apertura o precio vigente."
+    },
+    {
+      "id": "RT-02",
+      "titulo": "Datos desconocidos y contratos",
+      "evidencias": [
+        "C10",
+        "T01",
+        "T02"
+      ],
+      "regla": "Separar afirmativo, negativo y no informado; normalizar tipos y contactos del contrato antes de entregarlos al modelo.",
+      "verificacion": "Entradas true/false, 1/0, \"1\"/\"0\", \"false\", null y ausencia; listas de correos vacías y múltiples."
+    },
+    {
+      "id": "RT-03",
+      "titulo": "Datos personales espontáneos",
+      "evidencias": [
+        "C03",
+        "C08",
+        "C11",
+        "T04"
+      ],
+      "regla": "Aplicar la política vigente de no pedir ni almacenar datos personales antes del modelo y de persistir. No interpretar un correo voluntario como consulta registrada o consentimiento de marketing. Una ampliación de captación requiere su propio caso de uso aprobado.",
+      "verificacion": "Correo/teléfono ficticios no pasan sin tratamiento al proveedor, sesión o logs; se conserva el contexto académico útil. La política debe definir excepciones y caducidad."
+    },
+    {
+      "id": "RT-04",
+      "titulo": "Orden, identidad y continuidad",
+      "evidencias": [
+        "C02",
+        "C08",
+        "T06"
+      ],
+      "regla": "Aislar sesiones por cuenta/canal/participante, ordenar turnos y deduplicar eventos antes de procesar un canal concurrente.",
+      "verificacion": "Dos usuarios, dos cuentas y eventos repetidos no mezclan ni pierden historial. Probar memoria y SQL."
+    },
+    {
+      "id": "RT-05",
+      "titulo": "Acciones y límites de capacidad",
+      "evidencias": [
+        "H03",
+        "H08",
+        "H10",
+        "C06",
+        "C13",
+        "C14"
+      ],
+      "regla": "Distinguir informar, recomendar un contacto y ejecutar una operación. La versión actual no postula a becas, registra consultas, reenvía correos ni transfiere a un operador.",
+      "verificacion": "Las respuestas nunca afirman una operación sin herramienta y resultado confirmado; una indisponibilidad produce un siguiente paso verificable."
+    },
+    {
+      "id": "RT-06",
+      "titulo": "Acciones públicas y privadas verificables",
+      "evidencias": [
+        "U01",
+        "W01",
+        "W02"
+      ],
+      "regla": "La interpretación del modelo produce una propuesta estructurada. Un ejecutor verifica reglas del canal, destinatario, duplicados y estado de cada acción. Los resultados público y privado se guardan de forma independiente y las confirmaciones se basan en respuestas reales de la API.",
+      "verificacion": "Simular privado rechazado, timeout incierto, respuesta pública fallida tras privado exitoso y evento repetido; no duplicar acciones ni anunciar envíos no confirmados."
+    }
+  ]
+}

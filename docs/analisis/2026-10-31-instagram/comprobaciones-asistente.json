@@ -1,0 +1,41 @@
+[
+  {
+    "case": "contacto de WordPress como array",
+    "actual": "['programa@example.invalid']",
+    "expected": "direccion o lista estructurada, sin repr de Python"
+  },
+  {
+    "case": "booleano WordPress cadena 0",
+    "actual": true,
+    "expected": false,
+    "note": "escenario de contrato; no se afirma que todos los registros reales usen este formato"
+  },
+  {
+    "case": "busqueda de sigla DAVIA",
+    "matches": 0,
+    "fullTitleMatches": 1
+  },
+  {
+    "case": "dato personal voluntario",
+    "passedToLLM": "Mi correo es persona@example.invalid",
+    "savedInSession": "Mi correo es persona@example.invalid"
+  },
+  {
+    "case": "cache tras un ano y fuente caida",
+    "cached": {
+      "preinscripcion": {
+        "abierta": true
+      }
+    },
+    "freshnessMetadata": false,
+    "note": "el consumidor no recibe edad ni marca de copia antigua"
+  },
+  {
+    "case": "dos mensajes simultaneos misma sesion",
+    "userMessagesSaved": [
+      "primer fragmento"
+    ],
+    "expectedCount": 2,
+    "note": "riesgo al agregar un canal concurrente; CLI actual procesa en serie"
+  }
+]

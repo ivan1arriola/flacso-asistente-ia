@@ -1,0 +1,27 @@
+{
+  "sha256": "ecf3b002111ff47087f10151adcac1e08e68e3a1e3ee95c84f99cdd3456ea01f",
+  "conversationFolders": 10246,
+  "messages": 77549,
+  "incoming": 35003,
+  "institutional": 42546,
+  "parseErrors": 0,
+  "incomingSharedObjects": 3044,
+  "monthlyMessages": {
+    "2026-08": 1147,
+    "2026-09": 180,
+    "2026-02": 35781,
+    "2026-05": 200,
+    "2026-04": 408,
+    "2025-10": 347,
+    "2026-07": 3239,
+    "2026-10": 117,
+    "2025-11": 1703,
+    "2026-03": 6430,
+    "2026-01": 24030,
+    "2026-06": 387,
+    "2025-12": 3580
+  },
+  "startUtc": "2025-10-14T18:50:56.3390000+00:00",
+  "endUtc": "2026-10-14T17:44:00.3650000+00:00",
+  "method": "Independent full recount of all inbox/message_requests message JSON files. Institutional sender matched exactly. Monthly counts include all messages. Historical filtered category percentages are sourced separately in the report."
+}
