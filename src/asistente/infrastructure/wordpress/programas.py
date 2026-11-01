@@ -1,5 +1,6 @@
 from typing import Any
 
+from asistente.domain.ports import FuenteNoDisponible
 from asistente.domain.programas import (
     Categoria,
     Cohorte,
@@ -58,19 +59,58 @@ class WordPressProgramasRepository:
     def __init__(self, api: WordPressApi) -> None:
         self._api = api
 
+    async def _abreviaciones_ofertas(self) -> dict[int, str]:
+        """Obtiene las abreviaciones oficiales de las ofertas publicadas."""
+        try:
+            ofertas = await self._api.get_json("/wp-json/flacso/v1/ofertas", {"per_page": 200})
+        except FuenteNoDisponible:
+            return {}
+        if not isinstance(ofertas, list):
+            return {}
+        return {
+            int(o["id"]): texto.texto_plano(o.get("abreviacion")).strip()
+            for o in ofertas
+            if isinstance(o, dict)
+            and "id" in o
+            and o.get("estado_publicacion", "publish") == "publish"
+            and texto.texto_plano(o.get("abreviacion")).strip()
+        }
+
     async def listar(self) -> list[ResumenPrograma]:
         datos = await self._api.get_json("/wp-json/flacso/v1/chatbot/catalogo") or {}
-        return [
-            ResumenPrograma(
-                id=int(i["id"]),
-                nombre=texto.texto_plano(i.get("title")),
-                tipo=str(i.get("type") or ""),
-                categoria=_CATEGORIAS[i["kind"]],
-                url=str(i.get("url") or ""),
+        items = [i for i in datos.get("items", []) if i.get("kind") in _CATEGORIAS]
+        abreviaciones: dict[int, str] = {}
+        if any(
+            i["kind"] == "offer" and not (i.get("abreviacion") or i.get("abbreviation"))
+            for i in items
+        ):
+            abreviaciones = await self._abreviaciones_ofertas()
+
+        resultado: list[ResumenPrograma] = []
+        for i in items:
+            id_prog = int(i["id"])
+            categoria = _CATEGORIAS[i["kind"]]
+            abrev = texto.texto_plano(i.get("abreviacion") or i.get("abbreviation")).strip()
+            if not abrev and categoria is Categoria.OFERTA:
+                abrev = abreviaciones.get(id_prog, "")
+            raw_alias = i.get("alias") or i.get("aliases") or ()
+            alias = (
+                tuple(texto.texto_plano(a).strip() for a in raw_alias if texto.texto_plano(a).strip())
+                if isinstance(raw_alias, (list, tuple))
+                else ()
             )
-            for i in datos.get("items", [])
-            if i.get("kind") in _CATEGORIAS
-        ]
+            resultado.append(
+                ResumenPrograma(
+                    id=id_prog,
+                    nombre=texto.texto_plano(i.get("title")),
+                    tipo=str(i.get("type") or ""),
+                    categoria=categoria,
+                    url=str(i.get("url") or ""),
+                    abreviacion=abrev,
+                    alias=alias,
+                )
+            )
+        return resultado
 
     async def convocatorias(self) -> list[Convocatoria]:
         """Todas las cohortes y ediciones del sitio, para consultar por fecha."""

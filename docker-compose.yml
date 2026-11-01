@@ -33,5 +33,18 @@ services:
       - ./tests:/app/tests:ro
     entrypoint: ["sh", "-c", "pip install --quiet '.[dev]' && pytest -q"]
 
+  # HTTP local para la capa Meta: docker compose --profile meta up --build meta
+  # Configurar DATABASE_URL persistente; una sola instancia/worker.
+  meta:
+    build: .
+    env_file: .env
+    profiles: ["meta"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - meta_data:/app/data
+    command: ["uvicorn", "asistente.interfaces.meta.http:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--no-access-log"]
+
 volumes:
   pgdata:
+  meta_data:

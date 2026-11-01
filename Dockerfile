@@ -8,9 +8,10 @@ WORKDIR /app
 
 COPY pyproject.toml ./
 COPY src ./src
-RUN pip install .
+RUN pip install '.[meta]'
 
 RUN useradd --create-home --uid 10001 asistente
+RUN mkdir -p /app/data && chown asistente:asistente /app/data
 USER asistente
 
 CMD ["asistente-consola"]

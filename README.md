@@ -4,7 +4,8 @@ Bot conversacional para mensajes directos (Instagram y Messenger) que responde c
 WordPress (posgrados, seminarios, eventos, convenios, preguntas frecuentes) y recibe pedidos de
 más información (fechas, precios, etc.) que se envía por correo. La IA solo elige qué respuesta de un catálogo corresponde y
 completa sus parámetros; el texto lo arma el código con datos reales, así que es siempre el mismo
-para los mismos datos. Hoy usa Gemini y funciona por consola; el canal de Meta está pendiente.
+para los mismos datos. Usa Gemini y funciona por consola; la capa de mensajes privados Meta
+está preparada y probada localmente, desactivada hasta configurar y verificar las cuentas.
 
 ```text
 Interfaz (consola / Meta) → IncomingMessage → Agent → Selector ⇄ LLMClient (Gemini)
@@ -21,7 +22,7 @@ Interfaz (consola / Meta) → IncomingMessage → Agent → Selector ⇄ LLMClie
 Está en [`docs/`](docs/README.md): [arquitectura](docs/arquitectura.md),
 [conversación y catálogo de respuestas](docs/conversacion.md),
 [canales y presentación](docs/canales-y-presentacion.md) y
-[operación](docs/operacion.md) (configuración, modo prueba, pruebas, problemas frecuentes y
+[operación](docs/operacion.md) (configuración y `asistente-config`, modo prueba, pruebas, problemas frecuentes y
 pendientes). Las instrucciones para agentes de código están en [`AGENTS.md`](AGENTS.md).
 
 ## Capas
@@ -29,10 +30,10 @@ pendientes). Las instrucciones para agentes de código están en [`AGENTS.md`](A
 | Carpeta (`src/asistente/`) | Responsabilidad |
 |---|---|
 | `domain/` | Entidades, reglas y puertos de datos (`ports.py`). Sin dependencias externas. |
-| `application/` | Agente, selector, catálogo de respuestas (`respuestas/`), proceso de pedir más información, casos de uso, presentación por canal y límites. Define los puertos `LLMClient` y `SessionStore` (`ports.py`) y el vocabulario neutral del modelo (`llm.py`). |
-| `infrastructure/` | Implementaciones: `gemini/`, `wordpress/`, `storage/`. |
-| `interfaces/` | Un adaptador por canal. Hoy: `cli.py`. |
-| `container.py` | Único lugar donde se conectan las piezas. |
+| `application/` | Agente, selector, catálogo, proceso de información y casos de uso neutrales. Define los puertos `LLMClient` y `SessionStore` y no identifica canales. |
+| `infrastructure/` | Implementaciones: `gemini/`, `wordpress/`, `storage/` y `meta/` (seguridad, cliente y bandejas persistentes). |
+| `interfaces/` | Consola, HTTP Meta, presentación por medio y atribución externa. |
+| `container.py`, `meta_container.py` | Composición del núcleo y del adaptador de mensajería, respectivamente. |
 
 La regla: `application` y `domain` no importan SDK de ningún proveedor.
 `google.genai` solo aparece en `infrastructure/gemini/`.
@@ -53,6 +54,11 @@ de ningún SDK.
   que cumpla `LLMClient` y elegirla en `container.py`.
 
 ## Ejecutar
+
+La capa de mensajes privados de Instagram/Messenger está preparada y desactivada por defecto.
+Instalar `pip install -e ".[dev,meta]"` y ejecutar `asistente-meta`; ver
+[configuración, capas y pruebas locales](docs/meta-mensajes-privados.md). No está conectada a
+cuentas reales. El núcleo recibe claves opacas y texto, sin saber qué interfaz lo invocó.
 
 ```bash
 cp .env.example .env            # completar GEMINI_API_KEY
@@ -75,7 +81,7 @@ correos. `asistente-consola --como messenger|texto` simula otro medio.
 
 ## Agregar un canal
 
-Declarar las capacidades de su medio y registrar su presentador (`application/presentacion.py`);
+Declarar las capacidades de su medio y registrar su presentador (`interfaces/presentacion.py`);
 crear `interfaces/<canal>.py` que normalice cada mensaje a `IncomingMessage`, llame a
 `app.agent.responder(...)`, pase la respuesta por `presentador_de(canal)` y traduzca los
 mensajes resultantes al formato del medio. Para Meta, validar `X-Hub-Signature-256` con el

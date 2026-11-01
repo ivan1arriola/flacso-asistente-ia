@@ -30,11 +30,11 @@ from asistente.domain.consulta_informacion import (
     EtapaInformacion,
     ProcesoInformacion,
     aplicar,
-    carta_con_utm,
 )
 from asistente.domain.conversacion import EstadoConversacion
 from asistente.domain.programas import Categoria, Foco
 from asistente.infrastructure.storage.serialization import a_dict, desde_dict
+from asistente.interfaces.atribucion import atribuir_respuesta, carta_con_utm
 
 FOCO = Foco(Categoria.OFERTA, 17, "Maestría en Género")
 OFERTA_ABIERTA = Foco(
@@ -149,7 +149,7 @@ async def test_confirmar_registra_una_vez_con_los_datos_normalizados():
     agente, store, registro, _ = await _hasta_confirmar(llm_extra=(interpretar("confirmar"),))
     assert await agente.reply(mensaje("sí")) == REGISTRADA
     (consulta,) = registro.consultas
-    assert consulta.programa == FOCO and consulta.canal == "consola"
+    assert consulta.programa == FOCO and consulta.conversacion_id == "consola:u1"
     assert (consulta.datos.correo, consulta.datos.pais) == ("lucia@example.org", "Chile")
     assert consulta.event_id.startswith("metabot-") and len(consulta.event_id) == 72
     assert await _proceso(store) is None
@@ -323,15 +323,16 @@ async def test_el_mensaje_final_no_cambia_entre_ejecuciones():
 # --- Carta con UTM --------------------------------------------------------------------------------------
 
 
-CARTA = (
-    "https://flacso.edu.uy/formacion/maestrias/genero/carta"
-    "?utm_source=consola&utm_medium=dm&utm_campaign=asistente_ia&utm_content=carta"
-)
+CARTA_BASE = "https://flacso.edu.uy/formacion/maestrias/genero/carta"
+CARTA = CARTA_BASE + "?utm_source=consola&utm_medium=dm&utm_campaign=asistente_ia&utm_content=carta"
 
 
-async def test_oferta_abierta_muestra_la_carta_con_utm_ademas_del_correo():
+async def test_oferta_abierta_muestra_la_carta_ademas_del_correo_y_la_consola_la_atribuye():
     agente, store, _, _ = await _hasta_confirmar(foco=OFERTA_ABIERTA, llm_extra=(interpretar("confirmar"),))
-    r = await agente.responder(mensaje("sí"))
+    nucleo = await agente.responder(mensaje("sí"))
+    assert nucleo.texto == f"{REGISTRADA}\n\nCarta del programa: {CARTA_BASE}"  # el núcleo no atribuye
+    assert [(o.titulo, o.url) for o in nucleo.opciones] == [("Ver carta", CARTA_BASE)]
+    r = atribuir_respuesta(nucleo, "consola")
     assert r.texto == f"{REGISTRADA}\n\nCarta del programa: {CARTA}"
     assert [(o.titulo, o.url) for o in r.opciones] == [("Ver carta", CARTA)]
     assert "utm_source" not in " ".join(m.text for m in (await sesion_de(store)).history)
@@ -355,7 +356,7 @@ async def test_si_el_registro_falla_no_se_muestra_la_carta():
 
 
 def test_la_carta_conserva_los_parametros_que_ya_tenia_la_url():
-    assert carta_con_utm("https://x.org/p/?lang=es", "instagram").startswith(
+    assert carta_con_utm("https://x.org/p/carta?lang=es", "instagram").startswith(
         "https://x.org/p/carta?lang=es&utm_source=instagram&utm_medium=dm"
     )
 
@@ -646,7 +647,7 @@ def test_el_simulador_no_acumula_consultas_sin_limite():
     from asistente.infrastructure.wordpress.consultas import SimuladorRegistroConsultas
 
     simulador = SimuladorRegistroConsultas()
-    consulta = ConsultaInformacion("metabot-" + "a" * 64, "consola", FOCO, DatosContacto(nombre="Ana"), "m")
+    consulta = ConsultaInformacion("metabot-" + "a" * 64, "consola:local", FOCO, DatosContacto(nombre="Ana"), "m")
     for _ in range(200):
         asyncio.run(simulador.registrar(consulta))
     assert len(simulador.simuladas) == 50

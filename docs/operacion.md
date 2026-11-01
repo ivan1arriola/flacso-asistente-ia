@@ -25,6 +25,11 @@ docker compose --profile db up -d db            # PostgreSQL local
 Para PostgreSQL local, en `.env`:
 `DATABASE_URL=postgresql+asyncpg://asistente:asistente@db:5432/asistente`.
 
+> **Restricción de despliegue (un solo proceso):** `KeyedLock` y `LimitadorFrecuencia` viven en la
+> memoria del proceso. El servicio debe ejecutarse con **un solo worker y una sola réplica** (por
+> ejemplo, `uvicorn ... --workers 1`). Escalar a múltiples procesos requiere bloqueo transaccional
+> en PostgreSQL (`SELECT … FOR UPDATE` o advisory locks) y estado compartido.
+
 ## Configuración
 
 Se lee de `.env` (ver `.env.example`; **nunca se commitea**) o de variables de entorno.
@@ -41,6 +46,85 @@ Se lee de `.env` (ver `.env.example`; **nunca se commitea**) o de variables de e
 | `INSCRIPCIONES_EMAIL` | vacío | Correo general de contacto. Sin él, no hay correo general al derivar. |
 | `FLACSO_INQUIRIES_TOKEN` | vacío | Token del puente de consultas del plugin. **Vacío = modo prueba.** |
 | `HISTORY_MAX_MESSAGES` | `30` | Mensajes que se conservan de cada conversación. |
+
+### Parámetros propuestos de límites y retención (pendientes de aprobación)
+
+Los valores por defecto en `config.py`, `guardrails.py` y `retencion.py` son **propuestas técnicas
+configurables** (no decisiones cerradas). Los límites, la expiración lógica y la purga física
+se activan por separado y están **desactivados por defecto**. Cambiar un plazo o una cuota no
+activa la política: hay que habilitar el indicador correspondiente después de revisar sus valores.
+
+| Variable | Propuesta por defecto | Qué regula |
+|---|---|---|
+| `RATE_LIMIT_ENABLED` | `false` | Habilita las cuotas por conversación, el tope global de IA y el tope de cola. El recorte de historial sigue vigente aunque esté desactivado. |
+| `RATE_LIMIT_MAX_MESSAGES` | `8` | Mensajes admitidos por conversación en la ventana normal (contempla escritura fragmentada en 2–4 mensajes). |
+| `RATE_LIMIT_WINDOW_SECONDS` | `60` | Ventana en segundos del límite por conversación. |
+| `RATE_LIMIT_ACTIVE_ORDER_MARGIN` | `4` | Margen adicional en la misma ventana con un pedido activo. Cancelar se procesa sin consumir IA. |
+| `RATE_LIMIT_GLOBAL_MAX_LLM_CALLS` | `120` | Tope de llamadas lógicas al modelo por proceso; comparte `RATE_LIMIT_WINDOW_SECONDS`. Los reintentos HTTP y el respaldo no son llamadas lógicas adicionales de este contador. |
+| `RATE_LIMIT_MAX_QUEUED_PER_SESSION` | `4` | Tope de turnos activos o esperando el bloqueo de una conversación. |
+| `RETENTION_EXPIRATION_ENABLED` | `false` | Habilita la caducidad al cargar; puede recortar datos que se persistirán en el siguiente guardado. No habilita la purga. |
+| `SESSION_OPTIONS_TTL_SECONDS` | `3600` | Vigencia de opciones guardadas: 1 hora. |
+| `SESSION_IDLE_TTL_SECONDS` | `15552000` | Expiración lógica tras 180 días de inactividad. |
+| `SESSION_CONFIRMATION_TTL_SECONDS` | `7200` | Vigencia del resumen: 2 horas. Un «sí» posterior exige revisar el resumen de nuevo. |
+| `SESSION_PENDING_ORDER_TTL_SECONDS` | `86400` | Pedido incompleto inactivo: 24 horas. |
+| `SESSION_UNCERTAIN_RECONCILIATION_TTL_SECONDS` | `2592000` | Conserva la identidad de un pedido incierto durante 30 días de inactividad. |
+| `SESSION_RETENTION_DAYS` | `30` | Umbral de inactividad para la purga física. |
+| `RETENTION_PURGE_ENABLED` | `false` | Activa o desactiva `TareaPurgaPeriodica` (`PurgarSesionesVencidas`). **Dejar en `false` hasta aprobar la política.** |
+| `RETENTION_PURGE_INTERVAL_SECONDS` | `3600` | Intervalo de ejecución de la tarea de purga cuando está habilitada. |
+
+La purga es independiente: `RETENTION_PURGE_ENABLED=true` permite borrar filas aun cuando la
+expiración lógica esté apagada. Revisar también el plazo de conciliación antes de activarla.
+No activar ninguno de los tres indicadores solo para probar la consola sobre datos reales.
+
+**Corrección de configuración del 01/11/2026:** los nombres publicados en la primera entrega
+(`RATE_LIMIT_ACTIVE_ORDER_BONUS`, `RATE_LIMIT_MAX_GLOBAL_LLM`, `MAX_PENDING_PER_CONVERSATION`
+y `RETENTION_*_TTL_HOURS/DAYS`) no eran leídos por `Settings`. Reemplazarlos por los nombres de
+esta tabla, convirtiendo horas/días a segundos donde corresponda. Se eliminó
+`RATE_LIMIT_GLOBAL_LLM_WINDOW_SECONDS`: ambos contadores comparten `RATE_LIMIT_WINDOW_SECONDS`.
+El `.env` real no fue modificado por esta corrección.
+
+La construcción con `build_application` no inicia tareas. La CLI llama a `await app.start()`
+dentro del loop y siempre ejecuta `await app.close()` al salir. Otros canales pueden usar
+`async with app`; `start()` es idempotente mientras la aplicación esté abierta y rechaza una
+aplicación ya cerrada.
+
+## Cambiar la configuración de Gemini (`asistente-config`)
+
+Para cambiar la clave, el modelo, el respaldo o el nivel de razonamiento sin editar el `.env` a mano.
+Se usa por SSH, en la carpeta del proyecto. Solo permite esas 4 variables; **nunca muestra una clave
+completa** (solo sus últimos 4 caracteres). Diseño y motivos:
+[`docs/superpowers/specs/2026-11-01-cli-configuracion-design.md`](superpowers/specs/2026-11-01-cli-configuracion-design.md).
+
+```bash
+asistente-config status                              # qué configuración hay, sin secretos
+asistente-config set --modelo gemini-3.5-flash --razonamiento low
+asistente-config set --clave                         # pide la clave sin mostrarla
+asistente-config show                                # qué cambiaría + una huella
+asistente-config apply 4cfbf9495659                  # aplica SOLO lo que revisaste
+```
+
+`set` solo **prepara** (`.env.pendiente`): no cambia nada activo ni reinicia. `apply` exige la huella
+que mostró `show` y entonces: valida con el mismo `Settings` del servicio, **prueba Gemini** con la
+configuración nueva, respalda el `.env`, lo reescribe, recrea **solo** el servicio de la API y comprueba
+su salud. Si no queda sano, restaura el `.env` anterior. Opciones útiles: `--sin-respaldo` (quita el
+modelo de respaldo), `--clave-stdin`, `--omitir-sonda` (sin red), `--sin-reinicio` (solo escribe el
+archivo; recrear el servicio queda a mano) y `descartar`.
+
+Se adapta al servidor con `--env` / `ASISTENTE_ENV_FILE`, `--servicio` / `ASISTENTE_SERVICIO` (por
+defecto `meta`), `--perfil` / `ASISTENTE_PERFIL` (`meta`), `--directorio` / `ASISTENTE_COMPOSE_DIR` (donde
+está `docker-compose.yml`) y `--url` / `ASISTENTE_URL` (`http://127.0.0.1:8000`).
+
+**Archivos** que deja junto al `.env` (todos privados): `.env.pendiente`, los últimos 5 respaldos
+`.env.bak.<fecha>` (copias exactas; **guardan claves viejas**: protegé la carpeta), `.env.cambios.log`
+(quién, cuándo y qué variables, nunca valores) y `.env.lock`.
+
+**Si algo sale mal:** un error de la sonda o de validación no cambia nada. Si falló la salud, el comando
+ya restauró el `.env` y lo dice; el pendiente sigue guardado. Si ni la reversión levantó el servicio, el
+mensaje indica el respaldo: copiarlo sobre `.env` y recrear el servicio a mano. Un `.env.lock` huérfano
+(tras un corte) se borra a mano.
+
+> Aplicar con Meta activo recrea la API y deja trabajos en curso en «revisión»: conviene hacerlo sin
+> actividad. `status` muestra el estado del **archivo**, no el de un contenedor ya en ejecución.
 
 ## Modo prueba
 
@@ -71,7 +155,7 @@ por la cola transaccional de Mautic.
 
 | Campo | Contenido |
 |---|---|
-| `eventId` | `metabot-` + SHA-256 de canal, usuario, programa y correo. Estable: reintentar no duplica. |
+| `eventId` | `metabot-` + SHA-256 de canal, usuario, programa, correo e `id_proceso`. Estable: reintentar el mismo pedido no duplica. |
 | `channel` | `instagram`, `messenger` o `consola`. |
 | `academic` | `{kind: offer\|seminar, id}` del programa. El servidor lo resuelve y lo valida (publicado y del tipo correcto). |
 | `firstName`, `lastName`, `email` | Obligatorios; el correo se valida. |
@@ -81,27 +165,28 @@ por la cola transaccional de Mautic.
 **Qué no hace.** El puente fija `marketingConsentGranted = false`: registrar una consulta **no**
 da consentimiento comercial. Respuestas: `200` con `ok` (y `duplicate` si ya existía), `422` por
 datos inválidos, `401` por token incorrecto, `503` si el servicio o la base no están disponibles.
-Un timeout (8 s) o un 5xx se informan a la persona como «no se pudo registrar» sin decir que se
-envió.
+Un timeout (8 s) o un 5xx se informan a la persona como «no se pudo confirmar el registro» sin decir
+que no se envió, y marcan `registro_incierto=True`.
 
 ## Cuotas y costos de Gemini
 
 El plan gratuito de Google AI tiene topes bajos por modelo y por día (en las pruebas, 20 pedidos
 por día en los modelos «flash» y 500 en «flash-lite»; los números cambian y se ven en AI Studio →
-Límite de frecuencia). Cada mensaje gasta **un** pedido (cero si es un saludo), pero **en producción hace falta plan
-pago**.
+Límite de frecuencia). Cada mensaje gasta **un** pedido (cero si es un saludo o cancelación
+determinista), pero **en producción hace falta plan pago**.
 
 Qué ayuda a gastar menos:
 
 - Una sola llamada a la IA por mensaje: elegir la respuesta (el texto lo arma el código).
 - Los saludos, agradecimientos y despedidas no gastan ninguna.
+- `LimitadorFrecuencia` frena ráfagas por conversación y topes globales antes de invocar al modelo.
 - `GEMINI_THINKING_LEVEL=minimal` y un modelo «lite».
 - `GEMINI_FALLBACK_MODEL` evita caer al mensaje de error cuando el principal se queda sin cuota.
 
 ## Pruebas
 
 ```bash
-pytest -q        # sin red, sin clave de Gemini
+pytest -q        # 378 tests, sin red, sin clave de Gemini
 ```
 
 El agente se prueba con un modelo guionado (`ScriptLLM`, en `tests/helpers.py`) que devuelve qué
@@ -113,6 +198,9 @@ registro de consultas, con un transporte HTTP simulado. Las pruebas verifican **
 | `test_agent.py` | El agente: elegir y ejecutar una respuesta, saludos sin IA, elecciones inválidas, fallos del proveedor y del sitio, bloqueo por conversación, utilidades de Gemini. |
 | `test_respuestas.py` | Cada respuesta del catálogo: texto y opciones exactos con datos conocidos. |
 | `test_informacion.py` | El proceso de pedir más información: datos, confirmación, cancelación, registro, textos finales, carta con UTM, serialización. |
+| `test_siglas.py` | Búsqueda y resolución por abreviaciones oficiales (`MEDUTIC` → `24160`), siglas derivadas (`MEIT`), alias verificados, preservación de `Diploma != Diplomado` y aclaración ante ambigüedad. |
+| `test_cierre_recursos.py` | Cierre coordinado e idempotente (`Aplicacion.close()`, `cli.main`) en salida normal, interrupción y error, sin filtrar secretos en logs. |
+| `test_limites_y_retencion.py` | Límites por conversación y globales con reloj inyectable, margen para pedidos activos, expiración de confirmación (2 h), pedidos pendientes (24 h), sesiones (180 d) y preservación de `registro_incierto` en purga. |
 | `test_convocatorias.py` | El caso de uso de fechas y su lectura desde el sitio. |
 | `test_opciones.py` | Tocar una opción equivale a escribirla; dibujo de las opciones en consola. |
 | `test_presentacion.py` | Estrategias por canal y sus límites. |
@@ -123,6 +211,7 @@ registro de consultas, con un transporte HTTP simulado. Las pruebas verifican **
 | `test_wordpress_contrato.py` | Lectura de las fichas con el formato real de WordPress (correos en lista, banderas). |
 | `test_wordpress_api.py` | Caché de WordPress y su antigüedad máxima. |
 | `test_registro_wordpress.py` | El registro de la consulta en el puente del plugin. |
+| `test_operacion_config.py` | `asistente-config`: lista cerrada, secretos que no se muestran, huella, respaldo exacto, reversión y bloqueo. |
 | `test_sql_store.py` | Almacén SQL con SQLite. |
 
 Lo que las pruebas **no** cubren: conversaciones reales con Gemini, el sitio real y PostgreSQL
@@ -136,26 +225,28 @@ real. Para eso, probar a mano por consola.
 | «[modo prueba…]» al iniciar | Falta `FLACSO_INQUIRIES_TOKEN`. Es lo esperado fuera de producción. |
 | Falla el arranque con «Nivel de razonamiento inválido» | `GEMINI_THINKING_LEVEL` debe ser `minimal`, `low`, `medium` o `high`. |
 | Falla el arranque con «FLACSO_INQUIRIES_TOKEN debe tener al menos 32 caracteres» | El token es más corto que el que exige el plugin. |
-| Al confirmar dice que no se pudo registrar | El plugin no está desplegado o no tiene el token, o el sitio no respondió. Revisar `wp-config.php` y el log del sitio. |
+| Al confirmar dice que no se pudo confirmar el registro | El plugin no está desplegado o no tiene el token, o el sitio no respondió. Revisar `wp-config.php` y el log del sitio. El pedido conserva su `id_proceso` (`registro_incierto=True`) para que reintentar no duplique. |
 | No aparecen botones | Se está simulando un medio sin botones (`--como texto`) o el canal no tiene presentador registrado. |
-| Una búsqueda no encuentra un programa que existe | La búsqueda exige que estén todas las palabras en el nombre; no entiende siglas. Probar con otras palabras del título. |
+| Una búsqueda no encuentra un programa que existe | La búsqueda resuelve por título completo, abreviación oficial (`abreviacion` en WordPress, como `MEDUTIC`), alias verificado, todas las palabras del nombre/tipo o sigla derivada explícita (`MEIT`). No tolera errores de tipeo: probar con otras palabras del título o su sigla oficial. |
 | Responde «No pudimos entender su consulta» a algo razonable | El modelo no eligió una respuesta válida o completó mal un parámetro. En la consola se ve la respuesta elegida; si pasa seguido con un tipo de pregunta, ajustar la `description` de esa respuesta o sumar una. |
 
 ## Pendientes
 
 En orden sugerido:
 
-1. **Adaptador de Meta** (`interfaces/`): webhook con validación de `X-Hub-Signature-256`,
-   respuesta 200 inmediata y procesamiento aparte, deduplicación de eventos, agrupar mensajes
-   seguidos, ventana de 24 horas, traducción de los mensajes de presentación y de los botones
-   tocados. Verificar los límites de Meta cargados en `Capacidades`.
-2. **Límite por persona** contra el spam (mensajes por minuto) antes de abrir el canal.
-3. **Retención:** definir cuánto se guardan las conversaciones y programar
-   `SqlSessionStore.purge_older_than`.
-4. **Bloqueo en la base** si se despliega más de un proceso (hoy `KeyedLock` es en memoria): o se
-   corre con un solo worker, o se usa `SELECT … FOR UPDATE` en `SqlSessionStore`.
-5. **Búsqueda** por siglas y tolerancia a errores de tipeo.
-6. **Convención UTM** de la carta: confirmarla con quien lee las métricas.
-7. **Cierre de recursos:** `GeminiClient.close()` existe pero nada lo llama al apagar.
-8. **Interfaz para WordPress** (widget) con el mismo patrón que los demás canales.
-9. **Migraciones** con Alembic si crece el esquema (hoy `create_all` crea la tabla `sesiones`).
+1. **Activación de Meta:** la capa de DMs está preparada y probada localmente. Ver
+   [configuración y recuperación](meta-mensajes-privados.md). Falta validar cuentas/permisos,
+   HTTPS y comportamiento real con cuentas de prueba, aprobar retención de inbox/outbox y
+   desplegar. No agrupa mensajes consecutivos ni procesa comentarios públicos.
+2. **Aprobar políticas de límites y retención:** revisar las propuestas configurables en
+   `config.py` (`RATE_LIMIT_*`, `RETENTION_*`) y decidir si se activa `RETENTION_PURGE_ENABLED=true`
+   en producción.
+3. **Bloqueo distribuido en la base** si se despliega más de un proceso (hoy `KeyedLock` y
+   `LimitadorFrecuencia` son en memoria y exigen un solo worker/proceso): usar `SELECT … FOR UPDATE`
+   o advisory locks en `SqlSessionStore`.
+4. **Exponer `abreviacion` directo en `/wp-json/flacso/v1/chatbot/catalogo`** en el plugin de
+   WordPress para evitar la lectura complementaria de `/wp-json/flacso/v1/ofertas` (hoy cacheada
+   5 min por `WordPressApi`).
+5. **Convención UTM** de la carta: confirmarla con quien lee las métricas.
+6. **Interfaz para WordPress** (widget) con el mismo patrón que los demás canales.
+7. **Migraciones** con Alembic si crece el esquema (hoy `create_all` crea la tabla `sesiones`).

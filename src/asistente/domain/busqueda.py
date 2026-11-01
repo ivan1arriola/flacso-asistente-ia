@@ -67,3 +67,49 @@ def puntaje(consulta: str, texto: str) -> float:
     if not buscadas:
         return 0.0
     return len(buscadas & _palabras(texto)) / len(buscadas)
+
+
+_CONECTORES_SIGLA = frozenset(
+    {
+        "a", "al", "ante", "bajo", "con", "contra", "de", "del", "desde", "durante",
+        "e", "el", "en", "entre", "hacia", "hasta", "la", "las", "lo", "los", "para",
+        "por", "segun", "sin", "sobre", "tras", "un", "una", "unas", "unos", "y", "o", "u",
+    }
+)
+
+
+def _tokens(texto: str) -> list[str]:
+    """Tokens alfanuméricos en minúscula y sin tildes, sin recortar la «s» final."""
+    return re.findall(r"[a-z0-9]+", _sin_tildes(texto))
+
+
+def siglas_derivadas(nombre: str) -> set[str]:
+    """Siglas derivadas del título con reglas explícitas (mínimo 3 caracteres).
+
+    Toma la inicial de cada palabra significativa (con y sin la conjunción «y»).
+    No omite palabras sustantivas como «especialización» para no fusionar Diploma y Diplomado.
+    """
+    palabras = _tokens(nombre)
+    sin_y = "".join(p[0] for p in palabras if p not in _CONECTORES_SIGLA)
+    con_y = "".join(p[0] for p in palabras if p not in (_CONECTORES_SIGLA - {"y"}))
+    return {s for s in (sin_y, con_y) if len(s) >= 3}
+
+
+def coincide_alias(consulta: str, alias: str, nombre: str, tipo: str) -> bool:
+    """True si la consulta identifica el alias/abreviación y el resto de sus palabras
+    significativas (p. ej. el tipo «diploma» vs «diplomado») coinciden con el programa."""
+    buscada = _tokens(alias)
+    texto = _tokens(consulta)
+    n = len(buscada)
+    if not n or len(texto) < n:
+        return False
+    palabras_programa = _palabras(f"{nombre} {tipo}")
+    for i in range(len(texto) - n + 1):
+        if texto[i : i + n] == buscada:
+            resto = texto[:i] + texto[i + n :]
+            if not resto:
+                return True
+            significativas = _palabras(" ".join(resto)) - _PALABRAS_VACIAS
+            if significativas <= palabras_programa:
+                return True
+    return False

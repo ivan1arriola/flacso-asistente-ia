@@ -1,21 +1,24 @@
 import logging
+import time
+import unicodedata
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import date
 from functools import reduce
 
 from asistente.application.formato import a_texto_plano, enmascarar_datos_personales
-from asistente.application.guardrails import Limits, trim_history
+from asistente.application.guardrails import LimitadorFrecuencia, Limits, trim_history
 from asistente.application.heuristicas import es_trivial, tipo_trivial
 from asistente.application.llm import Message
 from asistente.application.locks import KeyedLock
 from asistente.application.messages import IncomingMessage
-from asistente.application.ports import SessionStore, Sesion
-from asistente.application.proceso_informacion import ProcesoInformacionFlow
+from asistente.application.ports import Sesion, SessionStore
+from asistente.application.proceso_informacion import TEXTO_CANCELADO, ProcesoInformacionFlow
 from asistente.application.respuesta import Respuesta
+from asistente.application.respuestas import vistas
 from asistente.application.respuestas.base import Catalogo, Contexto, Salida
-from asistente.application.selector import Selector
 from asistente.application.seleccion import resolver_opcion
+from asistente.application.selector import Selector
 from asistente.domain.conversacion import transicion
 
 log = logging.getLogger(__name__)
@@ -28,6 +31,41 @@ FALLBACK_REPLY = (
 # Lo que queda en el historial en lugar de datos personales.
 _USUARIO_REDACTADO = "(datos para el pedido de información)"
 _RESPUESTA_REDACTADA = "(respuesta del pedido de información)"
+
+_FRASES_CANCELAR = frozenset(
+    {
+        "cancelar",
+        "cancelo",
+        "cancelar no quiero recibir mas informacion",
+        "no quiero recibir mas informacion",
+    }
+)
+
+_FRASES_CONFIRMAR_EXPIRADO = frozenset(
+    {
+        "si",
+        "si enviar",
+        "si confirmo",
+        "si confirmo el envio",
+        "confirmo",
+        "confirmar",
+        "enviar",
+        "dale",
+        "ok",
+        "listo",
+        "corregir",
+        "corregir un dato",
+        "quiero corregir un dato",
+    }
+)
+
+
+def _normalizar_frase(texto: str) -> str:
+    sin_tildes = "".join(
+        c for c in unicodedata.normalize("NFD", texto.lower()) if unicodedata.category(c) != "Mn"
+    )
+    limpio = "".join(c if c.isalnum() or c.isspace() else " " for c in sin_tildes)
+    return " ".join(limpio.split())
 
 
 class Agent:
@@ -47,6 +85,8 @@ class Agent:
         limits: Limits,
         locks: KeyedLock | None = None,
         hoy: Callable[[], date] = date.today,
+        reloj: Callable[[], float] = time.monotonic,
+        limitador: LimitadorFrecuencia | None = None,
     ) -> None:
         self._store = store
         self._catalogo = catalogo
@@ -55,6 +95,7 @@ class Agent:
         self._limits = limits
         self._locks = locks or KeyedLock()
         self._hoy = hoy
+        self._limitador = limitador or LimitadorFrecuencia(limits, reloj=reloj)
 
     async def reply(self, message: IncomingMessage) -> str:
         """Solo el texto de la respuesta (lo que necesita un canal sin botones)."""
@@ -62,11 +103,35 @@ class Agent:
 
     async def responder(self, message: IncomingMessage) -> Respuesta:
         """Texto y opciones elegibles; el canal decide cómo dibujarlas."""
+        if (
+            self._limits.max_en_espera_por_sesion > 0
+            and self._locks.en_espera(message.session_key) >= self._limits.max_en_espera_por_sesion
+        ):
+            return Respuesta(vistas.TEXTO_LIMITE_FRECUENCIA)
+
         async with self._locks.acquire(message.session_key):
             sesion = await self._store.load(message.session_key)
             text = message.text.strip()[: self._limits.max_user_text_chars]
+            elegida = resolver_opcion(text, sesion.opciones)  # «2», «la segunda»
+            texto_efectivo = elegida.texto_al_elegir if elegida is not None else text
+            pedido_activo = sesion.estado.informacion is not None
+
+            # Una cancelación explícita de un pedido abierto se resuelve sin gastar cuota ni IA.
+            if pedido_activo and _normalizar_frase(texto_efectivo) in _FRASES_CANCELAR:
+                salida = Salida(TEXTO_CANCELADO, redactar=True, actualiza_proceso=True)
+                respuesta = self._cerrar(sesion, texto_efectivo, salida)
+                sesion.history = trim_history(sesion.history, self._limits.history_max_messages)
+                await self._store.save(message.session_key, sesion)
+                return respuesta
+
+            if not self._limitador.admitir_mensaje(
+                message.session_key, pedido_activo=pedido_activo
+            ):
+                log.info("Límite de frecuencia alcanzado para sesión")
+                return Respuesta(vistas.texto_limite_frecuencia(pedido_activo), sesion.opciones)
+
             try:
-                respuesta = await self._turno(sesion, message, text)
+                respuesta = await self._turno(sesion, message, texto_efectivo)
             except Exception:
                 log.exception("Falló el proveedor de IA")
                 respuesta = Respuesta(FALLBACK_REPLY)
@@ -76,18 +141,28 @@ class Agent:
             return respuesta
 
     async def _turno(self, sesion: Sesion, message: IncomingMessage, text: str) -> Respuesta:
-        elegida = resolver_opcion(text, sesion.opciones)  # «2», «la segunda»
-        if elegida is not None:
-            text = elegida.texto_al_elegir  # lo mismo que si hubiera tocado la opción
+        pedido_expirado = sesion.estado.pedido_expirado
+        if pedido_expirado:
+            sesion.estado = replace(sesion.estado, pedido_expirado=False)
+            if (
+                sesion.estado.informacion is None
+                and _normalizar_frase(text) in _FRASES_CONFIRMAR_EXPIRADO
+            ):
+                return self._cerrar(
+                    sesion, text, Salida(vistas.TEXTO_PEDIDO_EXPIRADO, vistas.MENU_INICIAL)
+                )
+
         ctx = Contexto(
             estado=sesion.estado,
-            canal=message.channel,
+            conversacion_id=message.conversation_id,
             usuario=message.user_id,
             hoy=self._hoy(),
             primer_contacto=not any(m.role == "assistant" for m in sesion.history),
         )
 
         if sesion.estado.informacion is not None:
+            if not self._limitador.admitir_llamada_ia():
+                return Respuesta(vistas.texto_limite_frecuencia(True), sesion.opciones)
             salida = await self._informacion.continuar(ctx, text)
             if salida is not None:
                 return self._cerrar(sesion, text, salida)
@@ -96,9 +171,18 @@ class Agent:
         if es_trivial(text):  # saludo, gracias, chau: no hace falta la IA
             nombre, args = "saludo", {"tipo": tipo_trivial(text)}
         else:
+            if not self._limitador.admitir_llamada_ia():
+                return Respuesta(
+                    vistas.texto_limite_frecuencia(sesion.estado.informacion is not None),
+                    sesion.opciones,
+                )
             historial = [*sesion.history, Message(role="user", text=text)]
             elegida = await self._selector.elegir(historial, sesion.estado, ctx.hoy)
             nombre, args = elegida or ("no_entendi", {})
+            if pedido_expirado and nombre == "no_entendi":
+                return self._cerrar(
+                    sesion, text, Salida(vistas.TEXTO_PEDIDO_EXPIRADO, vistas.MENU_INICIAL)
+                )
         log.info("Respuesta elegida: %s", nombre)
 
         salida = await self._catalogo.ejecutar(nombre, args, ctx)

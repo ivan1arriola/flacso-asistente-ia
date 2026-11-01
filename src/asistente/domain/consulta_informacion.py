@@ -10,7 +10,7 @@ from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any, Literal
 
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
 from asistente.domain.programas import Categoria, Foco
@@ -52,28 +52,16 @@ REQUERIDOS = tuple(c for c in CAMPOS if c not in OPCIONALES)
 _CORREO = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s.]+$")
 
 
-def carta_con_utm(url_programa: str, canal: str) -> str:
-    """Enlace a la carta de una oferta (`<url>/carta`, como en el plugin) con su atribución.
+def enlace_de_carta(programa: Foco) -> str:
+    """Enlace a la carta de una oferta (`<url>/carta`, como en el plugin), sin atribución.
 
-    Convención UTM del asistente: fuente = canal, medio = dm, campaña = asistente_ia.
-    Conserva los parámetros que la URL ya traiga.
+    Conserva los parámetros que la URL ya traiga. Solo las ofertas con inscripción abierta
+    tienen carta para mostrar; si no, vacío.
     """
-    partes = urlsplit(url_programa)
-    consulta = dict(parse_qsl(partes.query))
-    consulta |= {
-        "utm_source": canal,
-        "utm_medium": "dm",
-        "utm_campaign": "asistente_ia",
-        "utm_content": "carta",
-    }
-    ruta = partes.path.rstrip("/") + "/carta"
-    return urlunsplit((partes.scheme, partes.netloc, ruta, urlencode(consulta), ""))
-
-
-def enlace_de_carta(programa: Foco, canal: str) -> str:
-    """Solo las ofertas con inscripción abierta tienen carta para mostrar; si no, vacío."""
     if programa.categoria is Categoria.OFERTA and programa.inscripcion_abierta and programa.url:
-        return carta_con_utm(programa.url, canal)
+        partes = urlsplit(programa.url)
+        ruta = partes.path.rstrip("/") + "/carta"
+        return urlunsplit((partes.scheme, partes.netloc, ruta, partes.query, ""))
     return ""
 
 
@@ -117,6 +105,10 @@ class ProcesoInformacion:
     # Identifica ESTE pedido. Reintentar la confirmación (por un error de red) no lo duplica en el
     # sitio, pero un pedido nuevo de la misma persona, meses después, es otra consulta.
     id_proceso: str = field(default_factory=lambda: uuid4().hex)
+    # True si se intentó confirmar y el sitio no respondió con certeza (timeout / 5xx).
+    registro_incierto: bool = False
+    # True si la etapa de confirmación venció por inactividad y debe revisarse el resumen de nuevo.
+    confirmacion_expirada: bool = False
 
 
 @dataclass(frozen=True)
@@ -124,7 +116,7 @@ class ConsultaInformacion:
     """Lo que se registra en el sitio al confirmar."""
 
     event_id: str
-    canal: str
+    conversacion_id: str
     programa: Foco
     datos: DatosContacto
     mensaje: str

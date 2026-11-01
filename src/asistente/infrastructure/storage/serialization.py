@@ -67,6 +67,7 @@ def a_dict(sesion: Sesion) -> dict[str, Any]:
         "estado": {
             "etapa": sesion.estado.etapa.value,
             "foco": _foco_a_dict(sesion.estado.foco),
+            "pedido_expirado": sesion.estado.pedido_expirado,
             "informacion": (
                 {
                     "etapa": informacion.etapa.value,
@@ -74,6 +75,8 @@ def a_dict(sesion: Sesion) -> dict[str, Any]:
                     "programa": _foco_a_dict(informacion.programa),
                     "consulta": informacion.consulta,
                     "id_proceso": informacion.id_proceso,
+                    "registro_incierto": informacion.registro_incierto,
+                    "confirmacion_expirada": informacion.confirmacion_expirada,
                 }
                 if informacion
                 else None
@@ -102,12 +105,15 @@ def desde_dict(data: dict[str, Any]) -> Sesion:
     estado = EstadoConversacion(
         etapa=Etapa(data["estado"]["etapa"]),
         foco=_foco_desde_dict(data["estado"]["foco"]),
+        pedido_expirado=bool(data["estado"].get("pedido_expirado", False)),
         informacion=(
             ProcesoInformacion(
                 EtapaInformacion(informacion["etapa"]),
                 _datos_desde_dict(informacion["datos"]),
                 _foco_desde_dict(informacion["programa"]),
                 informacion.get("consulta", ""),
+                registro_incierto=bool(informacion.get("registro_incierto", False)),
+                confirmacion_expirada=bool(informacion.get("confirmacion_expirada", False)),
                 **({"id_proceso": informacion["id_proceso"]} if informacion.get("id_proceso") else {}),
             )
             if informacion

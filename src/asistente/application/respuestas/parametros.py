@@ -10,7 +10,7 @@ AYUDA_TIPO = (
 )
 
 AYUDA_PROGRAMA = (
-    "Nombre o tema del programa tal como lo escribió la persona. Vacío si se refiere a «ese "
+    "Nombre, sigla o tema del programa tal como lo escribió la persona. Vacío si se refiere a «ese "
     "programa» y ya hay uno en foco."
 )
 

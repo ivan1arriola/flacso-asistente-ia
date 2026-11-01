@@ -1,3 +1,4 @@
+import inspect
 import logging
 import time
 from collections.abc import Callable
@@ -48,3 +49,24 @@ class LLMConRespaldo:
         return await self._respaldo.generate(
             history, system_prompt, tools, forzar_herramienta, obligar_herramienta
         )
+
+    async def close(self) -> None:
+        """Cierra el cliente principal y el de respaldo sin propagar secretos si uno falla."""
+        vistos: set[int] = set()
+        for cliente in (self._principal, self._respaldo):
+            if id(cliente) in vistos:
+                continue
+            vistos.add(id(cliente))
+            cerrar = getattr(cliente, "close", None) or getattr(cliente, "aclose", None)
+            if cerrar is None:
+                continue
+            try:
+                resultado = cerrar()
+                if inspect.isawaitable(resultado):
+                    await resultado
+            except Exception as exc:
+                log.warning(
+                    "Error al cerrar cliente de modelo %s (%s)",
+                    type(cliente).__name__,
+                    type(exc).__name__,
+                )

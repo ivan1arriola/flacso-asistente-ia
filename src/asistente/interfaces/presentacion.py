@@ -1,13 +1,13 @@
-"""Estrategias de presentación: cada canal sabe qué puede enviar.
+"""Estrategias de presentación: cada medio sabe qué puede enviar.
 
-El agente devuelve una `Respuesta` neutral. La estrategia del canal la convierte en los
-mensajes que ese medio admite, y degrada lo que no soporta: sin botones de enlace, la URL
+El agente devuelve una `Respuesta` neutral. La estrategia del medio la convierte en los
+mensajes que admite, y degrada lo que no soporta: sin botones de enlace, la URL
 pasa al texto; sin respuestas rápidas, las opciones se listan en el texto.
 
 Es la única capa que conoce los límites de cada medio. El transporte (consola hoy, Meta
 después) solo traduce estos mensajes a su formato: no decide nada.
 
-    Respuesta ──▶ Presentador del canal ──▶ [Mensaje...] ──▶ transporte del canal
+    Respuesta ──▶ Presentador del medio ──▶ [Mensaje...] ──▶ transporte del medio
 """
 
 from dataclasses import dataclass
@@ -69,13 +69,13 @@ class Capacidades:
 
 
 class Presentador(Protocol):
-    """Estrategia: convierte una respuesta neutral en los mensajes que el canal puede enviar."""
+    """Estrategia: convierte una respuesta neutral en los mensajes que el medio puede enviar."""
 
     def presentar(self, respuesta: Respuesta) -> list[Mensaje]: ...
 
 
 def _lineas(opciones: list[Opcion]) -> str:
-    """Opciones como texto, para canales (o casos) sin botones."""
+    """Opciones como texto, para medios (o casos) sin botones."""
     return "\n".join(
         f"{o.titulo}: {o.url}" if o.es_enlace else f"- {o.titulo}" + (f" ({o.detalle})" if o.detalle else "")
         for o in opciones
@@ -166,7 +166,7 @@ class PresentadorConWidgets:
         )
 
 
-# --- Registro de canales -----------------------------------------------------------
+# --- Registro de medios -----------------------------------------------------------
 
 _INSTAGRAM = Capacidades(max_caracteres=1000, respuestas_rapidas=13, botones=3, enlaces=True, lista=10)
 _MESSENGER = Capacidades(max_caracteres=2000, respuestas_rapidas=13, botones=3, enlaces=True, lista=10)
@@ -180,5 +180,5 @@ PRESENTADORES: dict[str, Presentador] = {
 
 
 def presentador_de(canal: str) -> Presentador:
-    """La estrategia del canal; un canal desconocido recibe solo texto."""
+    """La estrategia del medio; un medio desconocido recibe solo texto."""
     return PRESENTADORES.get(canal) or PresentadorTexto()

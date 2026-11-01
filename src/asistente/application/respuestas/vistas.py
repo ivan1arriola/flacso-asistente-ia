@@ -40,6 +40,23 @@ TEXTO_SIN_FUENTE = (
 )
 TEXTO_FALLO = "No pudimos completar su consulta en este momento. Intente nuevamente en unos minutos."
 
+TEXTO_LIMITE_FRECUENCIA = (
+    "Recibimos muchos mensajes seguidos. Por favor, aguarde unos segundos e intente nuevamente."
+)
+TEXTO_LIMITE_FRECUENCIA_PEDIDO_ACTIVO = (
+    "Recibimos muchos mensajes seguidos. Su solicitud de información sigue guardada; "
+    "por favor, aguarde unos segundos para confirmar, corregir o cancelar."
+)
+TEXTO_PEDIDO_EXPIRADO = (
+    "Su solicitud de información anterior venció por inactividad y los datos temporales fueron "
+    "eliminados. Si desea recibir más información de un programa, indíquenos nuevamente cuál "
+    "le interesa."
+)
+
+
+def texto_limite_frecuencia(pedido_activo: bool = False) -> str:
+    return TEXTO_LIMITE_FRECUENCIA_PEDIDO_ACTIVO if pedido_activo else TEXTO_LIMITE_FRECUENCIA
+
 
 def fecha(valor: date | datetime | None) -> str:
     return valor.strftime("%d/%m/%Y") if valor else ""

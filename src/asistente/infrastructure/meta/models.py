@@ -1,0 +1,51 @@
+"""Modelos de datos para la capa de transporte Meta (Instagram y Messenger)."""
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Literal
+
+
+@dataclass(frozen=True)
+class MetaCuenta:
+    """Configuración de una cuenta o página conectada a Meta.
+
+    Para Instagram se utiliza Instagram Login nativo (graph.instagram.com).
+    Para Messenger se utiliza el token de la página (graph.facebook.com).
+    """
+
+    channel: Literal["instagram", "messenger"]
+    account_id: str
+    access_token: str = field(repr=False)
+    app_secret: str = field(repr=False)
+    verify_token: str = field(repr=False)
+    api_version: str
+
+
+@dataclass(frozen=True)
+class EventoMeta:
+    """Evento normalizado de mensaje entrante recibido vía webhook.
+
+    Los identificadores de cuenta y destinatario quedan en este modelo de
+    infraestructura; el núcleo del chat solo consume `conversation_id`.
+    """
+
+    key: str
+    event_id: str
+    channel: str
+    account_id: str
+    user_id: str
+    text: str
+    occurred_at: datetime
+
+    @property
+    def conversation_id(self) -> str:
+        return f"{self.channel}:{self.account_id}:{self.user_id}"
+
+
+@dataclass(frozen=True)
+class ResultadoEnvio:
+    """Resultado del intento de envío a través de la API Graph."""
+
+    estado: Literal["enviada", "rechazada", "incierta"]
+    message_id: str = ""
+    codigo: str = ""

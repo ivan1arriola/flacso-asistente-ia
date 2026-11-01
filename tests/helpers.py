@@ -1,5 +1,6 @@
 """Piezas de prueba compartidas: un modelo guionado y repositorios simulados. Sin red."""
 
+from dataclasses import replace
 from datetime import date, datetime
 
 from asistente.application.agent import Agent
@@ -52,6 +53,7 @@ class ScriptLLM:
     def __init__(self, *guion: dict) -> None:
         self._guion = iter(guion)
         self.llamadas: list[tuple[str, str, list[Message]]] = []
+        self.cerrado: int = 0
 
     @property
     def cantidad(self) -> int:
@@ -74,23 +76,38 @@ class ScriptLLM:
         self.llamadas.append(("elegir", system_prompt, list(history)))
         return LLMReply(tool_calls=(ToolCall(paso["respuesta"], paso["args"]),))
 
+    async def close(self) -> None:
+        self.cerrado += 1
+
 
 class RegistroFalso:
     def __init__(self, estado: str = "registrada") -> None:
         self.estado = estado
         self.consultas: list[ConsultaInformacion] = []
+        self.cerrado: int = 0
 
     async def registrar(self, consulta: ConsultaInformacion) -> ResultadoRegistro:
         self.consultas.append(consulta)
         return ResultadoRegistro(self.estado)  # type: ignore[arg-type]
 
+    async def close(self) -> None:
+        self.cerrado += 1
+
 
 # --- Datos de prueba ----------------------------------------------------------------
 
 
-def resumen(id, nombre, tipo, url="") -> ResumenPrograma:
+def resumen(id, nombre, tipo, url="", abreviacion="", alias=()) -> ResumenPrograma:
     categoria = Categoria.SEMINARIO if tipo == "seminario" else Categoria.OFERTA
-    return ResumenPrograma(id, nombre, tipo, categoria, url or f"https://flacso.edu.uy/{id}/")
+    return ResumenPrograma(
+        id,
+        nombre,
+        tipo,
+        categoria,
+        url or f"https://flacso.edu.uy/{id}/",
+        abreviacion=abreviacion,
+        alias=tuple(alias),
+    )
 
 
 def cohorte(abierta=True, inicio=date(2027, 4, 7), numero=3) -> Cohorte:
@@ -129,7 +146,14 @@ class RepoProgramas:
         self._convocatorias = list(convocatorias)
 
     async def listar(self):
-        return self._catalogo
+        resultado = []
+        for p in self._catalogo:
+            if not p.abreviacion and p.categoria is Categoria.OFERTA and p.id in self._ofertas:
+                abrev = self._ofertas[p.id].abreviacion
+                if abrev:
+                    p = replace(p, abreviacion=abrev)
+            resultado.append(p)
+        return resultado
 
     async def convocatorias(self):
         return self._convocatorias
@@ -184,6 +208,8 @@ def armar(
     institucional: RepoInstitucional | None = None,
     correo: str = "",
     store: InMemorySessionStore | None = None,
+    limits: Limits | None = None,
+    reloj=None,
 ):
     """El asistente completo con repositorios simulados. Devuelve (agente, almacén, registro)."""
     registro = registro or RegistroFalso()
@@ -198,15 +224,21 @@ def armar(
         ahora=lambda: datetime(2026, 11, 1, 12, 0),
         correo=correo,
     )
+    kwargs = {"reloj": reloj} if reloj is not None else {}
     agente = Agent(
-        store=store, catalogo=catalogo, selector=Selector(llm, catalogo), informacion=flujo,
-        limits=Limits(), hoy=lambda: HOY,
+        store=store,
+        catalogo=catalogo,
+        selector=Selector(llm, catalogo),
+        informacion=flujo,
+        limits=limits or Limits(),
+        hoy=lambda: HOY,
+        **kwargs,
     )
     return agente, store, registro
 
 
 def mensaje(texto: str, usuario: str = "u1", canal: str = "consola") -> IncomingMessage:
-    return IncomingMessage(channel=canal, user_id=usuario, text=texto)
+    return IncomingMessage(conversation_id=f"{canal}:{usuario}", user_id=usuario, text=texto)
 
 
 async def con_foco(store: InMemorySessionStore, foco: Foco, usuario: str = "u1", canal: str = "consola"):
@@ -219,4 +251,3 @@ async def con_foco(store: InMemorySessionStore, foco: Foco, usuario: str = "u1",
 
 def sesion_de(store: InMemorySessionStore, usuario: str = "u1", canal: str = "consola"):
     return store.load(f"{canal}:{usuario}")
-

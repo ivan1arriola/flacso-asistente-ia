@@ -1,6 +1,6 @@
 """Estrategias de presentación por canal: qué mensajes recibe cada medio."""
 
-from asistente.application.presentacion import (
+from asistente.interfaces.presentacion import (
     Capacidades,
     MensajeBotones,
     MensajeLista,

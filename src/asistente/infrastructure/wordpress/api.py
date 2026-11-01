@@ -46,3 +46,6 @@ class WordPressApi:
             raise FuenteNoDisponible(path) from error
         self._cache[clave] = (self._reloj(), datos)
         return datos
+
+    async def close(self) -> None:
+        await self._http.aclose()

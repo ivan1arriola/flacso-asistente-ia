@@ -1,0 +1,15 @@
+Delegación de trabajo para flacso-asistente-ia. El usuario pidió delegarte los pendientes del control actual y ordenó que la adaptación a Meta espere.
+
+Leé primero AGENTS.md y docs/analisis/2026-11-01-control-pendientes/README.md, el informe y su evidencia JSON. La base ce28114 pasa 241 tests. F01–F09 y F11 ya fueron corregidos; F10 sigue limitado a una instancia. No reabras la auditoría vieja como si esos fallos siguieran presentes. Hay cambios de documentación locales de Codex: preservalos.
+
+Trabajo delegado:
+1. Implementar búsqueda por abreviaciones oficiales y alias verificados, con resolución por ID canónico y aclaración ante ambigüedad, preservando Diploma/Diplomado. Caso comprobable: la oferta 24160 tiene abreviacion MEDUTIC; el título completo se encuentra y MEDUTIC no. No asumir que siglas históricas como DAVIA siguen publicadas.
+2. Implementar cierre coordinado de recursos de aplicación/CLI: almacén, HTTP de WordPress y clientes de modelo principal/respaldo, en salida normal, error e interrupción. Preservar separación hexagonal.
+3. Diseñar y preparar políticas configurables de límite por persona y retención/expiración, con pruebas de reloj y documentación. Los plazos/cuotas todavía no fueron elegidos por el usuario: presentá valores como propuestas, no como decisiones ya aprobadas; no actives borrado sobre datos reales. Considerá mensajes fragmentados, confirmaciones/correcciones y pedidos con resultado incierto cuya identidad debe poder conciliarse.
+4. Mantener explícita la restricción de un solo proceso; el escalado y un bloqueo distribuido quedan pendientes.
+
+Fuera de alcance: Meta, webhooks, mensajes/comentarios reales, registros externos, campañas, cambios de secretos o permisos, despliegue, commit y push. No enviar el ZIP ni chats privados a un proveedor. Usá datos ficticios y verificaciones locales; consultas públicas de lectura solo si hacen falta.
+
+Validación: agregar regresiones significativas y comprobar la suite completa, distinguiendo pruebas ejecutadas de revisión estática y verificaciones de red. Si algún permiso impide ejecutar algo, informá el bloqueo; no cambies protecciones ni abandones sin resumen.
+
+Al terminar devolvé SIEMPRE un resumen con archivos cambiados, comportamiento, pruebas y resultados exactos, decisiones propuestas y pendientes/bloqueos. Guardá también ese resumen en docs/analisis/2026-11-01-control-pendientes/resultado-antigravity.md. El trabajo de implementación de siglas/cierre puede avanzar; las decisiones de retención/cuotas quedan explícitas para revisión.

@@ -13,16 +13,18 @@ class RegistrarConsultaInformacion:
     def __init__(self, registro: RegistroConsultas) -> None:
         self._registro = registro
 
-    async def ejecutar(self, proceso: ProcesoInformacion, canal: str, usuario: str) -> ResultadoRegistro:
+    async def ejecutar(
+        self, proceso: ProcesoInformacion, conversacion_id: str, usuario: str
+    ) -> ResultadoRegistro:
         programa = proceso.programa
         if programa is None or proceso.datos.faltantes():
             return ResultadoRegistro("rechazada")
         consulta = ConsultaInformacion(
             event_id=_event_id(
-                canal, usuario, programa.categoria.value, programa.id, proceso.datos.correo,
+                conversacion_id, programa.categoria.value, programa.id, proceso.datos.correo,
                 proceso.id_proceso,
             ),
-            canal=canal,
+            conversacion_id=conversacion_id,
             programa=programa,
             datos=proceso.datos,
             mensaje=f"Solicita más información (fechas, precios, etc.) de «{programa.nombre}» desde el asistente.",
@@ -35,8 +37,11 @@ class RegistrarConsultaInformacion:
 
 
 def _event_id(
-    canal: str, usuario: str, categoria: str, programa_id: int, correo: str, id_proceso: str
+    conversacion_id: str, categoria: str, programa_id: int, correo: str, id_proceso: str
 ) -> str:
-    """Estable dentro de un mismo pedido: reintentar la confirmación no lo duplica en el sitio."""
-    base = ":".join([canal, usuario, categoria, str(programa_id), correo, id_proceso])
+    """Estable dentro de un mismo pedido: reintentar la confirmación no lo duplica en el sitio.
+
+    La preimagen y su prefijo se conservan para no cambiar identidades ya registradas.
+    """
+    base = ":".join([conversacion_id, categoria, str(programa_id), correo, id_proceso])
     return "metabot-" + hashlib.sha256(base.encode()).hexdigest()

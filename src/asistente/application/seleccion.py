@@ -1,6 +1,6 @@
 """Elegir una opción mostrada escribiendo su número o su posición («2», «la segunda»).
 
-En Instagram o Messenger las opciones no siempre se pueden tocar: la persona puede escribir.
+En un mensaje directo las opciones no siempre se pueden tocar: la persona puede escribir.
 Se resuelve acá, antes de la IA, con las opciones del mensaje anterior. Solo cuentan las que se
 eligen (no los enlaces), en el orden en que se mostraron.
 """

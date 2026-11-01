@@ -46,6 +46,8 @@ class ResumenPrograma:
     tipo: str  # maestria, diploma, diplomado, seminario... (Diploma ≠ Diplomado)
     categoria: Categoria
     url: str
+    abreviacion: str = ""
+    alias: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

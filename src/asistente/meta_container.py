@@ -1,0 +1,82 @@
+"""Composición del adaptador Meta. El núcleo se ensambla en container.py."""
+
+import logging
+import re
+from dataclasses import dataclass
+
+from asistente.config import Settings
+from asistente.container import build_application
+from asistente.infrastructure.meta.client import MetaClient
+from asistente.infrastructure.meta.models import MetaCuenta
+from asistente.infrastructure.meta.store import MetaEventStore
+from asistente.interfaces.meta.worker import ConsumidorMeta
+
+log = logging.getLogger(__name__)
+
+
+def cuentas_configuradas(settings: Settings) -> dict[str, MetaCuenta]:
+    cuentas = {}
+    for canal, habilitado, account_id, token, secret in (
+        ('instagram', settings.meta_instagram_enabled, settings.meta_instagram_account_id,
+         settings.meta_instagram_access_token, settings.meta_instagram_app_secret),
+        ('messenger', settings.meta_messenger_enabled, settings.meta_messenger_page_id,
+         settings.meta_messenger_access_token, settings.meta_messenger_app_secret),
+    ):
+        if not habilitado:
+            continue
+        if not re.fullmatch(r'v\d+\.\d+', settings.meta_graph_api_version):
+            raise ValueError('Elegir META_GRAPH_API_VERSION para la app de Meta.')
+        if not re.fullmatch(r'[0-9]+', account_id):
+            raise ValueError(f'Configurar el ID de cuenta de {canal}.')
+        if not secret.get_secret_value() or not settings.meta_verify_token.get_secret_value():
+            raise ValueError(f'Configurar secretos de verificación de {canal}.')
+        if settings.meta_send_enabled and not token.get_secret_value():
+            raise ValueError(f'Configurar token de acceso de {canal} antes de habilitar envíos.')
+        cuentas[canal] = MetaCuenta(
+            channel=canal, account_id=account_id, access_token=token.get_secret_value(),
+            app_secret=secret.get_secret_value(), verify_token=settings.meta_verify_token.get_secret_value(),
+            api_version=settings.meta_graph_api_version,
+        )
+    return cuentas
+
+
+@dataclass
+class MetaRuntime:
+    aplicacion: object
+    store: MetaEventStore
+    cuentas: dict
+    clientes: dict
+    consumidor: ConsumidorMeta
+
+    async def start(self):
+        await self.store.inicializar()
+        await self.store.recuperar_interrumpidos()
+        await self.aplicacion.start()
+        self.consumidor.iniciar()
+
+    async def close(self):
+        for recurso in (self.consumidor, *self.clientes.values(), self.aplicacion, self.store):
+            try:
+                await recurso.close()
+            except Exception as exc:
+                log.warning('Error al cerrar adaptador Meta (%s)', type(exc).__name__)
+
+
+def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
+    cuentas = cuentas_configuradas(settings)
+    if not cuentas:
+        return None
+    if not settings.database_url or ':memory:' in settings.database_url:
+        raise ValueError('Meta requiere DATABASE_URL persistente, no una base en memoria.')
+    if not settings.gemini_api_key:
+        raise ValueError('Configurar el proveedor del asistente antes de habilitar Meta.')
+    # El modo de ensayo tampoco debe disparar el registro institucional real.
+    efectivos = settings if settings.meta_send_enabled else settings.model_copy(
+        update={'flacso_inquiries_token': ''}
+    )
+    app = build_application(efectivos)
+    store = MetaEventStore(settings.database_url, settings.meta_max_pending_events)
+    clientes = {canal: MetaClient(cuenta) for canal, cuenta in cuentas.items()}
+    consumidor = ConsumidorMeta(app.agent, store, clientes, enviar=settings.meta_send_enabled,
+                               procesamiento_timeout=settings.meta_processing_timeout_seconds)
+    return MetaRuntime(app, store, cuentas, clientes, consumidor)

@@ -27,7 +27,7 @@ class Contexto:
     """Lo que una respuesta puede saber del momento: no de la persona, sino de la conversación."""
 
     estado: EstadoConversacion
-    canal: str
+    conversacion_id: str
     usuario: str
     hoy: date
     primer_contacto: bool = False

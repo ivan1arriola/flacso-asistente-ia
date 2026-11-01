@@ -34,12 +34,15 @@ def _conteo(programas: list[ResumenPrograma]) -> dict[str, int]:
 class PlantillaBuscarProgramas(Plantilla):
     name = "buscar_programas"
     description = (
-        "La persona quiere explorar qué hay: por tema («algo de género») o por tipo "
+        "La persona quiere explorar qué hay: por tema («algo de género»), sigla o por tipo "
         "(«qué maestrías tienen»). Muestra una lista para elegir."
     )
 
     class Params(BaseModel):
-        consulta: str = Field(default="", description="Tema o palabras del nombre. Vacío si solo pide un tipo.")
+        consulta: str = Field(
+            default="",
+            description="Tema, sigla o palabras del nombre. Vacío si solo pide un tipo.",
+        )
         tipo: Tipo = Field(default="cualquiera", description=AYUDA_TIPO)
 
     def __init__(self, buscar: BuscarProgramas) -> None:
@@ -118,7 +121,7 @@ Aspecto = Literal[
 class PlantillaFichaPrograma(Plantilla):
     name = "ficha_programa"
     description = (
-        "La persona quiere información de UN programa concreto (nombre, o «ese programa»): "
+        "La persona quiere información de UN programa concreto (nombre, sigla o «ese programa»): "
         "requisitos, modalidad, fechas, inscripción, duración, reconocimiento, o un resumen."
     )
 
@@ -158,4 +161,3 @@ class PlantillaFichaPrograma(Plantilla):
             vistas.opciones_de_ficha(ficha),
             (ProgramaConsultado(ficha.foco),),
         )
-

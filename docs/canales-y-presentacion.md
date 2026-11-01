@@ -13,7 +13,7 @@ agente decidiera la forma, habría que tocarlo con cada canal nuevo.
 ```text
 Respuesta (neutral)  ──▶  Presentador del canal  ──▶  [Mensaje, ...]  ──▶  transporte
  texto + opciones          decide la forma             ya adaptados          solo traduce
- (application/respuesta)   (application/presentacion)                        (consola, Meta)
+ (application/respuesta)   (interfaces/presentacion)                        (consola, Meta)
 ```
 
 ### La respuesta neutral
@@ -107,7 +107,7 @@ sigue siendo `consola`.
 ## Sumar un canal
 
 1. **Capacidades:** declarar las de su medio y registrar su presentador en `PRESENTADORES`
-   (`application/presentacion.py`). Un canal sin presentador recibe solo texto.
+   (`interfaces/presentacion.py`). Un canal sin presentador recibe solo texto.
 2. **Transporte:** crear `interfaces/<canal>.py` que normalice cada mensaje entrante a
    `IncomingMessage`, llame a `app.agent.responder(...)`, pase la respuesta por
    `presentador_de(canal).presentar(...)` y traduzca cada `Mensaje` al formato del medio. No debe
@@ -117,6 +117,6 @@ sigue siendo `consola`.
    mensaje.
 4. **Probar:** una prueba en `tests/test_presentacion.py` con las capacidades del medio.
 
-Pendiente en el adaptador de Meta (no existe todavía): validar `X-Hub-Signature-256` con el
-secreto de la app, responder 200 de inmediato y procesar en segundo plano, deduplicar eventos,
-agrupar los mensajes seguidos de una misma persona y respetar la ventana de 24 horas.
+El adaptador Meta está implementado y desactivado por defecto: valida firmas/cuentas, persiste
+antes del 200, deduplica eventos, procesa con un consumidor y guarda cada parte de salida.
+Ver [mensajes privados Meta](meta-mensajes-privados.md). No agrupa mensajes consecutivos todavía.

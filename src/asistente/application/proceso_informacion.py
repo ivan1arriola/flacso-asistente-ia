@@ -25,8 +25,8 @@ from asistente.domain.consulta_informacion import (
     NIVELES,
     OPCIONALES,
     DatosContacto,
-    NivelAcademico,
     EtapaInformacion,
+    NivelAcademico,
     ProcesoInformacion,
     aplicar,
     enlace_de_carta,
@@ -123,6 +123,7 @@ class ProcesoInformacionFlow:
             a_tipo(tipo),
             redactar=any((nuevos or {}).values()),
             id_proceso=previo.id_proceso if previo else None,
+            registro_incierto=previo.registro_incierto if previo else False,
         )
 
     async def continuar(self, ctx: Contexto, texto: str) -> Salida | None:
@@ -137,8 +138,12 @@ class ProcesoInformacionFlow:
             return Salida(TEXTO_CANCELADO, redactar=True, actualiza_proceso=True)
         if it.accion == "cambiar_programa":
             return await self._resolver_programa(
-                None, proceso.datos, it.programa.strip(), a_tipo(it.tipo),
+                None,
+                proceso.datos,
+                it.programa.strip(),
+                a_tipo(it.tipo),
                 id_proceso=proceso.id_proceso,
+                registro_incierto=proceso.registro_incierto,
             )
 
         nuevos = {c: getattr(it, c) for c in CAMPOS}
@@ -154,18 +159,23 @@ class ProcesoInformacionFlow:
             consulta = it.programa.strip() or proceso.consulta
             if consulta or it.tipo != "cualquiera":
                 return await self._resolver_programa(
-                    None, datos, consulta, a_tipo(it.tipo), redactar=any(nuevos.values()),
+                    None,
+                    datos,
+                    consulta,
+                    a_tipo(it.tipo),
+                    redactar=any(nuevos.values()),
                     id_proceso=proceso.id_proceso,
+                    registro_incierto=proceso.registro_incierto,
                 )
             return self._salida(proceso, TEXTO_ELEGIR_PROGRAMA, redactar=any(nuevos.values()))
 
         if proceso.etapa is EtapaInformacion.CONFIRMANDO:
             if it.accion == "confirmar" and sin_cambios and not datos.faltantes():
-                return await self._enviar(proceso, ctx.canal, ctx.usuario)
+                return await self._enviar(proceso, ctx.conversacion_id, ctx.usuario)
             if it.accion == "continuar" and sin_cambios:
                 # Sale de la confirmación: un «sí» suelto después no envía nada sin ver el resumen.
                 return self._salida(
-                    replace(proceso, etapa=EtapaInformacion.RECOPILANDO),
+                    replace(proceso, etapa=EtapaInformacion.RECOPILANDO, confirmacion_expirada=False),
                     "¿Qué dato desea corregir?",
                     redactar=True,
                 )
@@ -193,28 +203,39 @@ class ProcesoInformacionFlow:
         tipo: str | None,
         redactar: bool = False,
         id_proceso: str | None = None,
+        registro_incierto: bool = False,
     ) -> Salida:
         """Identifica el programa; si no alcanza el texto, pregunta (y recuerda qué buscaba)."""
-        propio = {"id_proceso": id_proceso} if id_proceso else {}  # sigue siendo el mismo pedido
+        propio: dict = {"registro_incierto": registro_incierto}
+        if id_proceso:
+            propio["id_proceso"] = id_proceso  # sigue siendo el mismo pedido
         if consulta or tipo:
             resolucion = await self._resolver.ejecutar(consulta, tipo)
             if resolucion.estado == "unico":
                 elegido = resolucion.programas[0]
                 ficha = await self._obtener.ejecutar(elegido.categoria, elegido.id)
                 if ficha is not None:
-                    return self._fijar(ficha.foco, datos, id_proceso)
+                    return self._fijar(ficha.foco, datos, id_proceso, registro_incierto)
             pendiente = ProcesoInformacion(
                 EtapaInformacion.ELIGIENDO_PROGRAMA, datos, None, consulta, **propio
             )
             sal = vistas.salida_de_resolucion(resolucion, consulta)
             return self._salida(pendiente, sal.texto, sal.opciones, redactar, sal.eventos)
         if foco is not None:
-            return self._fijar(foco, datos, id_proceso)
+            return self._fijar(foco, datos, id_proceso, registro_incierto)
         pendiente = ProcesoInformacion(EtapaInformacion.ELIGIENDO_PROGRAMA, datos, **propio)
         return self._salida(pendiente, TEXTO_ELEGIR_PROGRAMA, redactar=redactar)
 
-    def _fijar(self, foco: Foco, datos: DatosContacto, id_proceso: str | None = None) -> Salida:
-        propio = {"id_proceso": id_proceso} if id_proceso else {}
+    def _fijar(
+        self,
+        foco: Foco,
+        datos: DatosContacto,
+        id_proceso: str | None = None,
+        registro_incierto: bool = False,
+    ) -> Salida:
+        propio: dict = {"registro_incierto": registro_incierto}
+        if id_proceso:
+            propio["id_proceso"] = id_proceso
         proceso = ProcesoInformacion(EtapaInformacion.RECOPILANDO, datos, foco, **propio)
         sal = self._pedir_datos(proceso, intro=True)
         return replace(sal, eventos=(ProgramaConsultado(foco),))
@@ -225,14 +246,20 @@ class ProcesoInformacionFlow:
         programa = proceso.programa
         assert programa is not None
         faltantes = proceso.datos.faltantes()
+        expirada = proceso.confirmacion_expirada
 
         if not faltantes and not rechazados:
-            proceso = replace(proceso, datos=proceso.datos.con_profesion_por_defecto())
+            proceso = replace(
+                proceso,
+                datos=proceso.datos.con_profesion_por_defecto(),
+                confirmacion_expirada=False,
+            )
             resumen = "\n".join(
                 f"- {ETIQUETAS[c].capitalize()}: {getattr(proceso.datos, c)}" for c in CAMPOS
             )
+            aviso = "La confirmación anterior venció por inactividad. " if expirada else ""
             texto = (
-                f"Por favor, verifique sus datos:\n{resumen}\n\n"
+                f"{aviso}Por favor, verifique sus datos:\n{resumen}\n\n"
                 f"¿Confirma el envío de más información de «{programa.nombre}» a {proceso.datos.correo}?"
             )
             return self._salida(
@@ -244,6 +271,8 @@ class ProcesoInformacionFlow:
 
         pedidos = proceso.datos.sin_pedir()
         partes = []
+        if expirada and not intro:
+            partes.append("La confirmación anterior venció por inactividad.")
         if rechazados:
             detalle = "; ".join(f"{ETIQUETAS[c]} ({_PISTAS[c]})" for c in rechazados)
             partes.append(f"No pudimos validar: {detalle}.")
@@ -260,19 +289,19 @@ class ProcesoInformacionFlow:
             partes.append("Puede enviarlos todos juntos en un mismo mensaje.")
         opciones = _OPCIONES_NIVEL if faltantes == ["nivel_academico"] else ()
         return self._salida(
-            replace(proceso, etapa=EtapaInformacion.RECOPILANDO),
+            replace(proceso, etapa=EtapaInformacion.RECOPILANDO, confirmacion_expirada=False),
             " ".join(partes),
             opciones,
             redactar=True,
         )
 
-    async def _enviar(self, proceso: ProcesoInformacion, canal: str, usuario: str) -> Salida:
+    async def _enviar(self, proceso: ProcesoInformacion, conversacion_id: str, usuario: str) -> Salida:
         """Registra la consulta y responde con un texto fijo sobre el correo y la carta."""
-        resultado = await self._registrar.ejecutar(proceso, canal, usuario)
+        resultado = await self._registrar.ejecutar(proceso, conversacion_id, usuario)
         nombre = proceso.programa.nombre if proceso.programa else ""
         correo = proceso.datos.correo
         contacto = self._contacto
-        carta = enlace_de_carta(proceso.programa, canal) if proceso.programa else ""
+        carta = enlace_de_carta(proceso.programa) if proceso.programa else ""
 
         match resultado.estado:
             case "registrada":
@@ -294,7 +323,7 @@ class ProcesoInformacionFlow:
                 )
             case "rechazada":
                 return self._salida(
-                    proceso,
+                    replace(proceso, confirmacion_expirada=False),
                     "El sitio no aceptó los datos y no se envió ningún correo. Revise el "
                     "correo electrónico y el resto de los datos y confirme nuevamente.",
                     _OPCIONES_CONFIRMAR,
@@ -302,7 +331,7 @@ class ProcesoInformacionFlow:
                 )
             case _:
                 return self._salida(
-                    proceso,
+                    replace(proceso, registro_incierto=True, confirmacion_expirada=False),
                     "No pudimos confirmar el registro de su consulta en este momento. Si no "
                     "recibe el correo en unos minutos, puede confirmar nuevamente o escribir "
                     f"a {contacto}.",

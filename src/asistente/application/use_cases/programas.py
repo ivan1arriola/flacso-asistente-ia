@@ -4,7 +4,13 @@ from datetime import date
 from typing import Literal
 
 from asistente.domain import reglas
-from asistente.domain.busqueda import cantidad_palabras, contiene_titulo, puntaje
+from asistente.domain.busqueda import (
+    cantidad_palabras,
+    coincide_alias,
+    contiene_titulo,
+    puntaje,
+    siglas_derivadas,
+)
 from asistente.domain.ports import ProgramasRepository
 from asistente.domain.programas import (
     Categoria,
@@ -36,12 +42,40 @@ class BuscarProgramas:
             todos = [p for p in todos if p.tipo == tipo]
         if not consulta.strip():
             return todos
-        # Si trae un título completo, es ese programa (no los que lo mencionan de pasada).
+        # 1. Si trae un título completo, es ese programa (no los que lo mencionan de pasada).
         exactos = [p for p in todos if contiene_titulo(consulta, p.nombre)]
         if exactos:
-            return [max(exactos, key=lambda p: cantidad_palabras(p.nombre))]
-        # Deben estar todas las palabras: «maestría género» no devuelve «diploma».
-        return [p for p in todos if puntaje(consulta, f"{p.nombre} {p.tipo}") == 1.0]
+            max_palabras = max(cantidad_palabras(p.nombre) for p in exactos)
+            return [p for p in exactos if cantidad_palabras(p.nombre) == max_palabras]
+        # 2. Abreviación oficial del programa (prioridad sobre alias y siglas derivadas).
+        por_abreviacion = [
+            p
+            for p in todos
+            if p.abreviacion and coincide_alias(consulta, p.abreviacion, p.nombre, p.tipo)
+        ]
+        if por_abreviacion:
+            return por_abreviacion
+        # 3. Alias verificados explícitos en el resumen del catálogo.
+        por_alias = [
+            p
+            for p in todos
+            if any(coincide_alias(consulta, a, p.nombre, p.tipo) for a in p.alias)
+        ]
+        if por_alias:
+            return por_alias
+        # 4. Deben estar todas las palabras: «maestría género» no devuelve «diploma».
+        por_palabras = [p for p in todos if puntaje(consulta, f"{p.nombre} {p.tipo}") == 1.0]
+        if por_palabras:
+            return por_palabras
+        # 5. Siglas derivadas con reglas explícitas (si coincide más de una propuesta, devuelve todas).
+        return [
+            p
+            for p in todos
+            if any(
+                coincide_alias(consulta, sigla, p.nombre, p.tipo)
+                for sigla in siglas_derivadas(p.nombre)
+            )
+        ]
 
 
 class BuscarConvocatorias:

@@ -1,4 +1,9 @@
-"""Bloqueos por conversación para evitar colisiones en mensajes concurrentes."""
+"""Bloqueos por conversación para evitar colisiones en mensajes concurrentes.
+
+Restricción operativa actual: este bloqueo vive en la memoria de un único proceso
+(`--workers 1`). Escalar a varios procesos requiere exclusión transaccional compartida
+en la base de datos que cubra todo el turno (lectura, ejecución y guardado).
+"""
 
 import asyncio
 from contextlib import asynccontextmanager
@@ -17,6 +22,10 @@ class KeyedLock:
         self._locks: dict[str, asyncio.Lock] = {}
         self._counts: dict[str, int] = {}
         self._guard = asyncio.Lock()
+
+    def en_espera(self, key: str) -> int:
+        """Cantidad de turnos activos o esperando el bloqueo de `key` en este proceso."""
+        return self._counts.get(key, 0)
 
     @asynccontextmanager
     async def acquire(self, key: str) -> AsyncIterator[None]:
@@ -40,4 +49,3 @@ class KeyedLock:
                 if self._counts[key] == 0:
                     self._locks.pop(key, None)
                     self._counts.pop(key, None)
-

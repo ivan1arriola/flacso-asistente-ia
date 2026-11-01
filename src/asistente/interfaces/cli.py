@@ -11,11 +11,18 @@ defecto, un DM de Instagram); `texto` es un medio sin botones ni listas.
 
 import argparse
 import asyncio
+import inspect
 import logging
 import sys
+from typing import Any
 
 from asistente.application.messages import IncomingMessage
-from asistente.application.presentacion import (
+from asistente.application.respuesta import Opcion
+from asistente.config import get_settings
+from asistente.container import Aplicacion, build_application
+from asistente.infrastructure.atribucion import contexto_origen
+from asistente.interfaces.atribucion import atribuir_respuesta
+from asistente.interfaces.presentacion import (
     Mensaje,
     MensajeBotones,
     MensajeLista,
@@ -24,11 +31,10 @@ from asistente.application.presentacion import (
     Presentador,
     presentador_de,
 )
-from asistente.application.respuesta import Opcion
-from asistente.config import get_settings
-from asistente.container import Aplicacion, build_application
 
+ORIGEN = "consola"
 SESION = "consola:local"
+log = logging.getLogger(__name__)
 
 
 async def _comando(app: Aplicacion, texto: str) -> bool:
@@ -92,11 +98,73 @@ async def _loop(app: Aplicacion, presentador: Presentador) -> None:
         if texto.isdigit() and 1 <= int(texto) <= len(elegibles):
             texto = elegibles[int(texto) - 1].texto_al_elegir
             print(f"  (elegiste: {texto})")
-        respuesta = await app.agent.responder(
-            IncomingMessage(channel="consola", user_id="local", text=texto)
-        )
+        with contexto_origen(ORIGEN):
+            respuesta = await app.agent.responder(
+                IncomingMessage(conversation_id=SESION, user_id="local", text=texto)
+            )
+        respuesta = atribuir_respuesta(respuesta, ORIGEN)
         # Las opciones valen solo para el mensaje siguiente, como las respuestas rápidas de Meta.
         elegibles = _dibujar(presentador.presentar(respuesta))
+
+
+async def _cerrar_aplicacion(app: Any) -> None:
+    """Cierra la aplicación y sus recursos antes de destruir el event loop, sin volcar secretos."""
+    cerrar_app = getattr(app, "close", None) or getattr(app, "aclose", None)
+    if callable(cerrar_app):
+        try:
+            resultado = cerrar_app()
+            if inspect.isawaitable(resultado):
+                await resultado
+        except Exception as exc:
+            log.warning(
+                "Error al cerrar aplicación %s (%s)",
+                type(app).__name__,
+                type(exc).__name__,
+            )
+        return
+
+    vistos: set[int] = set()
+    agent = getattr(app, "agent", None)
+    selector = getattr(agent, "_selector", None)
+    info = getattr(agent, "_informacion", None)
+    registrar = getattr(info, "_registrar", None)
+    candidatos = (
+        getattr(app, "llm", None),
+        getattr(selector, "_llm", None),
+        getattr(info, "_llm", None),
+        getattr(app, "api", None),
+        getattr(app, "registro", None),
+        getattr(registrar, "_registro", None),
+        getattr(app, "store", None),
+        getattr(agent, "_store", None),
+    )
+    for recurso in candidatos:
+        if recurso is None or id(recurso) in vistos:
+            continue
+        vistos.add(id(recurso))
+        cerrar = getattr(recurso, "close", None) or getattr(recurso, "aclose", None)
+        if not callable(cerrar):
+            continue
+        try:
+            res = cerrar()
+            if inspect.isawaitable(res):
+                await res
+        except Exception as exc:
+            log.warning(
+                "Error al cerrar recurso %s (%s)",
+                type(recurso).__name__,
+                type(exc).__name__,
+            )
+
+
+async def _ejecutar(app: Aplicacion, presentador: Presentador) -> None:
+    try:
+        iniciar = getattr(app, "start", None)
+        if callable(iniciar):
+            await iniciar()
+        await _loop(app, presentador)
+    finally:
+        await _cerrar_aplicacion(app)
 
 
 def _mostrar_trazas() -> None:
@@ -129,7 +197,7 @@ def main() -> None:
     if not settings.gemini_api_key:
         sys.exit("Falta GEMINI_API_KEY (definila en .env).")
     try:
-        asyncio.run(_loop(build_application(settings), presentador))
+        asyncio.run(_ejecutar(build_application(settings), presentador))
     except (KeyboardInterrupt, EOFError):
         pass
 

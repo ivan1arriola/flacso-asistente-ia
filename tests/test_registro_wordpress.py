@@ -7,6 +7,7 @@ import pytest
 
 from asistente.domain.consulta_informacion import ConsultaInformacion, DatosContacto, NivelAcademico
 from asistente.domain.programas import Categoria, Foco
+from asistente.infrastructure.atribucion import contexto_origen
 from asistente.infrastructure.wordpress.consultas import WordPressRegistroConsultas
 
 TOKEN = "t" * 40
@@ -14,7 +15,7 @@ TOKEN = "t" * 40
 
 def _consulta(categoria=Categoria.OFERTA) -> ConsultaInformacion:
     datos = DatosContacto("Lucía", "Pérez", "l@e.org", "Chile", "Psicóloga", NivelAcademico.UNIVERSITARIO)
-    return ConsultaInformacion("metabot-" + "a" * 64, "instagram", Foco(categoria, 17, "Maestría"), datos, "msg")
+    return ConsultaInformacion("metabot-" + "a" * 64, "conv-opaca", Foco(categoria, 17, "Maestría"), datos, "msg")
 
 
 def _registro(handler) -> WordPressRegistroConsultas:
@@ -29,7 +30,8 @@ async def test_envia_el_payload_del_puente_con_el_token():
         vistos.append(request)
         return httpx.Response(200, json={"ok": True, "consultaId": "c1", "duplicate": False})
 
-    assert (await _registro(handler).registrar(_consulta())).estado == "registrada"
+    with contexto_origen("instagram"):
+        assert (await _registro(handler).registrar(_consulta())).estado == "registrada"
     request = vistos[0]
     assert request.url.path == "/wp-json/flacso/v1/chatbot/consultas"
     assert request.headers["authorization"] == f"Bearer {TOKEN}"

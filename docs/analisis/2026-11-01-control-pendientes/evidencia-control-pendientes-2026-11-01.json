@@ -1,0 +1,128 @@
+{
+  "fecha": "2026-11-01",
+  "alcance": "Control de pendientes del asistente actual. Meta aplazado por el usuario. Sin envíos ni registros externos; datos ficticios y GET públicos.",
+  "suite": {
+    "passed": 241,
+    "failed": 0
+  },
+  "resultados": [
+    {
+      "id": "P01",
+      "pendiente": "limite por persona",
+      "mensajes_mismo_usuario": 30,
+      "llamadas_modelo_simulado": 30,
+      "resultado": "No se rechazó ni difirió ninguno por frecuencia. No se midió carga real ni se gastó cuota."
+    },
+    {
+      "id": "P02",
+      "pendiente": "retencion",
+      "edad_simulada_dias": 180,
+      "pedido_pendiente_recuperado": true,
+      "datos_contacto_conservados": true,
+      "opciones_recuperadas": 1,
+      "resultado": "load no aplica expiración. Datos ficticios; no se imprimen contactos."
+    },
+    {
+      "id": "P03",
+      "pendiente": "retencion",
+      "purga_manual_con_umbral_sintetico_dias": 30,
+      "filas_borradas": 1,
+      "pedido_ausente_tras_purga": true,
+      "resultado": "La primitiva funciona; 30 días es solo umbral de prueba, no política adoptada."
+    },
+    {
+      "id": "P04",
+      "pendiente": "siglas",
+      "items_catalogo_publico": 66,
+      "casos": [
+        {
+          "consulta_publica": "MEDUTIC",
+          "ids_encontrados": []
+        },
+        {
+          "consulta_publica": "MEIT",
+          "ids_encontrados": []
+        },
+        {
+          "consulta_publica": "Maestría en Educación, Innovación y Tecnologías",
+          "ids_encontrados": [
+            24160
+          ]
+        }
+      ],
+      "resultado": "Consulta de búsqueda ejecutada localmente con catálogo público; no se llamó a Gemini.",
+      "abreviacion_en_ficha_publica": "MEDUTIC",
+      "id_oferta_verificada": 24160,
+      "nota": "La abreviación oficial MEDUTIC y la sigla MEIT se contrastan con el título canónico publicado. DAVIA no se usa para afirmar falso negativo: no se verificó esa propuesta en el catálogo actual."
+    },
+    {
+      "id": "P05",
+      "pendiente": "cierre recursos",
+      "cierres_observados": [],
+      "resultado": "La salida normal de main no llama al cierre del almacén ni del cliente inyectados. Componentes ficticios."
+    }
+  ],
+  "fuentes_sha256": {
+    "src\\asistente\\__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "src\\asistente\\application\\__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "src\\asistente\\application\\agent.py": "ea2c9f85df5a4d7243098aba96ffaeac9a7e547e07f7822e69bc41ff3f47c7ba",
+    "src\\asistente\\application\\formato.py": "04d236f2652b98421946339d39ba203b7b480dc62727c8d1d08376c3815949e7",
+    "src\\asistente\\application\\guardrails.py": "139b237d4eb6b9cc7c177293d6bea6978f1064eccadaa4ff6bff54c070c222d0",
+    "src\\asistente\\application\\heuristicas.py": "30ed7819fd4a5502d0bb41960f0c7f7dfd9faf32288adf56348ee0b856fc4e8e",
+    "src\\asistente\\application\\llm.py": "63b425ce1b048534899360ca646cc5133a2339a136fde4eb09d2c3c78fd28f3e",
+    "src\\asistente\\application\\llm_respaldo.py": "f146b6646fb97e694951988cc5defe4aae4902d762420b877e1521e62f609bc1",
+    "src\\asistente\\application\\locks.py": "bdcfe1ed70c2af0248f65b82ed6f0d71cc3feb9df0f596656dc0bdc8d299c913",
+    "src\\asistente\\application\\messages.py": "f7b8e3629c3e373773efd75e4396259bee0fa6b136cc3d223d34f2a15cc2c471",
+    "src\\asistente\\application\\ports.py": "114d8b8c9152f928bb359984f9af22af17dae15190f38c2fab9c125429619db7",
+    "src\\asistente\\application\\presentacion.py": "4c1fd9f73155b8b28844bdb8c60497e7966c289e0824b1e56f032e2a1826bda9",
+    "src\\asistente\\application\\proceso_informacion.py": "4d2581f880807b939926ea0023746bf86e993f422e664ff669e3e0b875f1aa4a",
+    "src\\asistente\\application\\prompts.py": "26a6782de3707d8f918bc4f18624d42d3dfa24732b2f94eaab1f59899203c4f2",
+    "src\\asistente\\application\\respuesta.py": "0d6836bd6ae083429ef0124b178345f73bffd5f5eb9fa02915277cca728b3a7b",
+    "src\\asistente\\application\\respuestas\\__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "src\\asistente\\application\\respuestas\\base.py": "19947d37f4717b15adef73f1c676d19386ce31369d95d99e3f8cb65a09ed434f",
+    "src\\asistente\\application\\respuestas\\informacion.py": "a15425c06aefe4600d1df12c395f62dedac480eabeae83449c7c500a91aea53c",
+    "src\\asistente\\application\\respuestas\\institucional.py": "9d7e34a1a619fa2cdaa281470e8246f1445c2f3add863674e2f9e7be54167766",
+    "src\\asistente\\application\\respuestas\\parametros.py": "490993cbe242a0544380a2c4ec1ed26a605468cef299cc68b7f98b362fb6e860",
+    "src\\asistente\\application\\respuestas\\programas.py": "f1b03e52bcb1e9e09f5d5bc35201ee49568d33dc7f2b7f6d37ad466367caedc6",
+    "src\\asistente\\application\\respuestas\\saludo.py": "e43bbde2b42ad1f7a580e60ad1c4bbf81a843d092241cae352f5362879b01ed9",
+    "src\\asistente\\application\\respuestas\\vistas.py": "bae74925c79245b71aacf7bcd02791f95840dd70a77362099aee1c0f6c278b4e",
+    "src\\asistente\\application\\seleccion.py": "f7117d1d53b071a9be268d9e692c38967b355ca46ea46baa24a6552473be2b29",
+    "src\\asistente\\application\\selector.py": "790e853a6a6c869aa717ff250fdd17aa7c0cb31c50fa6e9de0fc14e166b4b21b",
+    "src\\asistente\\application\\use_cases\\__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "src\\asistente\\application\\use_cases\\consultas.py": "18604f098e9a95a4be18ee84ccf570d10f74682701eaaeae90898ea050b1538c",
+    "src\\asistente\\application\\use_cases\\contacto.py": "9a50bdeee1a2da052d19f29d59927bdeeb918ca6431e0eb3d13b8d8123144367",
+    "src\\asistente\\application\\use_cases\\eventos.py": "d82d2ab5d2fc9adfcffeaa7ca666d24b8c4c49af9bf10a142e5043460bee2ae2",
+    "src\\asistente\\application\\use_cases\\institucional.py": "03a83af309c8c4754284da9d59a4366b6c9a9039698ef3632278d82e0a337798",
+    "src\\asistente\\application\\use_cases\\programas.py": "046cf301a194cf6610e1e7e1363023daccbadf4f0f23b83a2d4abc79825a62b9",
+    "src\\asistente\\config.py": "a2b975309ff718fbc41b7a4447383291b7ffd9c0827f947c678d4d4847aa299d",
+    "src\\asistente\\container.py": "10cdb1fa86fa95168354f0fe6a412c0cd75b802f54a18c153440907c8440cb94",
+    "src\\asistente\\domain\\__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "src\\asistente\\domain\\busqueda.py": "ec01b4ab1e2fa72ad4399d4f617d58ca4046af7f77bd3adcebdc22ceb69c613b",
+    "src\\asistente\\domain\\consulta_informacion.py": "97e2efd611bda75250e418b6be080d04c076daea57b0e513f85cee532c12ea1a",
+    "src\\asistente\\domain\\conversacion.py": "7a7ea99976bf8b118dd7c46ae0149902350124d59c4a8692f467f625b21c2b2a",
+    "src\\asistente\\domain\\eventos.py": "0231745a21956e63faa1de6b95acd723f85f5339c1b38353a59e9dbfe71a5a10",
+    "src\\asistente\\domain\\institucional.py": "4c03f99a575d6826d4427f7e7162f3ef733f350e2a2d96615bf38b077ba641c9",
+    "src\\asistente\\domain\\ports.py": "9b8b45d9821065a1a115c7eeb7f3dbeb66f5043c3bb09547b80a792a488060d6",
+    "src\\asistente\\domain\\programas.py": "37ef32189382cbd49c2d8f78e026f6e1d68005236f511820edc1e91a70b5e1ab",
+    "src\\asistente\\domain\\reglas.py": "542203da6f4c8662de1b5f73c793c5e1f83f1944b37369b8637c0c7677f1573b",
+    "src\\asistente\\infrastructure\\__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "src\\asistente\\infrastructure\\gemini\\__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "src\\asistente\\infrastructure\\gemini\\client.py": "137d7375edc42824a310b33282a83d074cfe97c900ae863be9a2612710067505",
+    "src\\asistente\\infrastructure\\storage\\__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "src\\asistente\\infrastructure\\storage\\memory.py": "697918d8d7f5d263e7fb79874e194ff3d51b9777825234aeed2c145ef9c613e8",
+    "src\\asistente\\infrastructure\\storage\\serialization.py": "b82ce999c1b0efcbe050dbea9d8d0211b08f79df339dffda31f9132546c1fff6",
+    "src\\asistente\\infrastructure\\storage\\sql.py": "8e1139e4ce49def4382eea2890e8d1b84a18f0efb1686f6e3fba4d785923c5ea",
+    "src\\asistente\\infrastructure\\wordpress\\__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "src\\asistente\\infrastructure\\wordpress\\api.py": "1a31fb3db579e365f9b4dbd1ce39541574a5e79743638f29054c8b5fd3265378",
+    "src\\asistente\\infrastructure\\wordpress\\consultas.py": "39985906607a644968c29630057049880095bf43b81a2aceefba49d29f8a1dce",
+    "src\\asistente\\infrastructure\\wordpress\\eventos.py": "c0d9ab7da7d08eddd14bba84bf04610d741a3f14e36e9ce44c9c34429a0ef2b8",
+    "src\\asistente\\infrastructure\\wordpress\\institucional.py": "c0029935eee6ac62533db727bce53b62465b4346984060c28b5bc1259e4ba081",
+    "src\\asistente\\infrastructure\\wordpress\\programas.py": "b69576f55645c5f59ea6e4b7171a53cfd5d9ba8aa7a928d76eac250a30ae0624",
+    "src\\asistente\\infrastructure\\wordpress\\texto.py": "868fb9a6a496c16a701bf1761a88b18214e8bf554e10dc9a652165f4501b816b",
+    "src\\asistente\\interfaces\\__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "src\\asistente\\interfaces\\cli.py": "0e22f5af77333e3afd4ff78c602ca0ecaad5ffe1f8fe1adf8b961736bba6215c"
+  },
+  "commit": "ce28114013fffcce069619e313fabd47994a4f22",
+  "duracion_suite_segundos": 8.3,
+  "restriccion_usuario": "La adaptación a Meta espera; excluida del control y sin implementación."
+}

@@ -1,4 +1,4 @@
-"""Formato para mensajes directos (DM) de Instagram y Messenger.
+"""Formato para mensajes directos (DM).
 
 Ahí no se renderiza Markdown y cada mensaje tiene un tope de largo. El modelo recibe la
 instrucción de escribir en texto plano, pero esto lo garantiza el código.

@@ -10,9 +10,9 @@ resto. Están en `application/respuestas/` y se ensamblan en `container.ensambla
 | Respuesta | Cuándo | Parámetros que completa la IA | Qué hace el código |
 |---|---|---|---|
 | `saludo` | Saludo, agradecimiento o despedida | `tipo` | Texto fijo; el primer saludo suma un menú de opciones. |
-| `buscar_programas` | Explorar qué hay, por tema o tipo | `consulta`, `tipo` | Lista para elegir, o pregunta el tipo. |
+| `buscar_programas` | Explorar qué hay, por tema, tipo o sigla | `consulta`, `tipo` | Lista para elegir, o pregunta el tipo. |
 | `proximas_convocatorias` | «Qué abre en noviembre», «qué empieza pronto» | `desde`, `hasta`, `tipo` | Lista lo que empieza en el período, o pregunta el tipo. |
-| `ficha_programa` | Información de un programa concreto | `programa`, `tipo`, `aspecto` | Resuelve el programa y muestra el aspecto pedido. |
+| `ficha_programa` | Información de un programa concreto | `programa`, `tipo`, `aspecto` | Resuelve el programa (por nombre, abreviación o alias) y muestra el aspecto pedido. |
 | `pedir_informacion` | Precios, costos, aranceles, «cuánto sale», o que le envíen información por correo | `programa`, `tipo` | Inicia el pedido de más información. |
 | `eventos` | Charlas y actividades | `consulta` | Lista los próximos eventos. |
 | `preguntas_frecuentes` | Dudas generales de la institución | `consulta` | Muestra la respuesta publicada que mejor coincide. |
@@ -35,7 +35,7 @@ estas opciones?», con el menú. Nunca se ejecuta algo fuera del catálogo.
 hoy y el programa en foco. Con eso resuelve «¿y los requisitos?», «ese programa», «noviembre» o
 «me interesan los seminarios» (repitiendo el tema del mensaje anterior).
 
-## Buscar programas: el tipo primero
+## Buscar programas: el tipo primero, abreviaciones y siglas
 
 El catálogo tiene cinco tipos (`TIPOS` en `domain/programas.py`): maestrías, diplomas,
 diplomados, especializaciones y seminarios. Diploma y Diplomado son distintos, y los seminarios no
@@ -48,12 +48,29 @@ son posgrados. Por eso **no se mezclan tipos**, en `buscar_programas`, `proximas
 - Con un solo tipo, se lista hasta 10 elementos con su título y el tipo o la fecha de inicio. Si hay
   más, se aclara.
 - Las listas **no llevan enlaces**: el enlace llega con la ficha del programa elegido.
-- Un programa se identifica solo si es **uno**. Si la consulta trae el título completo y en orden
-  (por ejemplo, al tocar una opción de la lista) es ese programa; las mismas palabras en otro orden
-  son un tema, no un título. Nunca se elige por aproximación. (`contacto`, ante un programa ambiguo, da el correo general.)
+- Un programa se identifica solo si es **uno**. Si hay más de una coincidencia en el mismo escalón
+  de prioridad, `ResolverPrograma` devuelve `varios_tipos` (si mezclan tipos, por ejemplo un
+  `Diploma` y un `Diplomado`) o `varios` (si comparten tipo) y pide aclaración con opciones antes de
+  mostrar una ficha o iniciar `pedir_informacion`. (`contacto`, ante un programa ambiguo, da el
+  correo general.)
 
-La búsqueda exige que estén todas las palabras en el nombre o el tipo. No busca por sigla ni
-tolera errores de tipeo.
+**Orden de prioridad en `BuscarProgramas.ejecutar`:**
+
+1. **Título completo y en orden** (`contiene_titulo`, por ejemplo al tocar una opción de la lista).
+2. **Abreviación oficial de WordPress** (`ResumenPrograma.abreviacion`, leída del catálogo o de
+   `/wp-json/flacso/v1/ofertas`; por ejemplo, `MEDUTIC` o `medutic` resuelve la oferta `24160`,
+   «Maestría en Educación, Innovación y Tecnologías»).
+3. **Alias verificado** (`ResumenPrograma.alias`, coincidencia exacta normalizada o acompañada del
+   tipo del programa).
+4. **Todas las palabras significativas** de la consulta presentes en el `nombre` o el `tipo`
+   (`puntaje == 1.0`).
+5. **Sigla derivada explícita** (`siglas_derivadas` en `domain/busqueda.py`: iniciales de las
+   palabras sustantivas del título, con y sin `y`, de al menos 3 letras; por ejemplo, `MEIT` para
+   «Maestría en Educación, Innovación y Tecnologías»). No se eliminan palabras sustantivas como
+   «Especialización», y nunca se fusionan `Diploma` y `Diplomado`.
+
+Solo se consideran programas publicados en el catálogo actual; no se asumen ni inventan siglas
+históricas que no figuren en los datos publicados. No tolera errores de tipeo.
 
 ## Elegir una opción escribiendo
 
@@ -136,13 +153,16 @@ a pedir: solo se piden los que faltan, o se pasa directo al resumen si estaba to
 
 **Quién hace qué.** En cada mensaje, la IA interpreta qué quiso decir la persona (`continuar`,
 `confirmar`, `cancelar`, `cambiar_programa`, `otra_consulta`), qué programa o tipo nombró y qué
-datos escribió. El código valida cada dato, lleva la etapa y **solo registra después de un
-`confirmar` en la etapa de confirmación** con los datos obligatorios completos y válidos, **sin
-correcciones en ese mismo mensaje**. Si la persona confirma pero trae un dato distinto («sí, pero mi
-correo es otro@…») o inválido, no se registra: se muestra de nuevo el resumen con lo que de verdad se
-enviaría. Y si dice «no, está mal», el pedido sale de la confirmación (vuelve a recopilar): un «sí»
-suelto a continuación muestra el resumen otra vez en lugar de enviar. Si la persona
-hace otra pregunta en medio, se atiende normalmente y el proceso queda abierto.
+datos escribió. Además, expresiones claras de cancelación («cancelar», «no enviar») se resuelven en
+forma determinista sin consumir llamadas al modelo. El código valida cada dato, lleva la etapa y
+**solo registra después de un `confirmar` en la etapa de confirmación** con los datos obligatorios
+completos y válidos, **sin correcciones en ese mismo mensaje** y con la **confirmación vigente**
+(con `RETENTION_EXPIRATION_ENABLED=true`, si pasaron varias horas desde que se mostró el resumen y `confirmacion_expirada=True`, un «sí»
+vuelve a mostrar el resumen actualizado antes de enviar). Si la persona confirma pero trae un dato
+distinto («sí, pero mi correo es otro@…») o inválido, no se registra: se muestra de nuevo el resumen
+con lo que de verdad se enviaría. Y si dice «no, está mal», el pedido sale de la confirmación
+(vuelve a recopilar): un «sí» suelto a continuación muestra el resumen otra vez en lugar de enviar.
+Si la persona hace otra pregunta en medio, se atiende normalmente y el proceso queda abierto.
 
 **Datos personales.** El modelo recibe lo que la persona escribe para poder interpretarlo, pero en
 el historial guardado esos mensajes y las respuestas que los contienen quedan redactados
@@ -153,8 +173,10 @@ muestra qué programa se consultaría y que no se envía nada, sin datos persona
 (`metabot-` + SHA-256 de canal, usuario, programa, correo y el **identificador del pedido**,
 `ProcesoInformacion.id_proceso`). Reintentar la confirmación del mismo pedido (por un timeout) no
 lo duplica; un pedido nuevo de la misma persona por el mismo programa, meses después, es otra
-consulta y el sitio la procesa. Un timeout no prueba que no se haya registrado, por eso el texto
-de `no_disponible` no afirma que no se envió.
+consulta y el sitio la procesa. Un timeout no prueba que no se haya registrado: por eso el texto
+de `no_disponible` no afirma que no se envió, y el proceso queda marcado con
+`registro_incierto=True` para preservar su `id_proceso` durante la ventana de conciliación sin ser
+descartado como un borrador común.
 La respuesta posterior es un **texto fijo** según el resultado (`ProcesoInformacionFlow._enviar`):
 
 | Resultado | Texto (resumido) | Qué pasa después |
@@ -163,7 +185,7 @@ La respuesta posterior es un **texto fijo** según el resultado (`ProcesoInforma
 | `duplicada` | «Ya teníamos registrada su consulta por «X», por lo que no se duplicó…» | Se cierra el proceso; se agrega la carta si corresponde. |
 | `simulada` | «MODO PRUEBA: no se registró ninguna consulta ni se envió ningún correo…» | Se cierra el proceso; se agrega la carta si corresponde. |
 | `rechazada` | «El sitio no aceptó los datos y no se envió ningún correo. Revise…» | El proceso sigue abierto, con los botones de confirmar. |
-| `no_disponible` | «No pudimos confirmar el registro de su consulta en este momento. Si no recibe el correo en unos minutos, puede confirmar nuevamente o escribir a …» | El proceso sigue abierto, con los botones de confirmar. |
+| `no_disponible` | «No pudimos confirmar el registro de su consulta en este momento. Si no recibe el correo en unos minutos, puede confirmar nuevamente o escribir a …» | El proceso sigue abierto (`registro_incierto=True`), con los botones de confirmar. |
 
 El contacto que aparece en los textos es `INSCRIPCIONES_EMAIL` («Inscripciones» si no está
 definido).
@@ -177,7 +199,8 @@ abierta**, el chat muestra además el enlace a su carta, como texto y como botó
 <url-del-programa>/carta?utm_source=<canal>&utm_medium=dm&utm_campaign=asistente_ia&utm_content=carta
 ```
 
-- Lo arma el código (`carta_con_utm`, en `domain/consulta_informacion.py`) y se agrega al final del
+- El núcleo entrega la carta sin UTM; el adaptador agrega la atribución con `carta_con_utm`
+  (`interfaces/atribucion.py`) al final del
   texto fijo. La ruta `/carta` es la que usa el plugin. Conserva los parámetros que la URL tuviera.
 - No se muestra en seminarios, en ofertas cerradas ni si el registro falló.
 - **Convención UTM propia del asistente**: fuente = canal (`instagram`, `messenger`, `consola`),

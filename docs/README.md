@@ -9,7 +9,9 @@ de código están en [`AGENTS.md`](../AGENTS.md); la puesta en marcha rápida, e
 | [Arquitectura](arquitectura.md) | Capas, recorrido de un mensaje, sesión, concurrencia y qué pasa cuando algo falla. |
 | [Conversación](conversacion.md) | El catálogo de respuestas, la búsqueda por tipo y fecha, el proceso de pedir más información y la carta con UTM. |
 | [Canales y presentación](canales-y-presentacion.md) | Listas y botones: la respuesta neutral, la estrategia por canal y cómo sumar un canal. |
-| [Operación](operacion.md) | Configuración, modo prueba, conexión con el plugin de WordPress, cuotas de Gemini, pruebas y problemas frecuentes. |
+| [Operación](operacion.md) | Configuración (y cómo cambiar la de Gemini con `asistente-config`), modo prueba, conexión con el plugin de WordPress, cuotas de Gemini, pruebas y problemas frecuentes. |
+| [Mensajes privados Meta](meta-mensajes-privados.md) | Adaptadores directos, núcleo neutral, configuración, bandejas persistentes, recuperación y pruebas pendientes con cuentas reales. |
+| [Control actual de pendientes](analisis/2026-11-01-control-pendientes/README.md) | Revisión posterior a F01–F11: 241 tests, límite por persona, retención, abreviaciones, cierre y una instancia. Meta aplazado. |
 | [Análisis del historial de Instagram](analisis/2026-10-31-instagram/README.md) | Estudio previo (31/10/2026) que motivó los casos de uso. Es una fotografía: puede estar desactualizado respecto del código. |
 
 ## Qué es y qué no es
@@ -26,6 +28,7 @@ completa sus parámetros; **el texto lo arma el código**.
 
 ## Estado
 
-Funciona por consola. Falta el adaptador de Meta (webhook, firma, procesamiento en segundo plano,
-agrupar mensajes seguidos). El detalle de lo pendiente está en la última sección de
+Funciona por consola y tiene preparada la capa de DMs Meta, desactivada por defecto; ver
+`meta-mensajes-privados.md`. Sigue pendiente probar cuentas reales y
+agrupar mensajes seguidos. El detalle de lo pendiente está en la última sección de
 [Operación](operacion.md#pendientes).

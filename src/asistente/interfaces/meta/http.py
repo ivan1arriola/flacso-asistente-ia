@@ -1,0 +1,136 @@
+"""Entrada HTTP: autentica y persiste; el consumidor atiende el chat aparte."""
+
+import json
+import argparse
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import PlainTextResponse
+
+from asistente.config import Settings, get_settings
+from asistente.infrastructure.meta.eventos import normalizar_eventos
+from asistente.infrastructure.meta.seguridad import verificar_challenge, verificar_firma
+from asistente.infrastructure.meta.store import ColaLlena, MetaEventStore
+from asistente.meta_container import MetaRuntime, build_meta_runtime
+
+log = logging.getLogger(__name__)
+
+
+def create_app(settings: Settings | None = None, runtime: MetaRuntime | None = None) -> FastAPI:
+    settings = settings or get_settings()
+
+    @asynccontextmanager
+    async def lifespan(app):
+        activo = runtime or build_meta_runtime(settings)
+        app.state.runtime = activo
+        try:
+            if activo:
+                await activo.start()
+            yield
+        finally:
+            if activo:
+                await activo.close()
+
+    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.runtime = runtime
+
+    @app.get('/')
+    async def index():
+        return {'service': 'Asistente FLACSO Uruguay', 'health': '/health', 'readiness': '/ready'}
+
+    def cuenta(canal):
+        activo = app.state.runtime
+        if activo is None or canal not in activo.cuentas:
+            raise HTTPException(404, 'Canal no habilitado.')
+        return activo.cuentas[canal]
+
+    @app.get('/health')
+    async def health():
+        return {'status': 'ok'}
+
+    @app.get('/ready')
+    async def ready():
+        activo = app.state.runtime
+        if activo is None:
+            raise HTTPException(503, 'Integración desactivada.')
+        try:
+            recuentos = await activo.store.recuentos()
+        except Exception:
+            raise HTTPException(503, 'Persistencia no disponible.') from None
+        tarea = activo.consumidor._tarea
+        if tarea is None or tarea.done():
+            raise HTTPException(503, 'Consumidor no disponible.')
+        return {'status': 'ready', 'events': recuentos, 'requires_review': recuentos.get('review', 0) > 0}
+
+    @app.get('/meta/{canal}/webhook', response_class=PlainTextResponse)
+    async def challenge(canal: str, request: Request):
+        configuracion = cuenta(canal)
+        query = request.query_params
+        respuesta = verificar_challenge(
+            query.get('hub.mode', ''), query.get('hub.verify_token', ''),
+            query.get('hub.challenge', ''), configuracion.verify_token,
+        )
+        if respuesta is None:
+            raise HTTPException(403, 'Verificación inválida.')
+        return respuesta
+
+    @app.post('/meta/{canal}/webhook')
+    async def webhook(canal: str, request: Request):
+        configuracion = cuenta(canal)
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > settings.meta_max_body_bytes:
+                raise HTTPException(413, 'Evento demasiado grande.')
+            body.extend(chunk)
+        if not verificar_firma(bytes(body), request.headers.get('x-hub-signature-256'), configuracion.app_secret):
+            raise HTTPException(403, 'Firma inválida.')
+        try:
+            payload = json.loads(body)
+        except (ValueError, UnicodeError):
+            raise HTTPException(400, 'JSON inválido.') from None
+        if not isinstance(payload, dict):
+            raise HTTPException(400, 'Evento inválido.')
+        eventos = normalizar_eventos(payload, configuracion)
+        try:
+            nuevos = await app.state.runtime.store.guardar_eventos(eventos)
+        except ColaLlena:
+            raise HTTPException(503, 'Capacidad temporalmente agotada.') from None
+        except Exception as exc:
+            log.warning('No se pudo persistir webhook Meta (%s)', type(exc).__name__)
+            raise HTTPException(503, 'No se pudo guardar el evento.') from None
+        return {'accepted': nuevos}
+
+    return app
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Adaptador de mensajes privados Meta; una sola instancia.')
+    parser.add_argument('operacion', nargs='?', default='servir', choices=['servir', 'estado', 'cerrar-revision'])
+    parser.add_argument('evento', nargs='?')
+    args = parser.parse_args()
+    if args.operacion != 'servir':
+        settings = get_settings()
+        if not settings.database_url or ':memory:' in settings.database_url:
+            parser.error('Se requiere DATABASE_URL persistente.')
+        if args.operacion == 'cerrar-revision' and not args.evento:
+            parser.error('Indicar la clave del evento revisado.')
+
+        async def operar():
+            store = MetaEventStore(settings.database_url)
+            try:
+                if args.operacion == 'estado':
+                    print(json.dumps({'counts': await store.recuentos(), 'review': await store.revisiones()}))
+                else:
+                    print(json.dumps({'resolved': await store.cerrar_revision(args.evento)}))
+            finally:
+                await store.close()
+
+        asyncio.run(operar())
+        return
+    import uvicorn
+
+    # El access log podría incluir el verify_token de la URL de verificación.
+    uvicorn.run('asistente.interfaces.meta.http:create_app', factory=True,
+                host='127.0.0.1', port=8000, workers=1, access_log=False)

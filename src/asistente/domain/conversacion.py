@@ -30,6 +30,8 @@ class EstadoConversacion:
     foco: Foco | None = None
     # Proceso «pedir más información» en curso; None si no hay ninguno.
     informacion: ProcesoInformacion | None = None
+    # True cuando un pedido pendiente sin confirmar venció por inactividad al cargar la sesión.
+    pedido_expirado: bool = False
 
 
 @dataclass(frozen=True)

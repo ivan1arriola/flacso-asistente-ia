@@ -7,6 +7,7 @@ import httpx
 
 from asistente.domain.consulta_informacion import ConsultaInformacion, ResultadoRegistro
 from asistente.domain.programas import Categoria
+from asistente.infrastructure.atribucion import obtener_origen
 
 log = logging.getLogger(__name__)
 
@@ -26,7 +27,7 @@ class WordPressRegistroConsultas:
         datos = consulta.datos
         payload = {
             "eventId": consulta.event_id,
-            "channel": consulta.canal,
+            "channel": obtener_origen(),
             "academic": {
                 "kind": "offer" if consulta.programa.categoria is Categoria.OFERTA else "seminar",
                 "id": consulta.programa.id,
@@ -61,6 +62,9 @@ class WordPressRegistroConsultas:
             "rechazada" if response.status_code in (400, 422) else "no_disponible"
         )
 
+    async def close(self) -> None:
+        await self._http.aclose()
+
 
 class SimuladorRegistroConsultas:
     """Modo prueba: muestra qué programa se consultaría y no envía nada, sin datos personales."""
@@ -77,3 +81,6 @@ class SimuladorRegistroConsultas:
             consulta.event_id[:16],
         )
         return ResultadoRegistro("simulada")
+
+    async def close(self) -> None:
+        return None

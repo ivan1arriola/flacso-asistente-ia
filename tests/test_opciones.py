@@ -2,7 +2,7 @@
 
 from helpers import RepoProgramas, ScriptLLM, armar, elegir, mensaje, resumen
 
-from asistente.application.presentacion import presentador_de
+from asistente.interfaces.presentacion import presentador_de
 from asistente.application.respuesta import Opcion, Respuesta, recortar
 from asistente.application.use_cases.programas import BuscarProgramas
 from asistente.interfaces.cli import _dibujar
