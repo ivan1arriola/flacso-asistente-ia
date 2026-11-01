@@ -1,3 +1,4 @@
+import asyncio
 from typing import Any, ClassVar
 
 from pydantic import BaseModel
@@ -6,6 +7,7 @@ from asistente.application.agent import FALLBACK_REPLY, Agent
 from asistente.application.guardrails import Limits, trim_history
 from asistente.application.llm import LLMReply, Message, ToolCall, ToolSpec
 from asistente.application.messages import IncomingMessage
+from asistente.application.ports import SessionStore
 from asistente.application.tools.base import Resultado, Tool
 from asistente.application.tools.registry import ToolRegistry
 from asistente.infrastructure.gemini.client import _to_content, _to_reply
@@ -37,8 +39,10 @@ class EcoTool(Tool):
         return Resultado({"valor": args.valor})
 
 
-def _agent(llm: FakeLLM) -> Agent:
-    return Agent(llm, ToolRegistry([EcoTool()]), InMemorySessionStore(), "prompt", Limits())
+def _agent(llm: Any, store: SessionStore | None = None) -> Agent:
+    return Agent(
+        llm, ToolRegistry([EcoTool()]), store or InMemorySessionStore(), "prompt", Limits()
+    )
 
 
 def _msg(text: str) -> IncomingMessage:
@@ -102,3 +106,107 @@ def test_gemini_conserva_la_firma_de_razonamiento():
     content = _to_content(Message(role="assistant", tool_calls=reply.tool_calls))
     assert content.role == "model"
     assert content.parts[0].thought_signature == b"firma"
+
+
+async def test_mensajes_concurrentes_mismo_usuario_no_se_pisan():
+    class SlowLLM:
+        def __init__(self) -> None:
+            self.turn = 0
+
+        async def generate(
+            self, history: list[Message], system_prompt: str, tools: list[ToolSpec]
+        ) -> LLMReply:
+            self.turn += 1
+            await asyncio.sleep(0.02)
+            return LLMReply(text=f"Respuesta {self.turn}")
+
+    store = InMemorySessionStore()
+    agent = _agent(SlowLLM(), store=store)
+
+    respuestas = await asyncio.gather(
+        agent.reply(_msg("primero")),
+        agent.reply(_msg("segundo")),
+    )
+
+    assert respuestas == ["Respuesta 1", "Respuesta 2"]
+    sesion = await store.load("test:1")
+    textos = [m.text for m in sesion.history]
+    assert textos == ["primero", "Respuesta 1", "segundo", "Respuesta 2"]
+
+
+async def test_mensajes_distintos_usuarios_se_procesan_en_paralelo():
+    event = asyncio.Event()
+    order = []
+
+    class EventLLM:
+        async def generate(
+            self, history: list[Message], system_prompt: str, tools: list[ToolSpec]
+        ) -> LLMReply:
+            user = history[-1].text
+            order.append(f"start_{user}")
+            if user == "user1":
+                await event.wait()
+            elif user == "user2":
+                event.set()
+            order.append(f"end_{user}")
+            return LLMReply(text=f"echo_{user}")
+
+    agent = _agent(EventLLM())
+    r1, r2 = await asyncio.gather(
+        agent.reply(IncomingMessage("test", "user1", "user1")),
+        agent.reply(IncomingMessage("test", "user2", "user2")),
+    )
+    assert r1 == "echo_user1"
+    assert r2 == "echo_user2"
+    assert "start_user1" in order
+    assert "start_user2" in order
+    assert order == ["start_user1", "start_user2", "end_user2", "end_user1"]
+
+
+async def test_keyed_lock_limpieza_y_cancelacion():
+    from asistente.application.locks import KeyedLock
+
+    locks = KeyedLock()
+    async with locks.acquire("k1"):
+        assert "k1" in locks._locks
+        assert locks._counts["k1"] == 1
+
+    assert "k1" not in locks._locks
+    assert "k1" not in locks._counts
+
+    started = asyncio.Event()
+
+    async def _holder():
+        async with locks.acquire("k2"):
+            started.set()
+            await asyncio.sleep(1)
+
+    t1 = asyncio.create_task(_holder())
+    await started.wait()
+
+    ctx = locks.acquire("k2")
+
+    async def _waiter():
+        async with ctx:
+            pass
+
+    t2 = asyncio.create_task(_waiter())
+    await asyncio.sleep(0.01)
+    assert locks._counts["k2"] == 2
+
+    t2.cancel()
+    try:
+        await t2
+    except asyncio.CancelledError:
+        pass
+
+    assert locks._counts["k2"] == 1
+
+    t1.cancel()
+    try:
+        await t1
+    except asyncio.CancelledError:
+        pass
+
+    assert "k2" not in locks._locks
+    assert "k2" not in locks._counts

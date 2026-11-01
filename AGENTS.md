@@ -16,7 +16,7 @@ interfaces/ → application/ → domain/        infrastructure/ implementa los p
 | Carpeta (`src/asistente/`) | Qué hay |
 |---|---|
 | `domain/` | Entidades, reglas de inscripción (`reglas.py`), máquina de estados de la conversación (`conversacion.py`), puertos de datos (`ports.py`). Sin librerías externas. |
-| `application/` | `agent.py` (bucle mensaje → modelo → herramientas), `llm.py` (tipos neutrales), `ports.py` (`LLMClient`, `SessionStore`), `use_cases/`, `tools/`, `prompts.py`, `guardrails.py`. |
+| `application/` | `agent.py` (bucle mensaje → modelo → herramientas), `llm.py` (tipos neutrales), `ports.py` (`LLMClient`, `SessionStore`), `locks.py` (`KeyedLock`), `use_cases/`, `tools/`, `prompts.py`, `guardrails.py`. |
 | `infrastructure/` | `gemini/client.py`, `wordpress/*` (REST), `storage/` (`memory.py`, `sql.py`, `serialization.py`). |
 | `interfaces/` | `cli.py` (único canal hoy). |
 | `container.py` | Única raíz de composición. |
@@ -82,22 +82,19 @@ Configuración en `.env` (ver `.env.example`; **nunca commitear `.env`**): `GEMI
 
 ## Pendientes, en orden sugerido
 
-1. **Bloqueo por conversación:** dos mensajes simultáneos de la misma persona leen el mismo
-   historial y el último en guardar pisa al otro. Necesario antes de abrir canales
-   (asyncio.Lock por `session_key` si hay un solo proceso; bloqueo en la base si hay varios).
-2. **Interfaz para Meta** en `interfaces/`: FastAPI con webhooks (Messenger/Instagram
+1. **Interfaz para Meta** en `interfaces/`: FastAPI con webhooks (Messenger/Instagram
    `/meta/webhook`, WhatsApp `/whatsapp/webhook`), validar `X-Hub-Signature-256` con el
    secreto de la app, responder 200 de inmediato y procesar en segundo plano. Normalizar a
    `IncomingMessage(channel, user_id, text)` y llamar `app.agent.reply(...)`.
-3. **Interfaz para WordPress** (widget/endpoint) con el mismo patrón.
-4. **Retención:** `SqlSessionStore.purge_older_than(fecha)` existe pero nada lo programa.
+2. **Interfaz para WordPress** (widget/endpoint) con el mismo patrón.
+3. **Retención:** `SqlSessionStore.purge_older_than(fecha)` existe pero nada lo programa.
    Definir cuánto tiempo se guardan las conversaciones.
-5. **Migraciones:** hoy `create_all` crea la tabla `sesiones`. Pasar a Alembic si el esquema
+4. **Migraciones:** hoy `create_all` crea la tabla `sesiones`. Pasar a Alembic si el esquema
    crece.
-6. **Verificar** los campos de `/flacso/v1/cohortes` y `/ediciones` contra el sitio (la
+5. **Verificar** los campos de `/flacso/v1/cohortes` y `/ediciones` contra el sitio (la
    regla de inscripción depende de `estado`, `estado_publicacion` y `preinscripcion`).
-7. Definir `INSCRIPCIONES_EMAIL` en `.env`: sin él, la derivación no tiene correo general.
-8. Sumar tests de herramientas y repositorios (hoy: agente con `FakeLLM`, mapeo de Gemini y
+6. Definir `INSCRIPCIONES_EMAIL` en `.env`: sin él, la derivación no tiene correo general.
+7. Sumar tests de herramientas y repositorios (hoy: agente con `FakeLLM`, mapeo de Gemini y
    el store SQL con SQLite).
 
 ## Cómo agregar cosas
