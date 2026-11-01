@@ -1,0 +1,33 @@
+{
+  "fuente": "instagram-flacsouruguay-2026-10-14-Pd2z3GoZ.zip",
+  "sha256": "ecf3b002111ff47087f10151adcac1e08e68e3a1e3ee95c84f99cdd3456ea01f",
+  "metodo": "Señales regex nuevas sobre contenido entrante; sin excluir todos los avisos de sistema. Categorías superpuestas; no etiquetas manuales ni tasas de fallos o conversiones. Las regex y su definición están en el script de auditoría.",
+  "mensajes": {
+    "mensajes_entrantes": 35003,
+    "con_texto": 34437,
+    "con_correo": 9138,
+    "con_costos": 9749,
+    "costos_y_horarios_o_modalidad": 133,
+    "seguimiento_no_recibido": 250,
+    "seleccion_numerica_1_a_10": 162,
+    "menciona_cambio_correo": 4
+  },
+  "conversaciones_con_senal": {
+    "con_correo": 7157,
+    "con_costos": 6372,
+    "costos_y_horarios_o_modalidad": 118,
+    "seguimiento_no_recibido": 238,
+    "seleccion_numerica_1_a_10": 113,
+    "menciona_cambio_correo": 4
+  },
+  "expresiones": {
+    "normalizacion": "Decodificación de mojibake Latin-1/UTF-8 cuando aplica; minúsculas; sin diacríticos. Excluir remitente institucional exacto.",
+    "correo": "\\b[^\\s@]+@[^\\s@]+\\.[^\\s@]+",
+    "costos": "\\b(cost[oa]s?|cuesta|cuanto sale|aranceles?|precios?|cuotas?)\\b",
+    "segunda_condicion_costos_y_horarios": "\\b(horarios?|dias|virtual|presencial|modalidad|duracion|fechas?)\\b",
+    "seguimiento": "(no|todavia no|aun no).*(llego|llegado|recibi|recibido|recibo|respuesta|respondi|responden)",
+    "seleccion_numerica_fullmatch": "\\s*(?:[1-9]|10)[.!]?\\s*",
+    "cambio_correo": "(correo|email|mail).*(correct|cambi|equivo)|(?:correct|cambi|equivo).*(correo|email|mail)",
+    "nota": "Se eliminan correos y URLs antes de clasificar el resto. No se excluyen todos los avisos de sistema."
+  }
+}

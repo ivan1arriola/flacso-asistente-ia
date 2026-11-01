@@ -97,6 +97,7 @@ class GeminiClient:
         system_prompt: str,
         tools: list[ToolSpec],
         forzar_herramienta: str | None = None,
+        obligar_herramienta: bool = False,
     ) -> LLMReply:
         declarations = [
             types.FunctionDeclaration(
@@ -111,15 +112,16 @@ class GeminiClient:
                 types.ToolConfig(
                     function_calling_config=types.FunctionCallingConfig(
                         mode=types.FunctionCallingConfigMode.ANY,
-                        allowed_function_names=[forzar_herramienta],
+                        # Sin nombres, puede elegir cualquiera de las funciones ofrecidas.
+                        allowed_function_names=[forzar_herramienta] if forzar_herramienta else None,
                     )
                 )
-                if forzar_herramienta
+                if forzar_herramienta or obligar_herramienta
                 else None
             ),
             # Menos razonamiento = menos latencia en un bucle de varias llamadas por turno.
             thinking_config=types.ThinkingConfig(thinking_level=self._thinking_level),
-            # El bucle de herramientas lo controla Agent, con límites propios.
+            # Las funciones las ejecuta el código del asistente, no el SDK.
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         )
         try:

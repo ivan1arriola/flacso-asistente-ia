@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from asistente.application.llm import LLMReply, Message, ToolSpec
+from asistente.application.respuesta import Opcion
 from asistente.domain.conversacion import EstadoConversacion
 
 
@@ -11,6 +12,8 @@ from asistente.domain.conversacion import EstadoConversacion
 class Sesion:
     history: list[Message] = field(default_factory=list)
     estado: EstadoConversacion = field(default_factory=EstadoConversacion)
+    # Las opciones del último mensaje enviado: valen solo para el mensaje siguiente.
+    opciones: tuple[Opcion, ...] = ()
 
 
 class SessionStore(Protocol):
@@ -28,7 +31,9 @@ class LLMClient(Protocol):
         system_prompt: str,
         tools: list[ToolSpec],
         forzar_herramienta: str | None = None,
+        obligar_herramienta: bool = False,
     ) -> LLMReply:
-        """Con `forzar_herramienta` el modelo debe responder llamando a esa herramienta
-        (así se obtienen datos estructurados, no texto libre)."""
+        """Con `forzar_herramienta` el modelo debe llamar a esa herramienta; con
+        `obligar_herramienta`, a alguna de las que se le ofrecen. En ambos casos la respuesta
+        son datos estructurados, no texto libre."""
         ...

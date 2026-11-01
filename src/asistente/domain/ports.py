@@ -6,7 +6,7 @@ El dominio los define; la capa de infraestructura los implementa.
 from datetime import datetime
 from typing import Protocol
 
-from asistente.domain.consulta_precios import ConsultaPrecios, ResultadoRegistro
+from asistente.domain.consulta_informacion import ConsultaInformacion, ResultadoRegistro
 from asistente.domain.eventos import Evento
 from asistente.domain.institucional import Convenio, PreguntaFrecuente
 from asistente.domain.programas import Convocatoria, Oferta, ResumenPrograma, Seminario
@@ -41,4 +41,4 @@ class InstitucionalRepository(Protocol):
 class RegistroConsultas(Protocol):
     """Registra en el sitio una consulta de «Más información» (la única escritura del bot)."""
 
-    async def registrar(self, consulta: ConsultaPrecios) -> ResultadoRegistro: ...
+    async def registrar(self, consulta: ConsultaInformacion) -> ResultadoRegistro: ...

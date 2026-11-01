@@ -55,9 +55,9 @@ def test_las_respuestas_rapidas_no_abren_enlaces_asi_que_van_al_texto():
 
 def test_un_medio_sin_botones_de_enlace_manda_la_url_en_el_texto():
     sin_enlaces = PresentadorConWidgets(Capacidades(max_caracteres=1000, botones=3))
-    (m,) = sin_enlaces.presentar(Respuesta("Mirá", (ENLACE, Opcion("Valores", "Quiero valores"))))
+    (m,) = sin_enlaces.presentar(Respuesta("Mirá", (ENLACE, Opcion("Precios", "Quiero precios"))))
     assert isinstance(m, MensajeBotones)
-    assert [o.titulo for o in m.opciones] == ["Valores"]
+    assert [o.titulo for o in m.opciones] == ["Precios"]
     assert "Ver programa: https://flacso.edu.uy/p" in m.texto
 
 
@@ -94,3 +94,26 @@ def test_los_limites_son_propios_de_cada_canal():
     texto = "palabra " * 200  # 1600 caracteres
     assert len(presentador_de("instagram").presentar(Respuesta(texto.strip()))) == 2  # tope de 1000
     assert len(presentador_de("messenger").presentar(Respuesta(texto.strip()))) == 1  # tope de 2000
+
+
+def test_enlaces_con_respuestas_rapidas_respetan_el_tope_y_el_widget_va_al_final():
+    mensajes = INSTAGRAM.presentar(Respuesta("a" * 990, (ENLACE, *_opciones(4))))
+
+    assert len(mensajes) > 1
+    assert all(len(m.texto) <= 1000 for m in mensajes)
+    assert all(isinstance(m, MensajeTexto) for m in mensajes[:-1])
+    assert isinstance(mensajes[-1], MensajeRespuestasRapidas)
+    assert len(mensajes[-1].opciones) == 4
+    assert "Ver programa: https://flacso.edu.uy/p" in mensajes[-1].texto
+    assert mensajes[0].texto == "a" * 990
+
+
+def test_si_ninguna_forma_entra_las_opciones_en_texto_respetan_el_tope():
+    mensajes = INSTAGRAM.presentar(Respuesta("a" * 990, (ENLACE, *_opciones(14))))
+
+    assert len(mensajes) > 1
+    assert all(len(m.texto) <= 1000 for m in mensajes)
+    assert all(isinstance(m, MensajeTexto) for m in mensajes)
+    assert "- Opción 14" in mensajes[-1].texto
+    assert "Ver programa: https://flacso.edu.uy/p" in "\n".join(m.texto for m in mensajes)
+    assert mensajes[0].texto == "a" * 990

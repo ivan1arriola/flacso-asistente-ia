@@ -1,0 +1,280 @@
+{
+  "fecha": "2026-11-01",
+  "proyecto": "flacso-asistente-ia",
+  "alcance": "Working tree actual; modelo y transportes controlados, salvo lecturas públicas explícitamente identificadas. Sin consultas registradas en servicios externos y sin chats enviados a Gemini.",
+  "suite_existente": {
+    "tests": 151,
+    "passed": 151,
+    "failed": 0,
+    "runtime": "Python 3.14, dependencias aisladas",
+    "nota": "Pruebas existentes sin red; no evaluación de Gemini ni Meta real."
+  },
+  "reproducciones": [
+    {
+      "id": "R01",
+      "escenario": "Programa y datos juntos en el primer mensaje",
+      "resultado": "Para enviarle más información de «Maestría en Género» por correo (fechas, precios, etc.) necesitamos estos datos: nombre, apellido, correo electrónico, país de residencia, profesión (opcional), nivel académico. Puede enviarlos todos juntos en un mismo mensaje.",
+      "correo_en_proceso": "",
+      "faltantes": [
+        "nombre",
+        "apellido",
+        "correo",
+        "pais",
+        "nivel_academico"
+      ],
+      "tipo": "fallo determinista con selección correcta controlada"
+    },
+    {
+      "id": "R02",
+      "escenario": "Elegir la segunda sin pulsar botón",
+      "opciones_mostradas": [
+        [
+          "Diploma en Género",
+          "Diploma en Infancias"
+        ],
+        [
+          "Diploma en Género",
+          "Diploma en Salud Mental"
+        ]
+      ],
+      "contexto_del_selector_identico": true,
+      "contexto_recibido": [
+        [
+          "user",
+          "¿Qué diplomas hay?"
+        ],
+        [
+          "assistant",
+          "Encontramos 2 diplomas sobre «diploma». Elija una opción para ver su información:"
+        ],
+        [
+          "user",
+          "La segunda"
+        ]
+      ],
+      "tipo": "pérdida demostrada de información; no mide la clasificación de Gemini"
+    },
+    {
+      "id": "R03",
+      "escenario": "Correo espontáneo fuera de recopilación",
+      "historial": [
+        [
+          "user",
+          "lucia@example.org. Quiero saber qué tienen de género."
+        ],
+        [
+          "assistant",
+          "Encontramos 1 maestría sobre «género». Elija una opción para ver su información:"
+        ]
+      ],
+      "tipo": "datos ficticios guardados sin redacción fuera del proceso"
+    },
+    {
+      "id": "R04",
+      "escenario": "Seguimiento no me llegó enrutado a pedir_informacion",
+      "resultado": "Para enviarle más información de «Maestría en Género» por correo (fechas, precios, etc.) necesitamos estos datos: nombre, apellido, correo electrónico, país de residencia, profesión (opcional), nivel académico. Puede enviarlos todos juntos en un mismo mensaje.",
+      "tipo": "riesgo de enrutamiento, no error de Gemini demostrado; no hay respuesta específica de seguimiento"
+    },
+    {
+      "id": "R05",
+      "escenario": "Dos instancias Agent con almacén compartido",
+      "historial_usuarios": [
+        "primer fragmento"
+      ],
+      "tipo": "fallo reproducido condicional a despliegue con varias instancias; un Agent sí tiene lock"
+    },
+    {
+      "id": "R06",
+      "escenario": "Texto más enlaces y respuestas rápidas",
+      "largos_finales": [
+        1018
+      ],
+      "limite_declarado": 1000,
+      "tipo": "no depende de la API; viola capacidad declarada internamente si supera 1000"
+    },
+    {
+      "id": "R07",
+      "escenario": "Contrato WordPress correo lista y reconocimiento \"0\"",
+      "correo": "['programa@example.org']",
+      "texto_reconocimiento": "Maestría en Género\n\nEs una propuesta reconocida por el MEC.",
+      "tipo": "transformaciones reproducidas; forma real de datos debe verificarse por separado"
+    },
+    {
+      "id": "R08",
+      "escenario": "Pregunta de beca contra FAQ de certificado",
+      "pregunta": "¿Cómo se solicita una beca?",
+      "mejor_pregunta_devuelta": "¿Cómo se solicita un certificado?",
+      "tipo": "recuperación incorrecta demostrada con documentos controlados; no indica FAQ real de producción"
+    },
+    {
+      "id": "R09",
+      "escenario": "Corrección al revisar resumen",
+      "interpretacion_controlada": {
+        "accion": "confirmar",
+        "correo": "nuevo-invalido"
+      },
+      "registros": 1,
+      "correo_registrado": "lucia@example.org",
+      "texto": "Su consulta por «Maestría en Género» quedó registrada. Le enviaremos más información (fechas, precios, etc.) por correo a lucia@example.org. Si no la recibe, revise la carpeta de spam o escriba a Inscripciones.",
+      "tipo": "resultado del código reproducido; no se mide frecuencia de esta interpretación en Gemini"
+    },
+    {
+      "id": "R10",
+      "escenario": "Corrección al revisar resumen",
+      "interpretacion_controlada": {
+        "accion": "continuar",
+        "correo": "nuevo-invalido"
+      },
+      "registros": 0,
+      "correo_registrado": null,
+      "texto": "Por favor, verifique sus datos:\n- Nombre: Lucía\n- Apellido: Pérez\n- Correo electrónico: lucia@example.org\n- País de residencia: Chile\n- Profesión: Psicóloga\n- Nivel académico: Título universitario\n\n¿Confirma el envío de más información de «Maestría en Género» a lucia@example.org?",
+      "tipo": "resultado del código reproducido; no se mide frecuencia de esta interpretación en Gemini"
+    },
+    {
+      "id": "R11",
+      "escenario": "Corrección al revisar resumen",
+      "interpretacion_controlada": {
+        "accion": "confirmar",
+        "correo": "nuevo@example.org"
+      },
+      "registros": 1,
+      "correo_registrado": "nuevo@example.org",
+      "texto": "Su consulta por «Maestría en Género» quedó registrada. Le enviaremos más información (fechas, precios, etc.) por correo a nuevo@example.org. Si no la recibe, revise la carpeta de spam o escriba a Inscripciones.",
+      "tipo": "resultado del código reproducido; no se mide frecuencia de esta interpretación en Gemini"
+    },
+    {
+      "id": "R12",
+      "escenario": "No al resumen, pregunta qué corregir y sí posterior",
+      "registros": 1,
+      "texto": "Su consulta por «Maestría en Género» quedó registrada. Le enviaremos más información (fechas, precios, etc.) por correo a lucia@example.org. Si no la recibe, revise la carpeta de spam o escriba a Inscripciones.",
+      "tipo": "flujo reproducido con interpretaciones coherentes al prompt; no hubo corrección entre rechazo y envío"
+    },
+    {
+      "id": "R13",
+      "escenario": "Solicitud nueva en otra fecha con mismo canal usuario programa correo",
+      "ids_iguales": true,
+      "tipo": "identidad no incluye pedido ni fecha; la respuesta duplicate del plugin se verificó en código local"
+    },
+    {
+      "id": "R14",
+      "escenario": "POST con ReadTimeout; aceptación remota desconocida",
+      "texto": "No pudimos registrar su consulta en este momento, por lo que no se envió ningún correo. Puede confirmar nuevamente en unos minutos o escribir a Inscripciones.",
+      "tipo": "transporte simulado con timeout; no se afirma una escritura remota real"
+    },
+    {
+      "id": "R15",
+      "escenario": "Fuente caída y copia de hace un año",
+      "resultado": {
+        "preinscripcion": {
+          "abierta": true
+        }
+      },
+      "tipo": "reloj/transporte controlados; no demuestra antigüedad real de una caché en producción"
+    },
+    {
+      "id": "R16",
+      "escenario": "Modo prueba con logger INFO",
+      "correo_ficticio_en_log": true,
+      "nombre_ficticio_en_log": true,
+      "tipo": "captura local de logs de prueba; no usa datos de personas reales"
+    }
+  ],
+  "contrato_publico": {
+    "naturaleza": "Comprobación pública de solo lectura; sin tokens ni chats enviados; muestra de hasta dos ofertas y dos seminarios.",
+    "resultados": [
+      {
+        "kind": "offer",
+        "id": 24169,
+        "http": 200,
+        "tipo_campo_correo": "list",
+        "cantidad_correos": 1,
+        "metadatos_booleanos": {
+          "reconocido_mec": {
+            "tipo": "str",
+            "valor": ""
+          }
+        }
+      },
+      {
+        "kind": "offer",
+        "id": 24170,
+        "http": 200,
+        "tipo_campo_correo": "list",
+        "cantidad_correos": 1,
+        "metadatos_booleanos": {
+          "reconocido_mec": {
+            "tipo": "str",
+            "valor": ""
+          }
+        }
+      },
+      {
+        "kind": "seminar",
+        "id": 26285,
+        "http": 200,
+        "tipo_campo_correo": "list",
+        "cantidad_correos": 1,
+        "metadatos_booleanos": {
+          "acredita_maestria": {
+            "tipo": "str",
+            "valor": ""
+          },
+          "acredita_doctorado": {
+            "tipo": "str",
+            "valor": ""
+          }
+        }
+      },
+      {
+        "kind": "seminar",
+        "id": 23927,
+        "http": 200,
+        "tipo_campo_correo": "list",
+        "cantidad_correos": 0,
+        "metadatos_booleanos": {
+          "acredita_maestria": {
+            "tipo": "str",
+            "valor": ""
+          },
+          "acredita_doctorado": {
+            "tipo": "str",
+            "valor": ""
+          }
+        }
+      }
+    ],
+    "catalogo_http": 200,
+    "items": 66
+  },
+  "faq_publica": {
+    "naturaleza": "GET público, recuperación local sin modelo ni envío de chats históricos al sitio; consultas sintéticas evaluadas en memoria",
+    "casos": [
+      {
+        "consulta_sintetica": "No me llegó la información",
+        "primera_pregunta_recuperada": "¿Cuál es la diferencia entre los posgrados?",
+        "coincidencias": 3
+      },
+      {
+        "consulta_sintetica": "¿Cómo solicito una beca?",
+        "primera_pregunta_recuperada": "¿Cómo estudiar en FLACSO Uruguay?",
+        "coincidencias": 3
+      },
+      {
+        "consulta_sintetica": "¿Las clases quedan grabadas?",
+        "primera_pregunta_recuperada": "¿Cuáles son las modalidades de cursada?",
+        "coincidencias": 3
+      },
+      {
+        "consulta_sintetica": "¿Tienen WhatsApp?",
+        "primera_pregunta_recuperada": "¿Los títulos y su envío tienen costo?",
+        "coincidencias": 3
+      },
+      {
+        "consulta_sintetica": "¿Puedo inscribirme sin título?",
+        "primera_pregunta_recuperada": "¿Los títulos y su envío tienen costo?",
+        "coincidencias": 3
+      }
+    ],
+    "preguntas_fuente": 14
+  }
+}

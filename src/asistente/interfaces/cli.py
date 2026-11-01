@@ -36,8 +36,8 @@ async def _comando(app: Aplicacion, texto: str) -> bool:
     if texto == "/estado":
         estado = (await app.store.load(SESION)).estado
         foco = f"{estado.foco.nombre} ({estado.foco.categoria.value})" if estado.foco else "ninguno"
-        proceso = estado.precios.etapa.value if estado.precios else "ninguno"
-        print(f"[etapa: {estado.etapa.value} | foco: {foco} | proceso de precios: {proceso}]\n")
+        proceso = estado.informacion.etapa.value if estado.informacion else "ninguno"
+        print(f"[etapa: {estado.etapa.value} | foco: {foco} | proceso de más información: {proceso}]\n")
         return True
     if texto == "/nuevo":
         from asistente.application.ports import Sesion

@@ -1,0 +1,269 @@
+"""Cada respuesta del catálogo: con estos datos, este texto y estas opciones. Sin red."""
+
+from datetime import date
+
+from helpers import (
+    CORREO,
+    RepoEventos,
+    RepoInstitucional,
+    RepoProgramas,
+    ScriptLLM,
+    armar,
+    con_foco,
+    convenio,
+    convocatoria,
+    elegir,
+    evento,
+    mensaje,
+    oferta,
+    pregunta,
+    resumen,
+    seminario,
+)
+
+from asistente.domain.conversacion import Etapa
+from asistente.domain.programas import Categoria, Foco
+
+CLIMA = [
+    resumen(10, "Especialización en Género, Cambio Climático y Desastres", "especializacion"),
+    resumen(11, "Aportes de Ecofeminismo al cambio climático y la gestión del riesgo", "seminario"),
+    resumen(12, "Cambio Climático y Género", "seminario"),
+    resumen(13, "Género y poder", "seminario"),
+]
+
+
+async def _responder(llm_paso, programas=None, **repos):
+    agente, store, registro = armar(ScriptLLM(llm_paso), programas, **repos)
+    return await agente.responder(mensaje("consulta")), store
+
+
+# --- buscar_programas ------------------------------------------------------------------------
+
+
+async def test_con_varios_tipos_pregunta_cual_con_la_cantidad_y_no_lista():
+    r, _ = await _responder(elegir("buscar_programas", consulta="cambio climatico"), RepoProgramas(CLIMA))
+    assert r.texto == "Encontramos propuestas de más de un tipo. ¿Cuál le interesa?"
+    assert [o.titulo for o in r.opciones] == ["Especializaciones (1)", "Seminarios (2)"]
+    assert [o.corto for o in r.opciones] == ["Especializaciones", "Seminarios"]
+    assert [o.valor for o in r.opciones] == [
+        "Me interesan las especializaciones",
+        "Me interesan los seminarios",
+    ]
+
+
+async def test_sin_consulta_ni_tipo_pregunta_que_tipo_busca():
+    r, _ = await _responder(elegir("buscar_programas"), RepoProgramas(CLIMA))
+    assert r.texto == "¿Qué tipo de propuesta le interesa?"
+
+
+async def test_con_el_tipo_elegido_lista_solo_ese_tipo_con_el_tipo_como_detalle():
+    r, _ = await _responder(elegir("buscar_programas", consulta="cambio climatico", tipo="seminario"), RepoProgramas(CLIMA))
+    assert r.texto == "Encontramos 2 seminarios sobre «cambio climatico». Elija una opción para ver su información:"
+    assert [o.detalle for o in r.opciones] == ["Seminario", "Seminario"]
+    assert all(not o.es_enlace for o in r.opciones)  # los enlaces llegan con la ficha
+    assert "https://" not in r.texto
+
+
+async def test_las_opciones_traen_el_titulo_completo_para_que_tocar_una_la_identifique():
+    r, _ = await _responder(elegir("buscar_programas", consulta="poder"), RepoProgramas(CLIMA))
+    (opcion,) = r.opciones
+    assert opcion.texto_al_elegir == "Quiero ver la información de «Género y poder»"
+
+
+async def test_sin_coincidencias_lo_dice_y_sugiere_los_tipos():
+    r, _ = await _responder(elegir("buscar_programas", consulta="astronomía"), RepoProgramas(CLIMA))
+    assert r.texto.startswith("No encontramos propuestas sobre «astronomía».")
+    assert "maestrías, diplomas, diplomados, especializaciones o seminarios" in r.texto
+    assert r.opciones == ()
+
+
+async def test_mas_de_diez_resultados_muestra_diez_y_lo_aclara():
+    catalogo = [resumen(i, f"Seminario {i}", "seminario") for i in range(1, 16)]
+    r, _ = await _responder(elegir("buscar_programas", tipo="seminario"), RepoProgramas(catalogo))
+    assert len(r.opciones) == 10
+    assert "Mostramos los primeros 10." in r.texto
+
+
+# --- proximas_convocatorias ----------------------------------------------------------------------
+
+
+def _repo_fechas():
+    catalogo = [resumen(1, "Seminario A", "seminario"), resumen(2, "Seminario B", "seminario"), resumen(7, "Maestría C", "maestria")]
+    return RepoProgramas(
+        catalogo,
+        convocatorias=[
+            convocatoria(Categoria.SEMINARIO, 2, date(2026, 11, 20)),
+            convocatoria(Categoria.SEMINARIO, 1, date(2026, 11, 4)),
+            convocatoria(Categoria.OFERTA, 7, date(2026, 12, 2)),
+            convocatoria(Categoria.SEMINARIO, 1, date(2026, 11, 5), estado="cancelada"),
+        ],
+    )
+
+
+async def test_lista_lo_que_empieza_en_el_periodo_ordenado_por_fecha():
+    r, _ = await _responder(
+        elegir("proximas_convocatorias", desde="2026-11-01", hasta="2026-11-30", tipo="seminario"), _repo_fechas()
+    )
+    assert r.texto == (
+        "Seminarios que comienzan entre el 01/11/2026 y el 30/11/2026. "
+        "Elija una opción para ver su información:"
+    )
+    assert [(o.titulo, o.detalle) for o in r.opciones] == [
+        ("Seminario A", "Empieza el 04/11/2026"),
+        ("Seminario B", "Empieza el 20/11/2026"),
+    ]  # la edición cancelada no aparece
+
+
+async def test_si_hay_varios_tipos_en_el_periodo_pregunta_cual():
+    r, _ = await _responder(elegir("proximas_convocatorias", desde="2026-11-01", hasta="2026-12-31"), _repo_fechas())
+    assert r.texto == "¿Qué tipo de propuesta le interesa?"
+    assert [o.corto for o in r.opciones] == ["Maestrías", "Seminarios"]
+
+
+async def test_sin_nada_en_el_periodo_lo_dice():
+    r, _ = await _responder(elegir("proximas_convocatorias", desde="2027-06-01", hasta="2027-06-30", tipo="seminario"), _repo_fechas())
+    assert r.texto == "No hay propuestas con inicio previsto entre el 01/06/2027 y el 30/06/2027."
+
+
+async def test_una_fecha_mal_escrita_no_rompe():
+    r, _ = await _responder(elegir("proximas_convocatorias", desde="noviembre"), _repo_fechas())
+    assert r.texto.startswith("No pudimos interpretar las fechas.")
+
+
+# --- ficha_programa --------------------------------------------------------------------------------
+
+
+def _repo_ficha(abierta=True):
+    return RepoProgramas(
+        [resumen(7, "Maestría en Género", "maestria", "https://flacso.edu.uy/m/"), resumen(8, "Diploma en Género", "diploma")],
+        ofertas=[
+            oferta(7, "Maestría en Género", "maestria", abierta, url="https://flacso.edu.uy/m/"),
+            oferta(8, "Diploma en Género", "diploma", reconocido_mec=False, requisitos_ingreso=""),
+        ],
+    )
+
+
+async def test_la_ficha_general_resume_el_programa_y_ofrece_enlaces_y_pedir_informacion():
+    r, store = await _responder(elegir("ficha_programa", programa="Maestría en Género"), _repo_ficha())
+    assert r.texto == (
+        "Maestría en Género\nMaestría\n\nPresentación del programa.\n\n"
+        "Duración: 24 meses · Carga horaria: 600 horas · Créditos: 60\n\nModalidad: Virtual\n\n"
+        "Cohorte 3, inicio el 07/04/2027\n\nLa preinscripción está abierta."
+    )
+    assert [(o.titulo, o.es_enlace) for o in r.opciones] == [
+        ("Ver programa", True), ("Preinscribirme", True), ("Pedir información", False),
+    ]
+    sesion = await store.load("consola:u1")
+    assert sesion.estado.foco.nombre == "Maestría en Género" and sesion.estado.etapa is Etapa.EN_PROGRAMA
+
+
+async def test_sin_preinscripcion_abierta_no_hay_boton_de_preinscribirse():
+    r, _ = await _responder(elegir("ficha_programa", programa="Maestría en Género"), _repo_ficha(abierta=False))
+    assert [o.titulo for o in r.opciones] == ["Ver programa", "Pedir información"]
+    assert "La preinscripción está cerrada." in r.texto
+
+
+async def test_se_responde_solo_el_aspecto_pedido():
+    r, _ = await _responder(elegir("ficha_programa", programa="Maestría en Género", aspecto="requisitos"), _repo_ficha())
+    assert r.texto == "Maestría en Género\n\nRequisitos de ingreso:\nTítulo universitario."
+    r, _ = await _responder(elegir("ficha_programa", programa="Maestría en Género", aspecto="modalidad"), _repo_ficha())
+    assert r.texto == "Maestría en Género\n\nModalidad: Virtual"
+    r, _ = await _responder(elegir("ficha_programa", programa="Maestría en Género", aspecto="reconocimiento"), _repo_ficha())
+    assert r.texto == "Maestría en Género\n\nEs una propuesta reconocida por el MEC."
+
+
+async def test_un_dato_que_no_esta_publicado_se_dice_y_se_da_el_contacto():
+    r, _ = await _responder(elegir("ficha_programa", programa="Diploma en Género", aspecto="requisitos"), _repo_ficha())
+    assert r.texto == (
+        "No hay información publicada sobre los requisitos de «Diploma en Género». "
+        "Para consultarlo, escriba a programa@flacso.edu.uy."
+    )
+    r, _ = await _responder(elegir("ficha_programa", programa="Diploma en Género", aspecto="reconocimiento"), _repo_ficha())
+    assert "No hay información publicada sobre el reconocimiento" in r.texto  # no se afirma que NO esté reconocido
+
+
+async def test_la_ficha_de_un_seminario():
+    repo = RepoProgramas(
+        [resumen(5, "Seminario de Ecofeminismo", "seminario")],
+        seminarios=[seminario(5, "Seminario de Ecofeminismo", acredita_maestria=True)],
+    )
+    r, _ = await _responder(elegir("ficha_programa", programa="Ecofeminismo", aspecto="reconocimiento"), repo)
+    assert r.texto == "Seminario de Ecofeminismo\n\nPuede acreditarse a una maestría."
+
+
+async def test_si_el_nombre_es_ambiguo_no_elige_por_aproximacion():
+    r, _ = await _responder(elegir("ficha_programa", programa="género"), _repo_ficha())
+    assert r.texto == "Encontramos propuestas de más de un tipo. ¿Cuál le interesa?"
+    r, _ = await _responder(elegir("ficha_programa", programa="género", tipo="maestria"), _repo_ficha())
+    assert r.texto.startswith("Maestría en Género")  # con el tipo, queda una sola
+
+
+async def test_sin_nombre_usa_el_programa_en_foco_y_sin_foco_pregunta():
+    agente, store, _ = armar(ScriptLLM(elegir("ficha_programa", aspecto="modalidad")), _repo_ficha())
+    await con_foco(store, Foco(Categoria.OFERTA, 7, "Maestría en Género"))
+    assert (await agente.reply(mensaje("¿y la modalidad?"))) == "Maestría en Género\n\nModalidad: Virtual"
+    agente, _, _ = armar(ScriptLLM(elegir("ficha_programa")), _repo_ficha())
+    assert (await agente.reply(mensaje("contame más"))).startswith("¿De qué programa desea información?")
+
+
+async def test_un_programa_que_no_esta_publicado_se_dice():
+    repo = RepoProgramas([resumen(9, "Maestría fantasma", "maestria")])  # figura en el catálogo, sin ficha
+    r, _ = await _responder(elegir("ficha_programa", programa="fantasma"), repo)
+    assert r.texto.startswith("No encontramos ese programa publicado.")
+
+
+# --- eventos, preguntas frecuentes, convenios y contacto ------------------------------------------
+
+
+async def test_eventos():
+    r, _ = await _responder(elegir("eventos"), eventos=RepoEventos([evento("Charla sobre género")]))
+    assert r.texto == (
+        "Próximos eventos:\n\n- Charla sobre género\n  12/11/2026 18:30 · Virtual\n  https://flacso.edu.uy/e/"
+    )
+    r, _ = await _responder(elegir("eventos", consulta="clima"), eventos=RepoEventos())
+    assert r.texto == "No hay eventos próximos publicados sobre «clima»."
+
+
+async def test_preguntas_frecuentes_responde_con_la_del_sitio_y_ofrece_las_parecidas():
+    faq = RepoInstitucional(
+        preguntas=[
+            pregunta(1, "¿Cómo obtengo mi certificado?", "Se emite al finalizar el curso."),
+            pregunta(2, "¿Dónde veo mis certificados anteriores?", "En la plataforma."),
+        ]
+    )
+    r, _ = await _responder(elegir("preguntas_frecuentes", consulta="certificado"), institucional=faq)
+    assert r.texto == "¿Cómo obtengo mi certificado?\n\nSe emite al finalizar el curso."
+    assert [o.titulo for o in r.opciones] == ["¿Dónde veo mis certificados anteriores?"]
+    r, _ = await _responder(elegir("preguntas_frecuentes", consulta="astronomía"), institucional=faq)
+    assert r.texto.startswith("No encontramos una respuesta a esa consulta")
+
+
+async def test_convenios_nunca_afirma_que_la_persona_califica():
+    inst = RepoInstitucional(convenios=[convenio(1, "ANEP", "Convenio marco.", "https://x.org/anep"), convenio(2, "INAU")])
+    r, _ = await _responder(elegir("convenios", institucion="ANEP"), institucional=inst)
+    assert r.texto == (
+        "Existe convenio con:\n\n- ANEP\n  Convenio marco.\n  https://x.org/anep\n\n"
+        "Las condiciones y el alcance de cada convenio se confirman con Inscripciones: escriba a Inscripciones."
+    )
+    r, _ = await _responder(elegir("convenios"), institucional=inst)
+    assert r.texto.startswith("Contamos con convenios con 2 instituciones.")
+    r, _ = await _responder(elegir("convenios", institucion="Universidad X"), institucional=inst)
+    assert r.texto.startswith("No encontramos un convenio con «Universidad X».")
+
+
+async def test_contacto_del_programa_o_general():
+    repo = _repo_ficha()
+    agente, store, _ = armar(ScriptLLM(elegir("contacto", programa="Maestría en Género"), elegir("contacto")), repo, correo=CORREO)
+    assert await agente.reply(mensaje("¿a quién escribo por la maestría?")) == (
+        "Para consultas sobre «Maestría en Género» puede escribir a programa@flacso.edu.uy."
+    )
+    assert await agente.reply(mensaje("quiero hablar con una persona")) == f"Puede escribirnos a {CORREO}."
+    sin_correo, _, _ = armar(ScriptLLM(elegir("contacto")), RepoProgramas())
+    assert await sin_correo.reply(mensaje("contacto")) == "No tenemos un correo de contacto disponible en este momento."
+    assert (await store.load("consola:u1")).estado.etapa is Etapa.DERIVADO
+
+
+async def test_fuera_de_alcance_explica_que_se_puede_consultar():
+    r, _ = await _responder(elegir("fuera_de_alcance"))
+    assert r.texto.startswith("Solo podemos ayudarle con consultas sobre FLACSO Uruguay")
+    assert r.opciones

@@ -1,10 +1,11 @@
 """Registro de consultas de «Más información» en el puente del plugin de FLACSO."""
 
 import logging
+from collections import deque
 
 import httpx
 
-from asistente.domain.consulta_precios import ConsultaPrecios, ResultadoRegistro
+from asistente.domain.consulta_informacion import ConsultaInformacion, ResultadoRegistro
 from asistente.domain.programas import Categoria
 
 log = logging.getLogger(__name__)
@@ -21,7 +22,7 @@ class WordPressRegistroConsultas:
         self._http = http or httpx.AsyncClient(base_url=base_url.rstrip("/"), timeout=8.0)
         self._token = token
 
-    async def registrar(self, consulta: ConsultaPrecios) -> ResultadoRegistro:
+    async def registrar(self, consulta: ConsultaInformacion) -> ResultadoRegistro:
         datos = consulta.datos
         payload = {
             "eventId": consulta.event_id,
@@ -35,7 +36,7 @@ class WordPressRegistroConsultas:
             "email": datos.correo,
             "country": datos.pais,
             "profession": datos.profesion,
-            "educationLevel": datos.nivel_academico,
+            "educationLevel": datos.nivel_academico.value if datos.nivel_academico else "",
             "message": consulta.mensaje,
         }
         try:
@@ -62,17 +63,17 @@ class WordPressRegistroConsultas:
 
 
 class SimuladorRegistroConsultas:
-    """Modo prueba: muestra qué se enviaría y no toca el sitio."""
+    """Modo prueba: muestra qué programa se consultaría y no envía nada, sin datos personales."""
 
     def __init__(self) -> None:
-        self.simuladas: list[ConsultaPrecios] = []
+        # Solo para pruebas; acotada para no acumular datos personales en memoria.
+        self.simuladas: deque[ConsultaInformacion] = deque(maxlen=50)
 
-    async def registrar(self, consulta: ConsultaPrecios) -> ResultadoRegistro:
+    async def registrar(self, consulta: ConsultaInformacion) -> ResultadoRegistro:
         self.simuladas.append(consulta)
-        d = consulta.datos
         log.info(
-            "[modo prueba] se registraría: %s | %s %s <%s> | %s | %s | %s | evento %s...",
-            consulta.programa.nombre, d.nombre, d.apellido, d.correo, d.pais, d.profesion,
-            d.nivel_academico, consulta.event_id[:16],
+            "[modo prueba] se registraría: %s | evento %s...",
+            consulta.programa.nombre,
+            consulta.event_id[:16],
         )
         return ResultadoRegistro("simulada")

@@ -1,0 +1,353 @@
+"""Proceso «pedir más información»: recopila los datos del formulario de «Más información» y registra la consulta.
+
+La IA solo interpreta lo que escribe la persona (qué quiere hacer y qué datos dio). Todo lo que
+se le responde es texto fijo: el código valida cada dato, lleva la etapa, arma el resumen, y es
+el único que dispara el registro, solo después de una confirmación. El registro no es una
+herramienta del modelo.
+"""
+
+from dataclasses import replace
+from typing import Literal
+
+from pydantic import BaseModel, Field, ValidationError
+
+from asistente.application.llm import Message, ToolSpec
+from asistente.application.ports import LLMClient
+from asistente.application.respuesta import Opcion
+from asistente.application.respuestas import vistas
+from asistente.application.respuestas.base import Contexto, Salida
+from asistente.application.respuestas.parametros import AYUDA_PROGRAMA, AYUDA_TIPO, Tipo, a_tipo
+from asistente.application.use_cases.consultas import RegistrarConsultaInformacion
+from asistente.application.use_cases.programas import ObtenerPrograma, ResolverPrograma
+from asistente.domain.consulta_informacion import (
+    CAMPOS,
+    ETIQUETAS,
+    NIVELES,
+    OPCIONALES,
+    DatosContacto,
+    NivelAcademico,
+    EtapaInformacion,
+    ProcesoInformacion,
+    aplicar,
+    enlace_de_carta,
+)
+from asistente.domain.conversacion import ProgramaConsultado
+from asistente.domain.programas import Foco
+
+_HERRAMIENTA = "actualizar_consulta"
+
+_OPCIONES_CONFIRMAR = (
+    Opcion("Sí, enviar", "Sí, confirmo el envío"),
+    Opcion("Corregir un dato", "Quiero corregir un dato"),
+    Opcion("Cancelar", "Cancelar, no quiero recibir más información"),
+)
+_CORTO_NIVEL = {
+    NivelAcademico.UNIVERSITARIO: "Universitario",
+    NivelAcademico.TERCIARIO: "Terciario",
+    NivelAcademico.EN_CURSO: "Estudiante",
+    NivelAcademico.SIN_FORMACION_TERCIARIA: "Sin terciaria",
+}
+_OPCIONES_NIVEL = tuple(Opcion(n.value, n.value, corto=_CORTO_NIVEL[n]) for n in NivelAcademico)
+
+# Cómo debe ser cada dato, para cuando no se pudo validar.
+_PISTAS = {
+    "nombre": "debe tener entre 2 y 50 caracteres",
+    "apellido": "debe tener entre 2 y 50 caracteres",
+    "correo": "debe tener un formato válido, por ejemplo nombre@dominio.com",
+    "pais": "indique el país de residencia",
+    "profesion": "debe tener entre 2 y 100 caracteres",
+    "nivel_academico": "elija una de las opciones",
+}
+
+TEXTO_ELEGIR_PROGRAMA = (
+    "¿De qué programa desea recibir más información (fechas, precios, etc.)? "
+    "Indíquenos el nombre o el tema."
+)
+TEXTO_CANCELADO = (
+    "Entendido. No se envió ni se guardó nada. Quedamos a su disposición para lo que necesite."
+)
+
+
+class _Interpretacion(BaseModel):
+    accion: Literal["continuar", "confirmar", "cancelar", "cambiar_programa", "otra_consulta"]
+    programa: str = Field(default="", description=AYUDA_PROGRAMA)
+    tipo: Tipo = Field(default="cualquiera", description=AYUDA_TIPO)
+    nombre: str = ""
+    apellido: str = ""
+    correo: str = ""
+    pais: str = ""
+    profesion: str = ""
+    # Solo estas opciones (las del formulario web); vacío si no lo dijo.
+    nivel_academico: Literal["", *NIVELES] = ""
+
+
+def _lista(campos: list[str]) -> str:
+    return ", ".join(ETIQUETAS[c] + (" (opcional)" if c in OPCIONALES else "") for c in campos)
+
+
+class ProcesoInformacionFlow:
+    def __init__(
+        self,
+        llm: LLMClient,
+        registrar: RegistrarConsultaInformacion,
+        resolver: ResolverPrograma,
+        obtener: ObtenerPrograma,
+        contacto: str = "",
+    ) -> None:
+        self._llm = llm
+        self._registrar = registrar
+        self._resolver = resolver
+        self._obtener = obtener
+        self._contacto = contacto or "Inscripciones"  # a quién escribir si algo no llega
+        self._spec = ToolSpec(
+            name=_HERRAMIENTA,
+            description="Registra qué quiere hacer la persona y los datos que aportó.",
+            parameters=_Interpretacion.model_json_schema(),
+        )
+
+    # --- Entrada ---------------------------------------------------------------
+
+    async def iniciar(
+        self, ctx: Contexto, programa: str, tipo: str, nuevos: dict[str, str] | None = None
+    ) -> Salida:
+        """La persona pidió más información. Si no nombró un programa y hay uno en foco, se parte de ese.
+
+        `nuevos` son los datos de contacto que ya escribió en ese primer mensaje (se validan igual).
+        """
+        previo = ctx.estado.informacion
+        datos, _ = aplicar(previo.datos if previo else DatosContacto(), nuevos or {})
+        return await self._resolver_programa(
+            ctx.estado.foco,
+            datos,
+            programa.strip(),
+            a_tipo(tipo),
+            redactar=any((nuevos or {}).values()),
+            id_proceso=previo.id_proceso if previo else None,
+        )
+
+    async def continuar(self, ctx: Contexto, texto: str) -> Salida | None:
+        """Atiende un mensaje con el pedido abierto. None = era otra consulta."""
+        proceso = ctx.estado.informacion
+        assert proceso is not None
+        it = await self._interpretar(proceso, texto)
+
+        if it.accion == "otra_consulta":
+            return None
+        if it.accion == "cancelar":
+            return Salida(TEXTO_CANCELADO, redactar=True, actualiza_proceso=True)
+        if it.accion == "cambiar_programa":
+            return await self._resolver_programa(
+                None, proceso.datos, it.programa.strip(), a_tipo(it.tipo),
+                id_proceso=proceso.id_proceso,
+            )
+
+        nuevos = {c: getattr(it, c) for c in CAMPOS}
+        datos, rechazados = aplicar(proceso.datos, nuevos)
+        if rechazados:
+            datos = replace(
+                datos, **{c: None if c == "nivel_academico" else "" for c in rechazados}
+            )
+        sin_cambios = datos == proceso.datos and not rechazados
+        proceso = replace(proceso, datos=datos)
+
+        if proceso.etapa is EtapaInformacion.ELIGIENDO_PROGRAMA:
+            consulta = it.programa.strip() or proceso.consulta
+            if consulta or it.tipo != "cualquiera":
+                return await self._resolver_programa(
+                    None, datos, consulta, a_tipo(it.tipo), redactar=any(nuevos.values()),
+                    id_proceso=proceso.id_proceso,
+                )
+            return self._salida(proceso, TEXTO_ELEGIR_PROGRAMA, redactar=any(nuevos.values()))
+
+        if proceso.etapa is EtapaInformacion.CONFIRMANDO:
+            if it.accion == "confirmar" and sin_cambios and not datos.faltantes():
+                return await self._enviar(proceso, ctx.canal, ctx.usuario)
+            if it.accion == "continuar" and sin_cambios:
+                # Sale de la confirmación: un «sí» suelto después no envía nada sin ver el resumen.
+                return self._salida(
+                    replace(proceso, etapa=EtapaInformacion.RECOPILANDO),
+                    "¿Qué dato desea corregir?",
+                    redactar=True,
+                )
+        return self._pedir_datos(proceso, rechazados)
+
+    # --- Pasos -----------------------------------------------------------------
+
+    @staticmethod
+    def _salida(
+        proceso: ProcesoInformacion | None,
+        texto: str,
+        opciones: tuple[Opcion, ...] = (),
+        redactar: bool = False,
+        eventos: tuple = (),
+    ) -> Salida:
+        return Salida(
+            texto, opciones, eventos, redactar=redactar, proceso=proceso, actualiza_proceso=True
+        )
+
+    async def _resolver_programa(
+        self,
+        foco: Foco | None,
+        datos: DatosContacto,
+        consulta: str,
+        tipo: str | None,
+        redactar: bool = False,
+        id_proceso: str | None = None,
+    ) -> Salida:
+        """Identifica el programa; si no alcanza el texto, pregunta (y recuerda qué buscaba)."""
+        propio = {"id_proceso": id_proceso} if id_proceso else {}  # sigue siendo el mismo pedido
+        if consulta or tipo:
+            resolucion = await self._resolver.ejecutar(consulta, tipo)
+            if resolucion.estado == "unico":
+                elegido = resolucion.programas[0]
+                ficha = await self._obtener.ejecutar(elegido.categoria, elegido.id)
+                if ficha is not None:
+                    return self._fijar(ficha.foco, datos, id_proceso)
+            pendiente = ProcesoInformacion(
+                EtapaInformacion.ELIGIENDO_PROGRAMA, datos, None, consulta, **propio
+            )
+            sal = vistas.salida_de_resolucion(resolucion, consulta)
+            return self._salida(pendiente, sal.texto, sal.opciones, redactar, sal.eventos)
+        if foco is not None:
+            return self._fijar(foco, datos, id_proceso)
+        pendiente = ProcesoInformacion(EtapaInformacion.ELIGIENDO_PROGRAMA, datos, **propio)
+        return self._salida(pendiente, TEXTO_ELEGIR_PROGRAMA, redactar=redactar)
+
+    def _fijar(self, foco: Foco, datos: DatosContacto, id_proceso: str | None = None) -> Salida:
+        propio = {"id_proceso": id_proceso} if id_proceso else {}
+        proceso = ProcesoInformacion(EtapaInformacion.RECOPILANDO, datos, foco, **propio)
+        sal = self._pedir_datos(proceso, intro=True)
+        return replace(sal, eventos=(ProgramaConsultado(foco),))
+
+    def _pedir_datos(
+        self, proceso: ProcesoInformacion, rechazados: list[str] | None = None, intro: bool = False
+    ) -> Salida:
+        programa = proceso.programa
+        assert programa is not None
+        faltantes = proceso.datos.faltantes()
+
+        if not faltantes and not rechazados:
+            proceso = replace(proceso, datos=proceso.datos.con_profesion_por_defecto())
+            resumen = "\n".join(
+                f"- {ETIQUETAS[c].capitalize()}: {getattr(proceso.datos, c)}" for c in CAMPOS
+            )
+            texto = (
+                f"Por favor, verifique sus datos:\n{resumen}\n\n"
+                f"¿Confirma el envío de más información de «{programa.nombre}» a {proceso.datos.correo}?"
+            )
+            return self._salida(
+                replace(proceso, etapa=EtapaInformacion.CONFIRMANDO),
+                texto,
+                _OPCIONES_CONFIRMAR,
+                redactar=True,
+            )
+
+        pedidos = proceso.datos.sin_pedir()
+        partes = []
+        if rechazados:
+            detalle = "; ".join(f"{ETIQUETAS[c]} ({_PISTAS[c]})" for c in rechazados)
+            partes.append(f"No pudimos validar: {detalle}.")
+        if intro:
+            partes.append(
+                f"Para enviarle más información de «{programa.nombre}» por correo "
+                f"(fechas, precios, etc.) necesitamos estos datos: {_lista(pedidos)}."
+            )
+        elif faltantes == ["nivel_academico"]:
+            partes.append("¿Cuál es su nivel académico?")
+        else:
+            partes.append(f"Todavía necesitamos: {_lista(pedidos)}.")
+        if len(pedidos) > 1:
+            partes.append("Puede enviarlos todos juntos en un mismo mensaje.")
+        opciones = _OPCIONES_NIVEL if faltantes == ["nivel_academico"] else ()
+        return self._salida(
+            replace(proceso, etapa=EtapaInformacion.RECOPILANDO),
+            " ".join(partes),
+            opciones,
+            redactar=True,
+        )
+
+    async def _enviar(self, proceso: ProcesoInformacion, canal: str, usuario: str) -> Salida:
+        """Registra la consulta y responde con un texto fijo sobre el correo y la carta."""
+        resultado = await self._registrar.ejecutar(proceso, canal, usuario)
+        nombre = proceso.programa.nombre if proceso.programa else ""
+        correo = proceso.datos.correo
+        contacto = self._contacto
+        carta = enlace_de_carta(proceso.programa, canal) if proceso.programa else ""
+
+        match resultado.estado:
+            case "registrada":
+                texto = (
+                    f"Su consulta por «{nombre}» quedó registrada. Le enviaremos más información "
+                    f"(fechas, precios, etc.) por correo a {correo}. Si no la recibe, revise la "
+                    f"carpeta de spam o escriba a {contacto}."
+                )
+            case "duplicada":
+                texto = (
+                    f"Ya teníamos registrada su consulta por «{nombre}», por lo que no se "
+                    f"duplicó. La información se envía (o ya se envió) a {correo}; revise "
+                    f"también la carpeta de spam. Si no la recibe, escriba a {contacto}."
+                )
+            case "simulada":
+                texto = (
+                    "MODO PRUEBA: no se registró ninguna consulta ni se envió ningún correo. "
+                    f"En producción se enviaría más información de «{nombre}» a {correo}."
+                )
+            case "rechazada":
+                return self._salida(
+                    proceso,
+                    "El sitio no aceptó los datos y no se envió ningún correo. Revise el "
+                    "correo electrónico y el resto de los datos y confirme nuevamente.",
+                    _OPCIONES_CONFIRMAR,
+                    redactar=True,
+                )
+            case _:
+                return self._salida(
+                    proceso,
+                    "No pudimos confirmar el registro de su consulta en este momento. Si no "
+                    "recibe el correo en unos minutos, puede confirmar nuevamente o escribir "
+                    f"a {contacto}.",
+                    _OPCIONES_CONFIRMAR,
+                    redactar=True,
+                )
+        if carta:
+            texto = f"{texto}\n\nCarta del programa: {carta}"
+        opciones = (Opcion("Ver carta", url=carta),) if carta else ()
+        return self._salida(None, texto, opciones, redactar=True)
+
+    # --- Interpretación con IA -----------------------------------------------------
+
+    async def _interpretar(self, proceso: ProcesoInformacion, texto: str) -> _Interpretacion:
+        faltantes = proceso.datos.faltantes()
+        if proceso.etapa is EtapaInformacion.CONFIRMANDO:
+            contexto = "Se le mostró el resumen de sus datos y se le pidió confirmar o corregir."
+        elif proceso.etapa is EtapaInformacion.RECOPILANDO and not faltantes:
+            contexto = "Se le preguntó qué dato quiere corregir."
+        elif proceso.etapa is EtapaInformacion.RECOPILANDO:
+            contexto = f"Se le pidieron estos datos: {_lista(proceso.datos.sin_pedir())}."
+        else:
+            contexto = "Se le preguntó de qué programa quiere recibir más información."
+        system = (
+            "Interpretás la respuesta de una persona que está pidiendo recibir por correo "
+            f"más información (fechas, precios, etc.) de un programa de FLACSO Uruguay. {contexto}\n"
+            "Elegí `accion`:\n"
+            "- continuar: aporta datos, elige un programa o responde algo relacionado.\n"
+            "- confirmar: acepta enviar (solo si se le mostró el resumen).\n"
+            "- cancelar: ya no quiere recibir más información.\n"
+            "- cambiar_programa: quiere información de otro programa.\n"
+            "- otra_consulta: pregunta algo distinto, sin relación con este pedido.\n"
+            "Completá solo lo que la persona escribió, tal cual; dejá vacío lo que no dijo. "
+            "`programa` y `tipo` solo si nombra o elige un programa o un tipo. "
+            "`nivel_academico` solo puede ser una de las opciones de la función. La profesión es "
+            "opcional: si la persona no quiere informarla, dejala vacía. "
+            "Si dice «no» o «no está bien» sin cancelar, es `continuar` sin datos. "
+            "Llamá a la función; no respondas con texto."
+        )
+        reply = await self._llm.generate(
+            [Message(role="user", text=texto)], system, [self._spec], forzar_herramienta=_HERRAMIENTA
+        )
+        for call in reply.tool_calls:
+            try:
+                return _Interpretacion.model_validate(call.args)
+            except ValidationError:
+                break
+        return _Interpretacion(accion="continuar")

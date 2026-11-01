@@ -35,13 +35,16 @@ class LLMConRespaldo:
         system_prompt: str,
         tools: list[ToolSpec],
         forzar_herramienta: str | None = None,
+        obligar_herramienta: bool = False,
     ) -> LLMReply:
         if self._reloj() >= self._descansa_hasta:
             try:
                 return await self._principal.generate(
-                    history, system_prompt, tools, forzar_herramienta
+                    history, system_prompt, tools, forzar_herramienta, obligar_herramienta
                 )
             except ProveedorNoDisponible as error:
                 self._descansa_hasta = self._reloj() + self._enfriamiento
                 log.warning("Proveedor principal no disponible (%s); uso el respaldo", error)
-        return await self._respaldo.generate(history, system_prompt, tools, forzar_herramienta)
+        return await self._respaldo.generate(
+            history, system_prompt, tools, forzar_herramienta, obligar_herramienta
+        )

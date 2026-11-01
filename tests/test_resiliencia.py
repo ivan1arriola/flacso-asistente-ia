@@ -1,14 +1,11 @@
-"""Filtro de mensajes triviales y cliente con respaldo, sin red."""
+"""Filtro de saludos, modelo de respaldo y traducción de errores de Gemini. Sin red."""
 
 import pytest
 from google.genai import errors
 
-from asistente.application.heuristicas import es_trivial
-from asistente.application.intenciones import ClasificadorIntencion
+from asistente.application.heuristicas import es_trivial, tipo_trivial
 from asistente.application.llm import LLMReply, Message, ProveedorNoDisponible
 from asistente.application.llm_respaldo import LLMConRespaldo
-from asistente.domain.conversacion import EstadoConversacion
-from asistente.domain.intenciones import Intencion
 
 
 @pytest.mark.parametrize(
@@ -29,12 +26,21 @@ def test_lo_que_no_es_trivial_va_al_modelo(texto):
     assert not es_trivial(texto)
 
 
+@pytest.mark.parametrize(
+    ("texto", "tipo"),
+    [("hola", "saludo"), ("buen día", "saludo"), ("muchas gracias", "agradecimiento"),
+     ("gracias, hasta luego", "agradecimiento"), ("chau", "despedida"), ("hasta luego", "despedida")],
+)
+def test_clase_de_mensaje_trivial(texto, tipo):
+    assert tipo_trivial(texto) == tipo
+
+
 class _LLM:
     def __init__(self, *resultados) -> None:
         self._resultados = list(resultados)
         self.llamadas = 0
 
-    async def generate(self, history, system_prompt, tools, forzar_herramienta=None):
+    async def generate(self, history, system_prompt, tools, forzar_herramienta=None, obligar_herramienta=False):
         self.llamadas += 1
         resultado = self._resultados.pop(0)
         if isinstance(resultado, Exception):
@@ -42,28 +48,8 @@ class _LLM:
         return resultado
 
 
-async def test_el_saludo_no_consulta_al_modelo():
-    llm = _LLM()
-    intencion = await ClasificadorIntencion(llm).clasificar(
-        [Message(role="user", text="Hola, buen día")], EstadoConversacion()
-    )
-    assert intencion is Intencion.SALUDO
-    assert llm.llamadas == 0
-
-
-async def test_una_consulta_real_si_consulta_al_modelo():
-    from asistente.application.llm import ToolCall
-
-    llm = _LLM(LLMReply(tool_calls=(ToolCall("clasificar_intencion", {"intencion": "eventos"}),)))
-    intencion = await ClasificadorIntencion(llm).clasificar(
-        [Message(role="user", text="hola, qué charlas hay?")], EstadoConversacion()
-    )
-    assert intencion is Intencion.EVENTOS
-    assert llm.llamadas == 1
-
-
 async def _generar(cliente: LLMConRespaldo) -> LLMReply:
-    return await cliente.generate([Message(role="user", text="x")], "s", [])
+    return await cliente.generate([Message(role="user", text="x")], "s", [], obligar_herramienta=True)
 
 
 async def test_si_el_principal_cae_responde_el_respaldo():
@@ -95,11 +81,22 @@ async def test_el_principal_descansa_y_vuelve_pasado_el_enfriamiento():
 
 
 async def test_si_fallan_los_dos_se_propaga_el_error():
-    cliente = LLMConRespaldo(
-        _LLM(ProveedorNoDisponible("a")), _LLM(ProveedorNoDisponible("b"))
-    )
+    cliente = LLMConRespaldo(_LLM(ProveedorNoDisponible("a")), _LLM(ProveedorNoDisponible("b")))
     with pytest.raises(ProveedorNoDisponible):
         await _generar(cliente)
+
+
+async def test_el_respaldo_recibe_la_misma_exigencia_de_elegir_una_funcion():
+    visto = {}
+
+    class Espia(_LLM):
+        async def generate(self, history, system_prompt, tools, forzar_herramienta=None, obligar_herramienta=False):
+            visto["obligar"] = obligar_herramienta
+            return LLMReply()
+
+    cliente = LLMConRespaldo(_LLM(ProveedorNoDisponible("429")), Espia())
+    await _generar(cliente)
+    assert visto["obligar"] is True
 
 
 async def test_gemini_traduce_solo_los_errores_transitorios():
@@ -117,12 +114,40 @@ async def test_gemini_traduce_solo_los_errores_transitorios():
     class _Aio:
         pass
 
-    for codigo, esperado in ((429, ProveedorNoDisponible), (503, ProveedorNoDisponible),
-                             (400, errors.ClientError)):
+    for codigo, esperado in ((429, ProveedorNoDisponible), (503, ProveedorNoDisponible), (400, errors.ClientError)):
         aio = _Aio()
-        aio.models = _Modelos(
-            (errors.ClientError if codigo < 500 else errors.ServerError)(codigo, {"error": {}})
-        )
+        aio.models = _Modelos((errors.ClientError if codigo < 500 else errors.ServerError)(codigo, {"error": {}}))
         cliente._client = type("C", (), {"aio": aio})()
         with pytest.raises(esperado):
             await cliente.generate([Message(role="user", text="x")], "s", [])
+
+
+async def test_lo_que_se_le_pide_a_gemini_segun_el_modo():
+    """Sin exigencia no fuerza nada; `forzar` nombra una función; `obligar` deja elegir cualquiera."""
+    from google.genai import types
+
+    from asistente.application.llm import ToolSpec
+    from asistente.infrastructure.gemini.client import GeminiClient
+
+    vistos = []
+
+    class _Modelos:
+        async def generate_content(self, *, model, contents, config):
+            vistos.append(config.tool_config)
+            return types.GenerateContentResponse(candidates=[])
+
+    cliente = GeminiClient("clave", "modelo")
+    cliente._client = type("C", (), {"aio": type("A", (), {"models": _Modelos()})()})()
+    herramientas = [ToolSpec("a", "x", {"type": "object", "properties": {}})]
+    historial = [Message(role="user", text="x")]
+
+    await cliente.generate(historial, "s", herramientas)
+    await cliente.generate(historial, "s", herramientas, forzar_herramienta="a")
+    await cliente.generate(historial, "s", herramientas, obligar_herramienta=True)
+
+    libre, forzada, obligada = vistos
+    assert libre is None
+    assert forzada.function_calling_config.mode == types.FunctionCallingConfigMode.ANY
+    assert forzada.function_calling_config.allowed_function_names == ["a"]
+    assert obligada.function_calling_config.mode == types.FunctionCallingConfigMode.ANY
+    assert obligada.function_calling_config.allowed_function_names is None

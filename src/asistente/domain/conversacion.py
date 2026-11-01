@@ -1,7 +1,7 @@
-"""Estados de la conversación (híbrido).
+"""Estado de la conversación.
 
-Gemini conversa libremente; el código solo rige esta máquina de estados, que se
-actualiza con lo que hacen las herramientas y se informa al modelo en cada turno.
+Lo actualiza el código con lo que hacen las respuestas del catálogo (no la IA): una búsqueda,
+un programa consultado, un contacto ofrecido o el proceso de pedir más información en curso.
 
     INICIO ──búsqueda──▶ EXPLORANDO ◀──búsqueda── EN_PROGRAMA
        │                     │  ▲                     ▲  │
@@ -13,7 +13,7 @@ actualiza con lo que hacen las herramientas y se informa al modelo en cada turno
 from dataclasses import dataclass, replace
 from enum import StrEnum
 
-from asistente.domain.consulta_precios import ProcesoPrecios
+from asistente.domain.consulta_informacion import ProcesoInformacion
 from asistente.domain.programas import Foco
 
 
@@ -28,8 +28,8 @@ class Etapa(StrEnum):
 class EstadoConversacion:
     etapa: Etapa = Etapa.INICIO
     foco: Foco | None = None
-    # Proceso «pedir precios» en curso; None si no hay ninguno.
-    precios: ProcesoPrecios | None = None
+    # Proceso «pedir más información» en curso; None si no hay ninguno.
+    informacion: ProcesoInformacion | None = None
 
 
 @dataclass(frozen=True)
@@ -58,17 +58,3 @@ def transicion(estado: EstadoConversacion, evento: EventoConversacion) -> Estado
             return replace(estado, etapa=Etapa.EXPLORANDO)
         case DerivacionOfrecida():
             return replace(estado, etapa=Etapa.DERIVADO)
-
-
-def describir(estado: EstadoConversacion) -> str:
-    """Texto que se agrega al prompt en cada turno."""
-    lineas = [f"Estado de la conversación: {estado.etapa.value}."]
-    if estado.foco:
-        lineas.append(
-            f"Programa en foco: «{estado.foco.nombre}» "
-            f"({estado.foco.categoria.value}, id {estado.foco.id}). "
-            "Si la persona dice «ese posgrado» o «ese seminario», se refiere a este."
-        )
-    if estado.etapa is Etapa.DERIVADO:
-        lineas.append("Ya se ofreció el contacto de Inscripciones; no insistas en repetirlo.")
-    return "\n".join(lineas)

@@ -1,98 +1,156 @@
+"""El agente: elegir una respuesta del catálogo, ejecutarla y guardar el turno. Sin red."""
+
 import asyncio
-from typing import Any, ClassVar
 
-from pydantic import BaseModel
+import pytest
+from helpers import (
+    RepoProgramas,
+    armar,
+    elegir,
+    mensaje,
+    resumen,
+    ScriptLLM,
+    sesion_de,
+)
 
-from asistente.application.agent import FALLBACK_REPLY, Agent
-from asistente.application.guardrails import Limits, trim_history
-from asistente.application.intenciones import ClasificadorIntencion
-from asistente.application.proceso_precios import ProcesoPreciosFlow
-from asistente.application.use_cases.consultas import RegistrarConsultaPrecios
-from asistente.infrastructure.wordpress.consultas import SimuladorRegistroConsultas
-from asistente.application.llm import LLMReply, Message, ToolCall, ToolSpec
-from asistente.application.messages import IncomingMessage
-from asistente.application.ports import SessionStore
-from asistente.application.tools.base import Resultado, Tool
-from asistente.application.tools.registry import ToolRegistry
+from asistente.application.agent import FALLBACK_REPLY
+from asistente.application.guardrails import trim_history
+from asistente.application.llm import Message, ToolCall, ToolResult
+from asistente.application.respuestas import vistas
+from asistente.domain.ports import FuenteNoDisponible
 from asistente.infrastructure.gemini.client import _to_content, _to_reply
-from asistente.infrastructure.storage.memory import InMemorySessionStore
+
+CATALOGO = RepoProgramas(
+    [
+        resumen(1, "Diploma en Género", "diploma"),
+        resumen(2, "Diploma en Infancias", "diploma"),
+    ]
+)
 
 
-def _clasifica(intencion: str) -> LLMReply:
-    return LLMReply(tool_calls=(ToolCall("clasificar_intencion", {"intencion": intencion}),))
+# --- El selector elige y el código arma la respuesta ----------------------------------
 
 
-class FakeLLM:
-    """Responde con una lista fija de LLMReply y recuerda lo que recibió.
-
-    Cada mensaje del usuario empieza con una clasificación de intención: los tests
-    la anteponen con `_clasifica(...)`.
-    """
-
-    def __init__(self, replies: list[LLMReply]) -> None:
-        self._replies = iter(replies)
-        self.seen: list[list[Message]] = []
-
-    async def generate(
-        self,
-        history: list[Message],
-        system_prompt: str,
-        tools: list[ToolSpec],
-        forzar_herramienta: str | None = None,
-    ) -> LLMReply:
-        self.seen.append(list(history))
-        return next(self._replies)
+async def test_el_modelo_elige_la_respuesta_y_el_texto_lo_arma_el_codigo():
+    llm = ScriptLLM(elegir("buscar_programas", consulta="diploma"))
+    agente, _, _ = armar(llm, CATALOGO)
+    r = await agente.responder(mensaje("qué diplomas tienen?"))
+    assert r.texto == "Encontramos 2 diplomas sobre «diploma». Elija una opción para ver su información:"
+    assert [o.titulo for o in r.opciones] == ["Diploma en Género", "Diploma en Infancias"]
+    assert llm.cantidad == 1  # una sola llamada a la IA por mensaje
 
 
-class EcoTool(Tool):
-    name: ClassVar[str] = "eco"
-    description: ClassVar[str] = "Devuelve lo que recibe."
-
-    class Input(BaseModel):
-        valor: str
-
-    async def run(self, args: Any) -> Resultado:
-        return Resultado({"valor": args.valor})
+async def test_la_misma_eleccion_da_siempre_el_mismo_texto():
+    respuestas = []
+    for _ in range(2):
+        agente, _, _ = armar(ScriptLLM(elegir("buscar_programas", consulta="diploma")), CATALOGO)
+        respuestas.append(await agente.responder(mensaje("qué diplomas tienen?")))
+    assert respuestas[0] == respuestas[1]
 
 
-def _agent(llm: Any, store: SessionStore | None = None) -> Agent:
-    return Agent(
-        llm,
-        ToolRegistry([EcoTool()]),
-        store or InMemorySessionStore(),
-        "prompt",
-        Limits(),
-        clasificador=ClasificadorIntencion(llm),
-        precios=ProcesoPreciosFlow(llm, RegistrarConsultaPrecios(SimuladorRegistroConsultas())),
+async def test_un_saludo_no_consulta_a_la_ia_y_el_menu_es_solo_del_primer_contacto():
+    llm = ScriptLLM()
+    agente, _, _ = armar(llm)
+    primera = await agente.responder(mensaje("hola"))
+    assert primera.texto == "Hola. ¿En qué podemos ayudarle?"
+    assert primera.opciones == vistas.MENU_INICIAL
+    segunda = await agente.responder(mensaje("buen día"))
+    assert segunda.opciones == ()
+    assert llm.cantidad == 0
+
+
+async def test_agradecimiento_y_despedida_tienen_su_texto():
+    agente, _, _ = armar(ScriptLLM())
+    assert "Gracias por escribirnos" in await agente.reply(mensaje("muchas gracias"))
+    assert "Hasta luego" in await agente.reply(mensaje("chau"))
+
+
+async def test_si_el_modelo_pide_algo_que_no_existe_se_dice_que_no_se_entendio():
+    agente, _, _ = armar(ScriptLLM(elegir("hacer_magia")))
+    r = await agente.responder(mensaje("algo raro"))
+    assert r.texto == vistas.TEXTO_NO_ENTENDI
+    assert r.opciones == vistas.MENU_INICIAL
+
+
+async def test_si_los_parametros_no_son_validos_no_se_ejecuta_nada():
+    agente, _, _ = armar(ScriptLLM(elegir("buscar_programas", tipo="inventado")), CATALOGO)
+    assert (await agente.responder(mensaje("diplomas"))).texto == vistas.TEXTO_NO_ENTENDI
+
+
+async def test_si_el_sitio_no_responde_se_dice_en_un_texto_fijo():
+    class Caido(RepoProgramas):
+        async def listar(self):
+            raise FuenteNoDisponible("catalogo")
+
+    agente, _, _ = armar(ScriptLLM(elegir("buscar_programas", consulta="x")), Caido())
+    assert (await agente.reply(mensaje("diplomas"))) == vistas.TEXTO_SIN_FUENTE
+
+
+async def test_si_falla_el_proveedor_se_responde_el_mensaje_alternativo():
+    class Roto:
+        async def generate(self, *args, **kwargs):
+            raise RuntimeError("sin red")
+
+    agente, _, _ = armar(Roto())
+    assert await agente.reply(mensaje("qué abre pronto")) == FALLBACK_REPLY
+
+
+# --- Lo que se guarda --------------------------------------------------------------------
+
+
+async def test_se_guarda_el_turno_en_texto_plano_y_las_opciones_no_van_al_historial():
+    agente, store, _ = armar(ScriptLLM(elegir("buscar_programas", consulta="diploma")), CATALOGO)
+    r = await agente.responder(mensaje("qué diplomas tienen?"))
+    historial = [(m.role, m.text) for m in (await sesion_de(store)).history]
+    assert historial == [("user", "qué diplomas tienen?"), ("assistant", r.texto)]
+
+
+async def test_el_selector_recibe_el_contexto_y_la_fecha_de_hoy():
+    llm = ScriptLLM(elegir("fuera_de_alcance"), elegir("fuera_de_alcance"))
+    agente, _, _ = armar(llm)
+    await agente.responder(mensaje("receta de tortas"))
+    await agente.responder(mensaje("¿y la de pan?"))
+    _, sistema, historial = llm.llamadas[1]
+    assert "Hoy es 2026-11-01." in sistema
+    assert [m.text for m in historial][-1] == "¿y la de pan?"
+    assert len(historial) == 3  # el pedido anterior, su respuesta y el actual
+
+
+# --- Concurrencia y utilidades ---------------------------------------------------------------
+
+
+async def test_mensajes_concurrentes_del_mismo_usuario_no_se_pisan():
+    class Lento(ScriptLLM):
+        async def generate(self, *args, **kwargs):
+            await asyncio.sleep(0.02)
+            return await super().generate(*args, **kwargs)
+
+    agente, store, _ = armar(Lento(elegir("fuera_de_alcance"), elegir("fuera_de_alcance")))
+    await asyncio.gather(agente.reply(mensaje("consulta A")), agente.reply(mensaje("consulta B")))
+    textos = [m.text for m in (await sesion_de(store)).history if m.role == "user"]
+    assert textos == ["consulta A", "consulta B"]  # ninguno pisó al otro
+
+
+async def test_usuarios_distintos_se_procesan_en_paralelo():
+    evento = asyncio.Event()
+    orden: list[str] = []
+
+    class Espera(ScriptLLM):
+        async def generate(self, history, *args, **kwargs):
+            usuario = history[-1].text
+            orden.append(f"empieza_{usuario}")
+            if usuario == "u1":
+                await evento.wait()
+            else:
+                evento.set()
+            orden.append(f"termina_{usuario}")
+            return await super().generate(history, *args, **kwargs)
+
+    agente, _, _ = armar(Espera(elegir("fuera_de_alcance"), elegir("fuera_de_alcance")))
+    await asyncio.gather(
+        agente.reply(mensaje("u1", usuario="a")), agente.reply(mensaje("u2", usuario="b"))
     )
-
-
-def _msg(text: str) -> IncomingMessage:
-    return IncomingMessage(channel="test", user_id="1", text=text)
-
-
-async def test_respuesta_directa():
-    agent = _agent(FakeLLM([_clasifica("saludo"), LLMReply(text="Hola")]))
-    assert await agent.reply(_msg("hola")) == "Hola"
-
-
-async def test_ejecuta_herramienta_y_devuelve_el_resultado_al_modelo():
-    llm = FakeLLM(
-        [
-            _clasifica("eventos"),
-            LLMReply(tool_calls=(ToolCall("eco", {"valor": "x"}, "1"),)),
-            LLMReply(text="Listo"),
-        ]
-    )
-    agent = _agent(llm)
-    assert await agent.reply(_msg("dale")) == "Listo"
-    resultado = llm.seen[2][2].tool_results[0].data
-    assert "error" in resultado  # fuera de las herramientas de la intención
-
-
-async def test_respuesta_vacia_usa_fallback():
-    llm = FakeLLM([_clasifica("saludo"), LLMReply()])
-    assert await _agent(llm).reply(_msg("hola")) == FALLBACK_REPLY
+    assert orden == ["empieza_u1", "empieza_u2", "termina_u2", "termina_u1"]
 
 
 def test_trim_history_no_empieza_con_resultado_de_herramienta():
@@ -104,6 +162,44 @@ def test_trim_history_no_empieza_con_resultado_de_herramienta():
     ]
     assert trim_history(history, 3) == []
     assert trim_history(history, 4) == history
+
+
+async def test_keyed_lock_limpieza_y_cancelacion():
+    from asistente.application.locks import KeyedLock
+
+    locks = KeyedLock()
+    async with locks.acquire("k1"):
+        assert locks._counts["k1"] == 1
+    assert "k1" not in locks._locks and "k1" not in locks._counts
+
+    iniciado = asyncio.Event()
+
+    async def retiene():
+        async with locks.acquire("k2"):
+            iniciado.set()
+            await asyncio.sleep(1)
+
+    t1 = asyncio.create_task(retiene())
+    await iniciado.wait()
+
+    async def espera():
+        async with locks.acquire("k2"):
+            pass
+
+    t2 = asyncio.create_task(espera())
+    await asyncio.sleep(0.01)
+    assert locks._counts["k2"] == 2
+    t2.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await t2
+    assert locks._counts["k2"] == 1
+    t1.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await t1
+    assert "k2" not in locks._locks
+
+
+# --- Gemini ------------------------------------------------------------------------------------
 
 
 def test_gemini_conserva_la_firma_de_razonamiento():
@@ -126,131 +222,11 @@ def test_gemini_conserva_la_firma_de_razonamiento():
     )
     reply = _to_reply(response)
     assert reply.tool_calls[0].args == {"valor": "x"}
-
     content = _to_content(Message(role="assistant", tool_calls=reply.tool_calls))
-    assert content.role == "model"
-    assert content.parts[0].thought_signature == b"firma"
-
-
-async def test_mensajes_concurrentes_mismo_usuario_no_se_pisan():
-    class SlowLLM:
-        def __init__(self) -> None:
-            self.turn = 0
-
-        async def generate(
-            self,
-            history: list[Message],
-            system_prompt: str,
-            tools: list[ToolSpec],
-            forzar_herramienta: str | None = None,
-        ) -> LLMReply:
-            await asyncio.sleep(0.02)
-            if forzar_herramienta:
-                return _clasifica("saludo")
-            self.turn += 1
-            return LLMReply(text=f"Respuesta {self.turn}")
-
-    store = InMemorySessionStore()
-    agent = _agent(SlowLLM(), store=store)
-
-    respuestas = await asyncio.gather(
-        agent.reply(_msg("primero")),
-        agent.reply(_msg("segundo")),
-    )
-
-    assert respuestas == ["Respuesta 1", "Respuesta 2"]
-    sesion = await store.load("test:1")
-    textos = [m.text for m in sesion.history]
-    assert textos == ["primero", "Respuesta 1", "segundo", "Respuesta 2"]
-
-
-async def test_mensajes_distintos_usuarios_se_procesan_en_paralelo():
-    event = asyncio.Event()
-    order = []
-
-    class EventLLM:
-        async def generate(
-            self,
-            history: list[Message],
-            system_prompt: str,
-            tools: list[ToolSpec],
-            forzar_herramienta: str | None = None,
-        ) -> LLMReply:
-            if forzar_herramienta:
-                return _clasifica("saludo")
-            user = history[-1].text
-            order.append(f"start_{user}")
-            if user == "user1":
-                await event.wait()
-            elif user == "user2":
-                event.set()
-            order.append(f"end_{user}")
-            return LLMReply(text=f"echo_{user}")
-
-    agent = _agent(EventLLM())
-    r1, r2 = await asyncio.gather(
-        agent.reply(IncomingMessage("test", "user1", "user1")),
-        agent.reply(IncomingMessage("test", "user2", "user2")),
-    )
-    assert r1 == "echo_user1"
-    assert r2 == "echo_user2"
-    assert "start_user1" in order
-    assert "start_user2" in order
-    assert order == ["start_user1", "start_user2", "end_user2", "end_user1"]
-
-
-async def test_keyed_lock_limpieza_y_cancelacion():
-    from asistente.application.locks import KeyedLock
-
-    locks = KeyedLock()
-    async with locks.acquire("k1"):
-        assert "k1" in locks._locks
-        assert locks._counts["k1"] == 1
-
-    assert "k1" not in locks._locks
-    assert "k1" not in locks._counts
-
-    started = asyncio.Event()
-
-    async def _holder():
-        async with locks.acquire("k2"):
-            started.set()
-            await asyncio.sleep(1)
-
-    t1 = asyncio.create_task(_holder())
-    await started.wait()
-
-    ctx = locks.acquire("k2")
-
-    async def _waiter():
-        async with ctx:
-            pass
-
-    t2 = asyncio.create_task(_waiter())
-    await asyncio.sleep(0.01)
-    assert locks._counts["k2"] == 2
-
-    t2.cancel()
-    try:
-        await t2
-    except asyncio.CancelledError:
-        pass
-
-    assert locks._counts["k2"] == 1
-
-    t1.cancel()
-    try:
-        await t1
-    except asyncio.CancelledError:
-        pass
-
-    assert "k2" not in locks._locks
-    assert "k2" not in locks._counts
+    assert content.role == "model" and content.parts[0].thought_signature == b"firma"
 
 
 def test_gemini_devuelve_el_id_de_la_llamada_en_la_respuesta_de_herramienta():
-    from asistente.application.llm import ToolResult
-
     content = _to_content(
         Message(role="tool", tool_results=(ToolResult("eco", {"valor": "x"}, "call-7"),))
     )
@@ -259,10 +235,16 @@ def test_gemini_devuelve_el_id_de_la_llamada_en_la_respuesta_de_herramienta():
 
 
 def test_gemini_valida_el_nivel_de_razonamiento():
-    import pytest
-
     from asistente.infrastructure.gemini.client import GeminiClient
 
     GeminiClient("clave", "modelo", "minimal")
     with pytest.raises(ValueError):
         GeminiClient("clave", "modelo", "enorme")
+
+
+def test_el_catalogo_expone_una_funcion_por_respuesta_con_sus_parametros():
+    agente, _, _ = armar(ScriptLLM())
+    specs = {s.name: s for s in agente._catalogo.specs()}
+    assert {"saludo", "buscar_programas", "proximas_convocatorias", "ficha_programa", "pedir_informacion",
+            "eventos", "preguntas_frecuentes", "convenios", "contacto", "fuera_de_alcance"} == set(specs)
+    assert "tipo" in specs["buscar_programas"].parameters["properties"]

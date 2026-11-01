@@ -17,7 +17,7 @@ _CATEGORIAS = {"offer": Categoria.OFERTA, "seminar": Categoria.SEMINARIO}
 
 def _preinscripcion(datos: dict[str, Any]) -> tuple[bool, str]:
     bloque = datos.get("preinscripcion") or {}
-    return bool(bloque.get("abierta")), str(bloque.get("url") or "")
+    return texto.booleano(bloque.get("abierta")), str(bloque.get("url") or "")
 
 
 def _cohorte(d: dict[str, Any]) -> Cohorte:
@@ -116,7 +116,7 @@ class WordPressProgramasRepository:
             nombre=texto.texto_plano(d.get("nombre")),
             tipo=str(d.get("tipo") or ""),
             url=await self._url(Categoria.OFERTA, id),
-            correo=str(d.get("correo_oferta") or d.get("correo") or ""),
+            correo=texto.correo(d.get("correo_oferta") or d.get("correo")),
             abreviacion=str(d.get("abreviacion") or ""),
             presentacion=texto.texto_plano(d.get("presentacion")),
             duracion_meses=texto.entero(d.get("duracion_meses")),
@@ -124,7 +124,7 @@ class WordPressProgramasRepository:
             creditos=texto.entero(d.get("creditos")),
             requisitos_ingreso=texto.texto_plano(d.get("requisitos_ingreso_html")),
             perfil_ingreso=texto.texto_plano(d.get("perfil_ingreso_html")),
-            reconocido_mec=bool(d.get("reconocido_mec")),
+            reconocido_mec=texto.booleano(d.get("reconocido_mec")),
             cohortes=tuple(_cohorte(c) for c in cohortes or []),
         )
 
@@ -139,13 +139,13 @@ class WordPressProgramasRepository:
             id=id,
             nombre=texto.texto_plano(d.get("nombre")),
             url=await self._url(Categoria.SEMINARIO, id),
-            correo=str(d.get("correo_seminario") or d.get("correo") or ""),
+            correo=texto.correo(d.get("correo_seminario") or d.get("correo")),
             presentacion=texto.texto_plano(d.get("presentacion")),
             objetivo_general=texto.texto_plano(d.get("objetivo_general")),
             forma_aprobacion=texto.texto_plano(d.get("forma_aprobacion")),
             carga_horaria=texto.entero(d.get("carga_horaria")),
             creditos=texto.entero(d.get("creditos")),
-            acredita_maestria=bool(d.get("acredita_maestria")),
-            acredita_doctorado=bool(d.get("acredita_doctorado")),
+            acredita_maestria=texto.booleano(d.get("acredita_maestria")),
+            acredita_doctorado=texto.booleano(d.get("acredita_doctorado")),
             ediciones=tuple(_edicion(e) for e in ediciones or []),
         )

@@ -1,0 +1,244 @@
+"""Los textos del asistente. Todo lo que se le dice a la persona sale de acá, armado con
+datos reales y siempre igual para los mismos datos. Trato de usted, tono institucional.
+"""
+
+from datetime import date, datetime
+
+from asistente.application.respuestas.base import Salida
+from asistente.application.respuesta import Opcion
+from asistente.application.use_cases.programas import FichaPrograma, Resolucion
+from asistente.domain.conversacion import BusquedaRealizada
+from asistente.domain.programas import (
+    TIPOS,
+    TIPOS_SINGULAR,
+    Cohorte,
+    Oferta,
+    ResumenPrograma,
+    Seminario,
+)
+from asistente.domain.reglas import EstadoInscripcion
+
+MAX_LISTA = 10
+
+MENU_INICIAL = (
+    Opcion("Ver posgrados", "Quiero ver los posgrados disponibles"),
+    Opcion("Qué abre pronto", "¿Qué posgrados y seminarios abren pronto?"),
+    Opcion("Eventos", "¿Qué eventos hay?"),
+    Opcion("Pedir información", "Quiero pedir más información de un programa"),
+)
+
+TEXTO_NO_ENTENDI = (
+    "No pudimos entender su consulta. ¿Puede reformularla o elegir una de estas opciones?"
+)
+TEXTO_FUERA_DE_ALCANCE = (
+    "Solo podemos ayudarle con consultas sobre FLACSO Uruguay: posgrados y seminarios, eventos, "
+    "convenios y preguntas frecuentes. ¿Sobre qué le gustaría consultar?"
+)
+TEXTO_SIN_FUENTE = (
+    "No pudimos consultar el sitio de FLACSO Uruguay en este momento. "
+    "Intente nuevamente en unos minutos."
+)
+TEXTO_FALLO = "No pudimos completar su consulta en este momento. Intente nuevamente en unos minutos."
+
+
+def fecha(valor: date | datetime | None) -> str:
+    return valor.strftime("%d/%m/%Y") if valor else ""
+
+
+def escribir_a(correo: str) -> str:
+    """Cierre estándar cuando algo se resuelve por correo."""
+    return f"escriba a {correo}" if correo else "escriba a Inscripciones"
+
+
+def recortar(texto: str, limite: int) -> str:
+    texto = " ".join(texto.split())
+    return texto if len(texto) <= limite else texto[:limite].rsplit(" ", 1)[0].rstrip(" ,.;:") + "…"
+
+
+def plural(tipo: str) -> str:
+    return TIPOS.get(tipo, "propuestas").lower()
+
+
+def singular(tipo: str) -> str:
+    return TIPOS_SINGULAR.get(tipo, "Propuesta")
+
+
+_FEMENINOS = {"maestria", "especializacion"}
+
+
+def los(tipo: str) -> str:
+    """«los seminarios», «las maestrías»: el artículo según el género del tipo."""
+    return f"{'las' if tipo in _FEMENINOS else 'los'} {plural(tipo)}"
+
+
+def ver_info(nombre: str) -> str:
+    return f"Quiero ver la información de «{nombre}»"
+
+
+# --- Listas de programas -----------------------------------------------------------
+
+
+def preguntar_tipo(conteo: dict[str, int], acotada: bool) -> Salida:
+    """Hay más de un tipo: no se listan programas, se pregunta cuál le interesa."""
+    ordenados = {t: conteo[t] for t in TIPOS if t in conteo}
+    opciones = tuple(
+        Opcion(f"{TIPOS[t]} ({n})", f"Me interesan {los(t)}", corto=TIPOS[t])
+        for t, n in ordenados.items()
+    )
+    texto = (
+        "Encontramos propuestas de más de un tipo. ¿Cuál le interesa?"
+        if acotada
+        else "¿Qué tipo de propuesta le interesa?"
+    )
+    return Salida(texto, opciones, (BusquedaRealizada(sum(ordenados.values())),))
+
+
+def intro_de_lista(programas, consulta: str) -> str:
+    """«Encontramos 2 seminarios sobre «x»…»: el mismo texto para toda lista de un solo tipo."""
+    tipo = programas[0].tipo
+    n = len(programas)
+    etiqueta = singular(tipo).lower() if n == 1 else plural(tipo)
+    sobre = f" sobre «{consulta.strip()}»" if consulta.strip() else ""
+    disponibles = "" if sobre else " disponible" if n == 1 else " disponibles"
+    return f"Encontramos {n} {etiqueta}{sobre}{disponibles}. Elija una opción para ver su información:"
+
+
+def lista_de_programas(programas: list[ResumenPrograma] | tuple[ResumenPrograma, ...], intro: str) -> Salida:
+    mostrados = programas[:MAX_LISTA]
+    nota = f" Mostramos los primeros {MAX_LISTA}." if len(programas) > MAX_LISTA else ""
+    opciones = tuple(
+        Opcion(p.nombre, ver_info(p.nombre), detalle=singular(p.tipo)) for p in mostrados
+    )
+    return Salida(f"{intro}{nota}", opciones, (BusquedaRealizada(len(programas)),))
+
+
+def sin_coincidencias(consulta: str) -> Salida:
+    sobre = f" sobre «{consulta}»" if consulta.strip() else ""
+    return Salida(
+        f"No encontramos propuestas{sobre}. Puede probar con otro tema o nombre, o consultar por "
+        "tipo: maestrías, diplomas, diplomados, especializaciones o seminarios.",
+        (),
+        (BusquedaRealizada(0),),
+    )
+
+
+def salida_de_resolucion(res: Resolucion, consulta: str) -> Salida:
+    """Qué decir cuando el texto no alcanzó para identificar UN programa."""
+    if res.estado == "varios_tipos":
+        return preguntar_tipo(res.cantidad_por_tipo, acotada=True)
+    if res.estado == "varios":
+        return lista_de_programas(res.programas, intro_de_lista(res.programas, consulta))
+    return sin_coincidencias(consulta)
+
+
+# --- Ficha de un programa ------------------------------------------------------------
+
+_ESTADO_INSCRIPCION = {
+    EstadoInscripcion.ABIERTA: "La preinscripción está abierta.",
+    EstadoInscripcion.CERRADA: "La preinscripción está cerrada.",
+    EstadoInscripcion.SIN_CONVOCATORIA: "Por el momento no hay una convocatoria publicada.",
+}
+
+
+def _datos_de_cursada(p: Oferta | Seminario) -> str:
+    partes = []
+    if isinstance(p, Oferta) and p.duracion_meses:
+        partes.append(f"Duración: {p.duracion_meses} meses")
+    if p.carga_horaria:
+        partes.append(f"Carga horaria: {p.carga_horaria} horas")
+    if p.creditos:
+        partes.append(f"Créditos: {p.creditos}")
+    return " · ".join(partes)
+
+
+def _convocatoria(f: FichaPrograma) -> str:
+    c = f.convocatoria
+    if c is None:
+        return ""
+    nombre = f"Cohorte {c.numero}" if isinstance(c, Cohorte) else c.nombre
+    partes = [nombre]
+    if c.fecha_inicio:
+        partes.append(f"inicio el {fecha(c.fecha_inicio)}")
+    if c.fecha_fin:
+        partes.append(f"fin el {fecha(c.fecha_fin)}")
+    return ", ".join(partes)
+
+
+def _sin_dato(f: FichaPrograma, que: str, correo: str) -> str:
+    return (
+        f"No hay información publicada sobre {que} de «{f.programa.nombre}». "
+        f"Para consultarlo, {escribir_a(correo)}."
+    )
+
+
+def ficha(f: FichaPrograma, aspecto: str, correo_general: str) -> str:
+    """Texto de la ficha. `aspecto` elige qué parte (o «general» para un resumen)."""
+    p, c = f.programa, f.convocatoria
+    correo = p.correo or correo_general
+    encabezado = f"{p.nombre}"
+    tipo = singular(getattr(p, "tipo", "seminario") or "seminario")
+
+    if aspecto == "requisitos":
+        if isinstance(p, Oferta) and (p.requisitos_ingreso or p.perfil_ingreso):
+            partes = []
+            if p.requisitos_ingreso:
+                partes.append(f"Requisitos de ingreso:\n{recortar(p.requisitos_ingreso, 900)}")
+            if p.perfil_ingreso:
+                partes.append(f"Perfil de ingreso:\n{recortar(p.perfil_ingreso, 600)}")
+            return f"{encabezado}\n\n" + "\n\n".join(partes)
+        return _sin_dato(f, "los requisitos", correo)
+
+    if aspecto == "modalidad":
+        if c is not None and c.modalidad:
+            return f"{encabezado}\n\nModalidad: {c.modalidad}"
+        return _sin_dato(f, "la modalidad", correo)
+
+    if aspecto == "fechas":
+        detalle = _convocatoria(f)
+        if detalle:
+            return f"{encabezado}\n\n{detalle}.\n{_ESTADO_INSCRIPCION[f.inscripcion]}"
+        return _sin_dato(f, "las fechas", correo)
+
+    if aspecto == "inscripcion":
+        extra = f" ({_convocatoria(f)})" if _convocatoria(f) else ""
+        return f"{encabezado}\n\n{_ESTADO_INSCRIPCION[f.inscripcion]}{extra}"
+
+    if aspecto == "duracion":
+        datos = _datos_de_cursada(p)
+        return f"{encabezado}\n\n{datos}" if datos else _sin_dato(f, "la duración", correo)
+
+    if aspecto == "reconocimiento":
+        if isinstance(p, Oferta) and p.reconocido_mec:
+            return f"{encabezado}\n\nEs una propuesta reconocida por el MEC."
+        if isinstance(p, Seminario) and (p.acredita_maestria or p.acredita_doctorado):
+            destinos = [d for d, ok in (("una maestría", p.acredita_maestria), ("un doctorado", p.acredita_doctorado)) if ok]
+            return f"{encabezado}\n\nPuede acreditarse a {' o '.join(destinos)}."
+        return _sin_dato(f, "el reconocimiento", correo)
+
+    # general
+    partes = [f"{encabezado}\n{tipo}"]
+    if p.presentacion:
+        partes.append(recortar(p.presentacion, 500))
+    linea = _datos_de_cursada(p)
+    if linea:
+        partes.append(linea)
+    if c is not None and c.modalidad:
+        partes.append(f"Modalidad: {c.modalidad}")
+    detalle = _convocatoria(f)
+    if detalle:
+        partes.append(detalle)
+    partes.append(_ESTADO_INSCRIPCION[f.inscripcion])
+    return "\n\n".join(partes)
+
+
+def opciones_de_ficha(f: FichaPrograma) -> tuple[Opcion, ...]:
+    c = f.convocatoria
+    opciones = []
+    if f.programa.url:
+        opciones.append(Opcion("Ver programa", url=f.programa.url))
+    if c is not None and c.preinscripcion_abierta and c.preinscripcion_url:
+        opciones.append(Opcion("Preinscribirme", url=c.preinscripcion_url))
+    opciones.append(
+        Opcion("Pedir información", "Quiero pedir más información de este programa por correo")
+    )
+    return tuple(opciones)

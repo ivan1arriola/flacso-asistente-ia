@@ -63,3 +63,20 @@ def dividir_mensajes(texto: str, limite: int) -> list[str]:
     if actual:
         mensajes.append(actual)
     return mensajes
+
+
+_CORREO = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_TELEFONO = re.compile(r"\+?\(?\d[\d\s().-]{6,}\d")
+
+
+def enmascarar_datos_personales(texto: str) -> str:
+    """Reemplaza correos y teléfonos por una marca, para lo que se guarda en el historial.
+
+    Un número de 9 dígitos o más es un teléfono; fechas y cantidades comunes no se tocan.
+    """
+
+    def telefono(m: re.Match[str]) -> str:
+        return "(teléfono)" if sum(c.isdigit() for c in m.group()) >= 9 else m.group()
+
+    return _TELEFONO.sub(telefono, _CORREO.sub("(correo)", texto))
+

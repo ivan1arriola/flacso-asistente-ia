@@ -5,7 +5,6 @@ from asistente.application.llm import Message
 
 @dataclass(frozen=True)
 class Limits:
-    max_tool_rounds: int = 5
     history_max_messages: int = 30
     max_user_text_chars: int = 2000
 

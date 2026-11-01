@@ -1,4 +1,4 @@
-"""Proceso «pedir precios»: recopila los datos del formulario web de «Más información».
+"""Proceso «pedir más información»: recopila los datos del formulario web de «Más información».
 
 Los campos y sus límites son los del formulario del plugin (`flacso-consultas.php`).
 El dominio solo valida y lleva la cuenta de lo que falta; no habla con ningún sistema.
@@ -6,11 +6,12 @@ El dominio solo valida y lleva la cuenta de lo que falta; no habla con ningún s
 
 import re
 import unicodedata
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Literal
 
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from uuid import uuid4
 
 from asistente.domain.programas import Categoria, Foco
 
@@ -20,12 +21,21 @@ PAISES = (
     "Ecuador", "El Salvador", "Guatemala", "Haití", "Honduras", "México", "Nicaragua",
     "Panamá", "Paraguay", "Perú", "República Dominicana", "Venezuela",
 )
-NIVELES = (
-    "Título universitario",
-    "Título terciario no universitario",
-    "Estudiante en curso (aún no egresado/a)",
-    "Sin formación terciaria",
-)
+
+
+class NivelAcademico(StrEnum):
+    """Mismas opciones (y mismo texto) que el campo «Nivel académico» del formulario web."""
+
+    UNIVERSITARIO = "Título universitario"
+    TERCIARIO = "Título terciario no universitario"
+    EN_CURSO = "Estudiante en curso (aún no egresado/a)"
+    SIN_FORMACION_TERCIARIA = "Sin formación terciaria"
+
+
+NIVELES = tuple(n.value for n in NivelAcademico)
+
+# La profesión no es obligatoria: si la persona no la informa, se anota esto.
+NO_RESPONDE = "No responde"
 
 ETIQUETAS = {
     "nombre": "nombre",
@@ -36,6 +46,8 @@ ETIQUETAS = {
     "nivel_academico": "nivel académico",
 }
 CAMPOS = tuple(ETIQUETAS)
+OPCIONALES = frozenset({"profesion"})
+REQUERIDOS = tuple(c for c in CAMPOS if c not in OPCIONALES)
 
 _CORREO = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s.]+$")
 
@@ -65,7 +77,7 @@ def enlace_de_carta(programa: Foco, canal: str) -> str:
     return ""
 
 
-class EtapaPrecios(StrEnum):
+class EtapaInformacion(StrEnum):
     ELIGIENDO_PROGRAMA = "eligiendo_programa"
     RECOPILANDO = "recopilando"
     CONFIRMANDO = "confirmando"
@@ -78,21 +90,37 @@ class DatosContacto:
     correo: str = ""
     pais: str = ""
     profesion: str = ""
-    nivel_academico: str = ""
+    nivel_academico: NivelAcademico | None = None
 
     def faltantes(self) -> list[str]:
-        return [campo for campo in CAMPOS if not getattr(self, campo)]
+        """Los datos obligatorios que todavía no están (la profesión no cuenta)."""
+        return [campo for campo in REQUERIDOS if not getattr(self, campo)]
+
+    def sin_pedir(self) -> list[str]:
+        """Lo que hay que pedir: lo obligatorio que falta y la profesión si aún no se dio."""
+        return [
+            c for c in CAMPOS
+            if (c in OPCIONALES and not getattr(self, c)) or c in self.faltantes()
+        ]
+
+    def con_profesion_por_defecto(self) -> "DatosContacto":
+        """Quien no informa su profesión queda como «No responde»."""
+        return self if self.profesion else replace(self, profesion=NO_RESPONDE)
 
 
 @dataclass(frozen=True)
-class ProcesoPrecios:
-    etapa: EtapaPrecios
+class ProcesoInformacion:
+    etapa: EtapaInformacion
     datos: DatosContacto
     programa: Foco | None = None
+    consulta: str = ""  # lo que buscaba mientras se elige el programa («género y clima»)
+    # Identifica ESTE pedido. Reintentar la confirmación (por un error de red) no lo duplica en el
+    # sitio, pero un pedido nuevo de la misma persona, meses después, es otra consulta.
+    id_proceso: str = field(default_factory=lambda: uuid4().hex)
 
 
 @dataclass(frozen=True)
-class ConsultaPrecios:
+class ConsultaInformacion:
     """Lo que se registra en el sitio al confirmar."""
 
     event_id: str
@@ -132,10 +160,10 @@ def _pais(valor: str) -> str | None:
     return limpio
 
 
-def _nivel(valor: str) -> str | None:
-    for conocido in NIVELES:
-        if _sin_acentos(conocido) == _sin_acentos(valor.strip()):
-            return conocido
+def _nivel(valor: str) -> NivelAcademico | None:
+    for nivel in NivelAcademico:
+        if _sin_acentos(nivel.value) == _sin_acentos(valor.strip()):
+            return nivel
     return None
 
 
@@ -152,7 +180,7 @@ _VALIDADORES = {
 def aplicar(datos: DatosContacto, nuevos: dict[str, str]) -> tuple[DatosContacto, list[str]]:
     """Incorpora los valores informados. Devuelve los datos y los campos que vinieron
     pero no son válidos (se vuelven a pedir)."""
-    validos: dict[str, str] = {}
+    validos: dict[str, Any] = {}
     rechazados: list[str] = []
     for campo, valor in nuevos.items():
         if campo not in _VALIDADORES or not valor or not valor.strip():

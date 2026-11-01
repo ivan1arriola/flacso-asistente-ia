@@ -1,6 +1,6 @@
 """Sesion <-> dict JSON. Versionado para poder migrar el formato guardado.
 
-v2 agrega `estado.precios` (proceso «pedir precios»); `desde_dict` sigue leyendo v1.
+v2 agrega `estado.informacion` (proceso «pedir más información»); `desde_dict` sigue leyendo v1.
 """
 
 from dataclasses import asdict
@@ -8,7 +8,13 @@ from typing import Any
 
 from asistente.application.llm import Message, ToolCall, ToolResult
 from asistente.application.ports import Sesion
-from asistente.domain.consulta_precios import DatosContacto, EtapaPrecios, ProcesoPrecios
+from asistente.application.respuesta import Opcion
+from asistente.domain.consulta_informacion import (
+    DatosContacto,
+    EtapaInformacion,
+    NivelAcademico,
+    ProcesoInformacion,
+)
 from asistente.domain.conversacion import EstadoConversacion, Etapa
 from asistente.domain.programas import Categoria, Foco
 
@@ -39,20 +45,37 @@ def _foco_desde_dict(data: dict[str, Any] | None) -> Foco | None:
     )
 
 
+def _datos_a_dict(datos: DatosContacto) -> dict[str, Any]:
+    d = asdict(datos)
+    d["nivel_academico"] = datos.nivel_academico.value if datos.nivel_academico else ""
+    return d
+
+
+def _datos_desde_dict(d: dict[str, Any]) -> DatosContacto:
+    nivel = d.get("nivel_academico") or None
+    return DatosContacto(**{**d, "nivel_academico": NivelAcademico(nivel) if nivel else None})
+
+
 def a_dict(sesion: Sesion) -> dict[str, Any]:
-    precios = sesion.estado.precios
+    informacion = sesion.estado.informacion
     return {
         "v": VERSION,
+        "opciones": [
+            {"titulo": o.titulo, "valor": o.valor, "url": o.url, "detalle": o.detalle, "corto": o.corto}
+            for o in sesion.opciones
+        ],
         "estado": {
             "etapa": sesion.estado.etapa.value,
             "foco": _foco_a_dict(sesion.estado.foco),
-            "precios": (
+            "informacion": (
                 {
-                    "etapa": precios.etapa.value,
-                    "datos": asdict(precios.datos),
-                    "programa": _foco_a_dict(precios.programa),
+                    "etapa": informacion.etapa.value,
+                    "datos": _datos_a_dict(informacion.datos),
+                    "programa": _foco_a_dict(informacion.programa),
+                    "consulta": informacion.consulta,
+                    "id_proceso": informacion.id_proceso,
                 }
-                if precios
+                if informacion
                 else None
             ),
         },
@@ -75,17 +98,19 @@ def a_dict(sesion: Sesion) -> dict[str, Any]:
 
 
 def desde_dict(data: dict[str, Any]) -> Sesion:
-    precios = data["estado"].get("precios")
+    informacion = data["estado"].get("informacion") or data["estado"].get("precios")  # clave anterior
     estado = EstadoConversacion(
         etapa=Etapa(data["estado"]["etapa"]),
         foco=_foco_desde_dict(data["estado"]["foco"]),
-        precios=(
-            ProcesoPrecios(
-                EtapaPrecios(precios["etapa"]),
-                DatosContacto(**precios["datos"]),
-                _foco_desde_dict(precios["programa"]),
+        informacion=(
+            ProcesoInformacion(
+                EtapaInformacion(informacion["etapa"]),
+                _datos_desde_dict(informacion["datos"]),
+                _foco_desde_dict(informacion["programa"]),
+                informacion.get("consulta", ""),
+                **({"id_proceso": informacion["id_proceso"]} if informacion.get("id_proceso") else {}),
             )
-            if precios
+            if informacion
             else None
         ),
     )
@@ -102,4 +127,5 @@ def desde_dict(data: dict[str, Any]) -> Sesion:
         )
         for m in data["history"]
     ]
-    return Sesion(history=history, estado=estado)
+    opciones = tuple(Opcion(**o) for o in data.get("opciones", []))
+    return Sesion(history=history, estado=estado, opciones=opciones)

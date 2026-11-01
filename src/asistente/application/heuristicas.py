@@ -34,3 +34,13 @@ def es_trivial(texto: str) -> bool:
     return any(p in _ANCLAS for p in palabras) and all(
         p in _ANCLAS or p in _RELLENO for p in palabras
     )
+
+
+def tipo_trivial(texto: str) -> str:
+    """De qué clase es un mensaje trivial (ver `es_trivial`): saludo, agradecimiento o despedida."""
+    palabras = set(_normalizar(texto))
+    if palabras & {"gracias", "graciass"}:
+        return "agradecimiento"
+    if palabras & {"chau", "chao", "adios", "hasta"}:
+        return "despedida"
+    return "saludo"

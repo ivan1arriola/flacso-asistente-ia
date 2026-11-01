@@ -10,8 +10,9 @@ from asistente.domain.ports import FuenteNoDisponible
 class WordPressApi:
     """GET JSON sobre la REST de WordPress, con caché corta.
 
-    Si WordPress falla se devuelve la última copia válida; sin copia, se lanza
-    FuenteNoDisponible. Un 404 devuelve None.
+    Si WordPress falla se devuelve la última copia válida si no superó la
+    antigüedad máxima; sin copia vigente, se lanza FuenteNoDisponible.
+    Un 404 devuelve None.
     """
 
     def __init__(
@@ -20,9 +21,11 @@ class WordPressApi:
         http: httpx.AsyncClient | None = None,
         ttl_segundos: float = 300,
         reloj: Callable[[], float] = time.monotonic,
+        max_stale_segundos: float = 3600,
     ) -> None:
         self._http = http or httpx.AsyncClient(base_url=base_url.rstrip("/"), timeout=10.0)
         self._ttl = ttl_segundos
+        self._max_stale = max_stale_segundos
         self._reloj = reloj
         self._cache: dict[str, tuple[float, Any]] = {}
 
@@ -38,7 +41,7 @@ class WordPressApi:
             response.raise_for_status()
             datos = response.json()
         except (httpx.HTTPError, ValueError) as error:
-            if guardado:
+            if guardado and self._reloj() - guardado[0] <= self._max_stale:
                 return guardado[1]
             raise FuenteNoDisponible(path) from error
         self._cache[clave] = (self._reloj(), datos)

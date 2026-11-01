@@ -1,0 +1,159 @@
+"""Respuestas institucionales: eventos, preguntas frecuentes, convenios y contacto."""
+
+from pydantic import BaseModel, Field
+
+from asistente.application.respuesta import Opcion
+from asistente.application.respuestas import vistas
+from asistente.application.respuestas.base import Contexto, Plantilla, Salida
+from asistente.application.respuestas.parametros import AYUDA_PROGRAMA, AYUDA_TIPO, Tipo, a_tipo
+from asistente.application.use_cases.contacto import ObtenerContacto
+from asistente.application.use_cases.eventos import ListarEventos
+from asistente.application.use_cases.institucional import (
+    BuscarPreguntasFrecuentes,
+    ListarConvenios,
+)
+from asistente.application.use_cases.programas import ResolverPrograma
+from asistente.domain.busqueda import puntaje
+from asistente.domain.conversacion import DerivacionOfrecida
+
+
+class PlantillaEventos(Plantilla):
+    name = "eventos"
+    description = "La persona pregunta por charlas, eventos o actividades abiertas (próximas)."
+
+    class Params(BaseModel):
+        consulta: str = Field(default="", description="Tema o título del evento, si lo mencionó.")
+
+    def __init__(self, listar: ListarEventos) -> None:
+        self._listar = listar
+
+    async def ejecutar(self, params: Params, ctx: Contexto) -> Salida:
+        eventos = await self._listar.ejecutar(params.consulta, True)
+        if not eventos:
+            sobre = f" sobre «{params.consulta.strip()}»" if params.consulta.strip() else ""
+            return Salida(f"No hay eventos próximos publicados{sobre}.")
+        bloques = []
+        for e in eventos:
+            cuando = (
+                f"{e.inicio:%d/%m/%Y %H:%M}" if e.inicio else "Fecha a confirmar"
+            )
+            donde = " · ".join(x for x in (e.modalidad.capitalize() if e.modalidad else "", e.lugar) if x)
+            lineas = [f"- {e.titulo}", f"  {cuando}" + (f" · {donde}" if donde else "")]
+            if e.url:
+                lineas.append(f"  {e.url}")
+            bloques.append("\n".join(lineas))
+        return Salida("Próximos eventos:\n\n" + "\n\n".join(bloques))
+
+
+class PlantillaPreguntasFrecuentes(Plantilla):
+    name = "preguntas_frecuentes"
+    description = (
+        "Duda general de la institución (trámites, becas, certificados, plataforma, "
+        "funcionamiento) que no es sobre un programa puntual."
+    )
+
+    class Params(BaseModel):
+        consulta: str = Field(description="La duda, en pocas palabras, tal como la escribió.")
+
+    def __init__(self, buscar: BuscarPreguntasFrecuentes, correo_general: str) -> None:
+        self._buscar = buscar
+        self._correo = correo_general
+
+    async def ejecutar(self, params: Params, ctx: Contexto) -> Salida:
+        encontradas = await self._buscar.ejecutar(params.consulta)
+        if not encontradas:
+            return Salida(
+                "No encontramos una respuesta a esa consulta en las preguntas frecuentes. "
+                f"Si lo desea, {vistas.escribir_a(self._correo)}."
+            )
+        mejor, otras = encontradas[0], encontradas[1:]
+        opciones = tuple(
+            Opcion(p.pregunta, p.pregunta, detalle="Pregunta frecuente") for p in otras
+        )
+        return Salida(f"{mejor.pregunta}\n\n{mejor.respuesta}", opciones)
+
+
+class PlantillaConvenios(Plantilla):
+    name = "convenios"
+    description = (
+        "La persona pregunta por convenios institucionales o por descuentos/becas de un convenio "
+        "(«trabajo en ANEP, ¿hay convenio?»)."
+    )
+
+    class Params(BaseModel):
+        institucion: str = Field(default="", description="Institución mencionada, si la hay.")
+
+    def __init__(self, listar: ListarConvenios, correo_general: str) -> None:
+        self._listar = listar
+        self._correo = correo_general
+
+    async def ejecutar(self, params: Params, ctx: Contexto) -> Salida:
+        convenios = await self._listar.ejecutar()
+        cierre = (
+            "Las condiciones y el alcance de cada convenio se confirman con Inscripciones: "
+            f"{vistas.escribir_a(self._correo)}."
+        )
+        if not convenios:
+            return Salida(f"No hay convenios publicados en este momento. {cierre}")
+
+        buscada = params.institucion.strip()
+        if buscada:
+            coinciden = [c for c in convenios if puntaje(buscada, c.nombre) == 1.0]
+            if not coinciden:
+                return Salida(
+                    f"No encontramos un convenio con «{buscada}». Contamos con convenios con "
+                    f"{len(convenios)} instituciones. {cierre}"
+                )
+            bloques = []
+            for c in coinciden[:3]:
+                lineas = [f"- {c.nombre}"]
+                if c.descripcion:
+                    lineas.append(f"  {vistas.recortar(c.descripcion, 300)}")
+                if c.url:
+                    lineas.append(f"  {c.url}")
+                bloques.append("\n".join(lineas))
+            return Salida("Existe convenio con:\n\n" + "\n\n".join(bloques) + f"\n\n{cierre}")
+
+        nombres = "\n".join(f"- {c.nombre}" for c in convenios[:10])
+        resto = f"\n… y {len(convenios) - 10} más." if len(convenios) > 10 else ""
+        return Salida(
+            f"Contamos con convenios con {len(convenios)} instituciones. Algunas de ellas:\n\n"
+            f"{nombres}{resto}\n\nIndíquenos la institución para ver su convenio. {cierre}"
+        )
+
+
+class PlantillaContacto(Plantilla):
+    name = "contacto"
+    description = (
+        "La persona pide un correo de contacto o hablar con una persona del equipo. "
+        "Si es por un programa en particular, indicarlo."
+    )
+
+    class Params(BaseModel):
+        programa: str = Field(default="", description=AYUDA_PROGRAMA)
+        tipo: Tipo = Field(default="cualquiera", description=AYUDA_TIPO)
+
+    def __init__(self, resolver: ResolverPrograma, contacto: ObtenerContacto) -> None:
+        self._resolver = resolver
+        self._contacto = contacto
+
+    async def ejecutar(self, params: Params, ctx: Contexto) -> Salida:
+        categoria, id, nombre = None, None, ""
+        if params.programa.strip():
+            res = await self._resolver.ejecutar(params.programa, a_tipo(params.tipo))
+            if res.estado == "unico":
+                elegido = res.programas[0]
+                categoria, id, nombre = elegido.categoria, elegido.id, elegido.nombre
+        elif ctx.estado.foco is not None:
+            f = ctx.estado.foco
+            categoria, id, nombre = f.categoria, f.id, f.nombre
+
+        contacto = await self._contacto.ejecutar(categoria, id)
+        if contacto is None:
+            return Salida("No tenemos un correo de contacto disponible en este momento.")
+        texto = (
+            f"Para consultas sobre «{nombre}» puede escribir a {contacto.correo}."
+            if contacto.de_programa
+            else f"Puede escribirnos a {contacto.correo}."
+        )
+        return Salida(texto, (), (DerivacionOfrecida(),))

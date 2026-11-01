@@ -1,6 +1,7 @@
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
+from typing import Literal
 
 from asistente.domain import reglas
 from asistente.domain.busqueda import cantidad_palabras, contiene_titulo, puntaje
@@ -10,6 +11,7 @@ from asistente.domain.programas import (
     Cohorte,
     Convocatoria,
     Edicion,
+    Foco,
     Oferta,
     ResumenPrograma,
     Seminario,
@@ -85,6 +87,12 @@ class FichaPrograma:
     inscripcion: EstadoInscripcion
     convocatoria: Cohorte | Edicion | None
 
+    @property
+    def foco(self) -> Foco:
+        p = self.programa
+        categoria = Categoria.OFERTA if isinstance(p, Oferta) else Categoria.SEMINARIO
+        return Foco(categoria, p.id, p.nombre, p.url, self.inscripcion is EstadoInscripcion.ABIERTA)
+
 
 class ObtenerPrograma:
     def __init__(self, programas: ProgramasRepository, hoy: Callable[[], date]) -> None:
@@ -104,3 +112,35 @@ class ObtenerPrograma:
             return None
         estado, edicion = reglas.inscripcion_de_seminario(seminario, self._hoy())
         return FichaPrograma(seminario, estado, edicion)
+
+
+@dataclass(frozen=True)
+class Resolucion:
+    """A qué programa se refiere un texto: uno, varios o ninguno."""
+
+    estado: Literal["unico", "varios", "varios_tipos", "ninguno"]
+    programas: tuple[ResumenPrograma, ...] = ()
+    cantidad_por_tipo: dict[str, int] = field(default_factory=dict)
+
+
+class ResolverPrograma:
+    """Traduce lo que escribió la persona a un programa del catálogo, sin elegir por aproximación.
+
+    Si no dijo el tipo y hay propuestas de más de uno, no decide: lo devuelve para preguntar.
+    """
+
+    def __init__(self, buscar: BuscarProgramas) -> None:
+        self._buscar = buscar
+
+    async def ejecutar(self, consulta: str, tipo: str | None = None) -> Resolucion:
+        encontrados = await self._buscar.ejecutar(consulta, None, tipo)
+        conteo: dict[str, int] = {}
+        for p in encontrados:
+            conteo[p.tipo] = conteo.get(p.tipo, 0) + 1
+        if tipo is None and len(conteo) > 1:
+            return Resolucion("varios_tipos", tuple(encontrados), conteo)
+        if not encontrados:
+            return Resolucion("ninguno")
+        if len(encontrados) == 1:
+            return Resolucion("unico", tuple(encontrados), conteo)
+        return Resolucion("varios", tuple(encontrados), conteo)

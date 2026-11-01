@@ -1,26 +1,37 @@
 """Raíz de composición: único lugar donde se conectan las piezas concretas."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from asistente.application.agent import Agent
 from asistente.application.guardrails import Limits
-from asistente.application.intenciones import ClasificadorIntencion
 from asistente.application.llm_respaldo import LLMConRespaldo
-from asistente.application.proceso_precios import ProcesoPreciosFlow
 from asistente.application.ports import LLMClient, SessionStore
-from asistente.application.prompts import SYSTEM_PROMPT
-from asistente.application.tools.contacto import DatosDeContactoTool
-from asistente.application.tools.eventos import ListarEventosTool
-from asistente.application.tools.institucional import ConveniosTool, PreguntasFrecuentesTool
-from asistente.application.tools.programas import (
-    BuscarConvocatoriasTool,
-    BuscarProgramasTool,
-    ObtenerProgramaTool,
+from asistente.application.proceso_informacion import ProcesoInformacionFlow
+from asistente.application.respuestas.base import Catalogo
+from asistente.application.respuestas.institucional import (
+    PlantillaContacto,
+    PlantillaConvenios,
+    PlantillaEventos,
+    PlantillaPreguntasFrecuentes,
 )
-from asistente.application.tools.registry import ToolRegistry
-from asistente.application.use_cases.consultas import RegistrarConsultaPrecios
+from asistente.application.respuestas.informacion import PlantillaPedirInformacion
+from asistente.application.respuestas.programas import (
+    PlantillaBuscarProgramas,
+    PlantillaFichaPrograma,
+    PlantillaProximasConvocatorias,
+)
+from asistente.application.respuestas.saludo import (
+    FALLO,
+    NO_ENTENDI,
+    SIN_FUENTE,
+    PlantillaFueraDeAlcance,
+    PlantillaSaludo,
+)
+from asistente.application.selector import Selector
+from asistente.application.use_cases.consultas import RegistrarConsultaInformacion
 from asistente.application.use_cases.contacto import ObtenerContacto
 from asistente.application.use_cases.eventos import ListarEventos
 from asistente.application.use_cases.institucional import (
@@ -31,9 +42,15 @@ from asistente.application.use_cases.programas import (
     BuscarConvocatorias,
     BuscarProgramas,
     ObtenerPrograma,
+    ResolverPrograma,
 )
 from asistente.config import Settings
-from asistente.domain.ports import RegistroConsultas
+from asistente.domain.ports import (
+    EventosRepository,
+    InstitucionalRepository,
+    ProgramasRepository,
+    RegistroConsultas,
+)
 from asistente.infrastructure.gemini.client import GeminiClient
 from asistente.infrastructure.storage.memory import InMemorySessionStore
 from asistente.infrastructure.storage.sql import SqlSessionStore
@@ -51,29 +68,59 @@ from asistente.infrastructure.wordpress.programas import WordPressProgramasRepos
 class Aplicacion:
     agent: Agent
     store: SessionStore
-    modo_prueba: bool  # el proceso de precios no registra consultas reales
+    modo_prueba: bool  # el proceso de más información no registra consultas reales
 
 
-def build_tools(settings: Settings) -> ToolRegistry:
+def ensamblar_catalogo(
+    programas: ProgramasRepository,
+    eventos: EventosRepository,
+    institucional: InstitucionalRepository,
+    llm: LLMClient,
+    registro: RegistroConsultas,
+    hoy: Callable[[], date],
+    ahora: Callable[[], datetime],
+    correo: str,
+) -> tuple[Catalogo, ProcesoInformacionFlow]:
+    """Las respuestas que el asistente puede dar y el proceso de pedir más información."""
+    buscar = BuscarProgramas(programas)
+    resolver = ResolverPrograma(buscar)
+    obtener = ObtenerPrograma(programas, hoy)
+    flujo = ProcesoInformacionFlow(llm, RegistrarConsultaInformacion(registro), resolver, obtener, correo)
+
+    catalogo = Catalogo(
+        [
+            PlantillaSaludo(),
+            PlantillaBuscarProgramas(buscar),
+            PlantillaProximasConvocatorias(BuscarConvocatorias(programas, hoy)),
+            PlantillaFichaPrograma(resolver, obtener, correo),
+            PlantillaPedirInformacion(flujo),
+            PlantillaEventos(ListarEventos(eventos, ahora)),
+            PlantillaPreguntasFrecuentes(BuscarPreguntasFrecuentes(institucional), correo),
+            PlantillaConvenios(ListarConvenios(institucional), correo),
+            PlantillaContacto(resolver, ObtenerContacto(programas, correo)),
+            PlantillaFueraDeAlcance(),
+        ],
+        no_entendi=NO_ENTENDI,
+        sin_fuente=SIN_FUENTE,
+        fallo=FALLO,
+    )
+    return catalogo, flujo
+
+
+def build_catalogo(
+    settings: Settings, llm: LLMClient, registro: RegistroConsultas
+) -> tuple[Catalogo, ProcesoInformacionFlow]:
     zona = ZoneInfo(settings.timezone)
     api = WordPressApi(settings.wordpress_base_url)
-    programas = WordPressProgramasRepository(api)
-    eventos = WordPressEventosRepository(api, zona)
-    institucional = WordPressInstitucionalRepository(api)
-
-    hoy = lambda: datetime.now(zona).date()  # noqa: E731
-    ahora = lambda: datetime.now(zona)  # noqa: E731
-
-    return ToolRegistry(
-        [
-            BuscarProgramasTool(BuscarProgramas(programas)),
-            BuscarConvocatoriasTool(BuscarConvocatorias(programas, hoy)),
-            ObtenerProgramaTool(ObtenerPrograma(programas, hoy)),
-            ListarEventosTool(ListarEventos(eventos, ahora)),
-            PreguntasFrecuentesTool(BuscarPreguntasFrecuentes(institucional)),
-            ConveniosTool(ListarConvenios(institucional)),
-            DatosDeContactoTool(ObtenerContacto(programas, settings.inscripciones_email)),
-        ]
+    return ensamblar_catalogo(
+        WordPressProgramasRepository(api),
+        WordPressEventosRepository(api, zona),
+        WordPressInstitucionalRepository(api),
+        llm,
+        registro,
+        hoy=lambda: datetime.now(zona).date(),
+        ahora=lambda: datetime.now(zona),
+        correo=settings.inscripciones_email,
     )
 
 
@@ -112,18 +159,14 @@ def build_application(
     store = store or build_store(settings)
     llm = llm or build_llm(settings)
     registro = registro or build_registro(settings)
+    catalogo, flujo = build_catalogo(settings, llm, registro)
     agent = Agent(
-        llm=llm,
-        tools=build_tools(settings),
         store=store,
-        system_prompt=SYSTEM_PROMPT,
-        limits=Limits(
-            max_tool_rounds=settings.max_tool_rounds,
-            history_max_messages=settings.history_max_messages,
-        ),
-        clasificador=ClasificadorIntencion(llm),
+        catalogo=catalogo,
+        selector=Selector(llm, catalogo),
+        informacion=flujo,
+        limits=Limits(history_max_messages=settings.history_max_messages),
         hoy=lambda: datetime.now(ZoneInfo(settings.timezone)).date(),
-        precios=ProcesoPreciosFlow(llm, RegistrarConsultaPrecios(registro)),
     )
     return Aplicacion(
         agent=agent,

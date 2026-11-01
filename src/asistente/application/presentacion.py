@@ -143,9 +143,17 @@ class PresentadorConWidgets:
             rapidas = tuple(self._ajustar(o, c.max_boton) for o in acciones)
             if enlaces:  # las respuestas rápidas no abren enlaces: van como texto
                 texto = f"{texto}\n\n{_lineas(enlaces)}"
-            return [MensajeRespuestasRapidas(texto, rapidas)]
+            partes = dividir_mensajes(texto, c.max_caracteres)
+            return [
+                *[MensajeTexto(p) for p in partes[:-1]],
+                MensajeRespuestasRapidas(partes[-1], rapidas),
+            ]
 
-        return [MensajeTexto(f"{texto}\n\n{_lineas(todas)}")]  # nada entra: texto
+        # Nada entra: las opciones pasan a texto antes de dividir.
+        return [
+            MensajeTexto(p)
+            for p in dividir_mensajes(f"{texto}\n\n{_lineas(todas)}", c.max_caracteres)
+        ]
 
     @staticmethod
     def _ajustar(opcion: Opcion, limite: int, corto: bool = True) -> Opcion:

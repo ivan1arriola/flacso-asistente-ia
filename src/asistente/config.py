@@ -22,10 +22,9 @@ class Settings(BaseSettings):
     inscripciones_email: str = ""
 
     # Token del puente de consultas del plugin (FLACSO_METABOT_INQUIRY_TOKEN en wp-config.php).
-    # Vacío = modo prueba: el proceso de precios no registra nada ni manda correos.
+    # Vacío = modo prueba: el proceso de más información no registra nada ni manda correos.
     flacso_inquiries_token: str = ""
 
-    max_tool_rounds: int = 5
     history_max_messages: int = 30
 
 
