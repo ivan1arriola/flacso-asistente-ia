@@ -126,6 +126,17 @@ mensaje indica el respaldo: copiarlo sobre `.env` y recrear el servicio a mano. 
 > Aplicar con Meta activo recrea la API y deja trabajos en curso en «revisión»: conviene hacerlo sin
 > actividad. `status` muestra el estado del **archivo**, no el de un contenedor ya en ejecución.
 
+## Arranque en producción y backups
+
+Con `ENTORNO=produccion` el servicio **no arranca** si falta `GEMINI_API_KEY`, si `DATABASE_URL` no es
+PostgreSQL, o si se habilitan envíos reales (`META_SEND_ENABLED=true`) sin `FLACSO_INQUIRIES_TOKEN` o
+sin `RATE_LIMIT_ENABLED` (`Settings.problemas_produccion`; el mensaje nunca incluye valores).
+`compose.production.yml` activa límites, expiración y purga con los valores propuestos (aprobados el 02/11/2026).
+
+Backup de PostgreSQL: `deploy/backup-db.sh` (volcado comprimido y verificado, rotación de 14 días por
+defecto, `BACKUP_DIR`/`BACKUP_DIAS`). Programarlo con cron en el servidor y **probar una restauración**
+antes de confiar en él. Los tests corren en CI (`.github/workflows/tests.yml`).
+
 ## Modo prueba
 
 Sin `FLACSO_INQUIRIES_TOKEN`, el proceso de pedir más información **no registra ninguna consulta ni

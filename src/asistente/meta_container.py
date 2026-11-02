@@ -63,6 +63,8 @@ class MetaRuntime:
 
 
 def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
+    if settings.entorno == 'produccion' and (problemas := settings.problemas_produccion()):
+        raise ValueError('Configuración no apta para producción: ' + ' '.join(problemas))
     cuentas = cuentas_configuradas(settings)
     if not cuentas:
         return None

@@ -34,6 +34,10 @@ services:
       META_MESSENGER_ENABLED: "false"
       META_SEND_ENABLED: "false"
       FLACSO_INQUIRIES_TOKEN: ""
+      # Políticas aprobadas el 02/11/2026 con los valores propuestos de .env.example.
+      RATE_LIMIT_ENABLED: "true"
+      RETENTION_EXPIRATION_ENABLED: "true"
+      RETENTION_PURGE_ENABLED: "true"
     ports:
       - "127.0.0.1:8015:8000"
     depends_on:

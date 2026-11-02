@@ -65,6 +65,22 @@ class Settings(BaseSettings):
     meta_max_pending_events: int = Field(default=1000, gt=0)
     meta_processing_timeout_seconds: float = Field(default=180, gt=0)
 
+    # «produccion» hace que el arranque falle ante configuraciones de prueba (ver problemas_produccion).
+    entorno: Literal["desarrollo", "produccion"] = "desarrollo"
+
+    def problemas_produccion(self) -> list[str]:
+        """Condiciones de prueba que no deben llegar a producción. Nunca incluye valores."""
+        problemas = []
+        if not self.gemini_api_key.get_secret_value():
+            problemas.append("Falta GEMINI_API_KEY.")
+        if not self.database_url or ":memory:" in self.database_url or self.database_url.startswith("sqlite"):
+            problemas.append("DATABASE_URL debe apuntar a PostgreSQL, no a memoria ni SQLite.")
+        if self.meta_send_enabled and not self.flacso_inquiries_token:
+            problemas.append("META_SEND_ENABLED=true sin FLACSO_INQUIRIES_TOKEN dejaría el registro en modo prueba.")
+        if self.meta_send_enabled and not self.rate_limit_enabled:
+            problemas.append("Con envíos reales hay que activar RATE_LIMIT_ENABLED.")
+        return problemas
+
 
 @lru_cache
 def get_settings() -> Settings:

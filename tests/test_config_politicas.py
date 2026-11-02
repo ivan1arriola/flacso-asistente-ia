@@ -107,3 +107,34 @@ def test_activar_limites_respeta_las_cuotas_configuradas_y_conserva_tope_de_hist
     assert limites.max_llamadas_ia_globales_por_ventana == 51
     assert limites.max_en_espera_por_sesion == 7
     assert limites.history_max_messages == 11
+
+
+def _produccion(**cambios):
+    base = dict(
+        _env_file=None, entorno="produccion", gemini_api_key="k",
+        database_url="postgresql+asyncpg://u:p@db:5432/asistente",
+    )
+    return Settings(**{**base, **cambios})
+
+
+def test_produccion_valida_no_tiene_problemas():
+    assert _produccion().problemas_produccion() == []
+
+
+def test_produccion_rechaza_configuracion_de_prueba():
+    s = _produccion(gemini_api_key="", database_url="sqlite+aiosqlite:///x.db")
+    assert len(s.problemas_produccion()) == 2
+
+
+def test_produccion_con_envios_exige_token_y_limites():
+    s = _produccion(meta_send_enabled=True)
+    assert len(s.problemas_produccion()) == 2
+    ok = _produccion(meta_send_enabled=True, flacso_inquiries_token="x" * 32, rate_limit_enabled=True)
+    assert ok.problemas_produccion() == []
+
+
+def test_meta_runtime_falla_al_arrancar_en_produccion_mal_configurada():
+    from asistente.meta_container import build_meta_runtime
+
+    with pytest.raises(ValueError, match="no apta para producción"):
+        build_meta_runtime(_produccion(gemini_api_key=""))
