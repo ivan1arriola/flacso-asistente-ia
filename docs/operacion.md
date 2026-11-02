@@ -88,6 +88,22 @@ dentro del loop y siempre ejecuta `await app.close()` al salir. Otros canales pu
 `async with app`; `start()` es idempotente mientras la aplicación esté abierta y rechaza una
 aplicación ya cerrada.
 
+## Configuración desde el panel web (`/admin/configuracion`)
+
+Los usuarios con rol `admin` pueden ajustar variables operativas directamente desde el panel sin recrear el contenedor:
+- **Gemini:** clave de API, modelo principal, modelo de respaldo y nivel de razonamiento. Se ejecuta una sonda mínima a Gemini antes de aplicar cualquier cambio; si Google rechaza la clave o el modelo, no se guarda nada y se mantiene la configuración anterior.
+- **Credenciales de Meta:** versión de Graph API, tokens de verificación, IDs de cuenta, tokens de acceso y secretos de aplicación para Instagram y Messenger.
+- **Interruptores y políticas:** activación de canales, límites de frecuencia, tiempos de retención y expiración de sesiones.
+- **Registro institucional (`FLACSO_INQUIRIES_TOKEN`):** token para registrar pedidos de información reales que disparan correos en Mautic.
+- **Envíos reales (`META_SEND_ENABLED`):** solo un administrador puede encenderlo, marcando obligatoriamente una casilla de confirmación explícita.
+
+**Prioridad y persistencia:**
+1. Los valores guardados desde el panel se persisten en la tabla `configuracion_panel` de PostgreSQL y tienen prioridad sobre el `.env`.
+2. Para revertir cualquier variable a su valor original del `.env`, se tilda «Volver al valor del .env» en el formulario.
+3. Se mantiene una bitácora de auditoría en la tabla `configuracion_cambios` visible en pantalla («Últimos cambios»), que registra fecha UTC, usuario responsable, nombre de variable y acción (`cambio` o `restaurar`), sin registrar nunca valores ni secretos.
+4. Las variables de infraestructura crítica (`DATABASE_URL`, `ADMIN_TOKEN`, `ENTORNO`, `WORDPRESS_BASE_URL`, `TIMEZONE`, `INSCRIPCIONES_EMAIL`) quedan intencionalmente fuera del panel y solo pueden modificarse por SSH en el servidor.
+5. Los usuarios con rol `editor` únicamente pueden consultar el estado de la configuración en modo de solo lectura.
+
 ## Cambiar la configuración de Gemini (`asistente-config`)
 
 Para cambiar la clave, el modelo, el respaldo o el nivel de razonamiento sin editar el `.env` a mano.

@@ -10,7 +10,9 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 
 from asistente.config import Settings, get_settings
+from asistente.infrastructure.storage.configuracion import ConfiguracionStore
 from asistente.interfaces.admin import crear_router
+from asistente.interfaces.configuracion import ConfiguracionViva
 from asistente.infrastructure.meta.comentarios import normalizar_comentarios
 from asistente.infrastructure.meta.eventos import normalizar_eventos
 from asistente.infrastructure.meta.seguridad import verificar_challenge, verificar_firma
@@ -20,20 +22,29 @@ from asistente.meta_container import MetaRuntime, build_meta_runtime
 log = logging.getLogger(__name__)
 
 
-def create_app(settings: Settings | None = None, runtime: MetaRuntime | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    runtime: MetaRuntime | None = None,
+    config: ConfiguracionViva | None = None,
+) -> FastAPI:
     settings = settings or get_settings()
 
     @asynccontextmanager
     async def lifespan(app):
-        activo = runtime or build_meta_runtime(settings)
-        app.state.runtime = activo
+        config = app.state.config
         try:
-            if activo:
-                await activo.start()
+            if config is not None:
+                await config.iniciar()
+            else:
+                app.state.runtime = runtime or build_meta_runtime(settings)
+                if app.state.runtime:
+                    await app.state.runtime.start()
             yield
         finally:
-            if activo:
-                await activo.close()
+            if config is not None:
+                await config.cerrar()
+            elif app.state.runtime:
+                await app.state.runtime.close()
             propio = getattr(app.state, 'admin_disparadores', None)
             if propio is not None:
                 await propio.close()
@@ -47,6 +58,15 @@ def create_app(settings: Settings | None = None, runtime: MetaRuntime | None = N
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.runtime = runtime
+    app.state.settings = settings
+    # Con base persistente, lo que se fija en el panel se aplica en caliente (ver configuracion.py).
+    url = settings.database_url
+    if config is not None:
+        app.state.config = config
+    elif runtime is None and url and ':memory:' not in url:
+        app.state.config = ConfiguracionViva(app.state, settings, ConfiguracionStore(url))
+    else:
+        app.state.config = None
     app.include_router(crear_router(settings))
 
     @app.middleware('http')
@@ -105,7 +125,7 @@ def create_app(settings: Settings | None = None, runtime: MetaRuntime | None = N
         configuracion = cuenta(canal)
         body = bytearray()
         async for chunk in request.stream():
-            if len(body) + len(chunk) > settings.meta_max_body_bytes:
+            if len(body) + len(chunk) > app.state.settings.meta_max_body_bytes:
                 raise HTTPException(413, 'Evento demasiado grande.')
             body.extend(chunk)
         if not verificar_firma(bytes(body), request.headers.get('x-hub-signature-256'), configuracion.app_secret):

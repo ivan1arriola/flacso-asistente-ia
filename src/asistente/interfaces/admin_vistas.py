@@ -578,6 +578,38 @@ code {
     text-align: left;
   }
 }
+
+.campos-config {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 4px 20px;
+}
+
+.campo-config {
+  padding: 8px 0;
+}
+
+.campo-config code {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+label.casilla {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 400;
+  margin-top: 6px;
+}
+
+.alerta-envios {
+  background: var(--error-bg);
+  border-left: 4px solid var(--error-border);
+  color: var(--error-text);
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  margin: 0 0 16px;
+}
 """
 
 
@@ -1179,42 +1211,184 @@ def vista_estado(
     return _marco(sesion, "estado", "Estado operativo", contenido, aviso=aviso, error=error)
 
 
+@dataclass(frozen=True)
+class CampoConfig:
+    variable: str
+    grupo: str
+    tipo: str  # secreto | texto | bool | numero | opcion
+    valor: str  # para un secreto: «configurada» o «vacía», nunca el valor
+    origen: str  # «panel» o «.env»
+    opciones: tuple[str, ...] = ()
+
+
+_ETIQUETAS_CONFIG = {
+    "gemini_api_key": "Clave de Gemini",
+    "gemini_model": "Modelo principal",
+    "gemini_fallback_model": "Modelo de respaldo (vacío = sin respaldo)",
+    "gemini_thinking_level": "Nivel de razonamiento",
+    "meta_graph_api_version": "Versión de Graph (vN.N)",
+    "meta_verify_token": "Token de verificación del webhook",
+    "meta_instagram_account_id": "ID de la cuenta de Instagram",
+    "meta_instagram_access_token": "Token de acceso de Instagram",
+    "meta_instagram_app_secret": "Secreto de la app (Instagram)",
+    "meta_messenger_page_id": "ID de la página de Facebook",
+    "meta_messenger_access_token": "Token de página (Messenger)",
+    "meta_messenger_app_secret": "Secreto de la app (Messenger)",
+    "meta_instagram_enabled": "Recibir mensajes de Instagram",
+    "meta_messenger_enabled": "Recibir mensajes de Messenger",
+    "meta_comentarios_enabled": "Atender comentarios de Instagram",
+    "meta_send_enabled": "Envíos reales (DMs y registro de consultas)",
+    "rate_limit_enabled": "Límites de frecuencia",
+    "retention_expiration_enabled": "Expiración de sesiones",
+    "retention_purge_enabled": "Purga automática",
+    "rate_limit_window_seconds": "Ventana de límites (segundos)",
+    "rate_limit_max_messages": "Mensajes por persona en la ventana",
+    "rate_limit_active_order_margin": "Margen con un pedido abierto",
+    "rate_limit_global_max_llm_calls": "Llamadas a la IA en la ventana (total)",
+    "rate_limit_max_queued_per_session": "Mensajes en espera por conversación",
+    "session_options_ttl_seconds": "Vigencia de las opciones (segundos)",
+    "session_confirmation_ttl_seconds": "Vigencia del resumen a confirmar (segundos)",
+    "session_pending_order_ttl_seconds": "Pedido incompleto inactivo (segundos)",
+    "session_idle_ttl_seconds": "Sesión inactiva (segundos)",
+    "session_uncertain_reconciliation_ttl_seconds": "Conciliación de pedidos inciertos (segundos)",
+    "session_retention_days": "Purga tras días sin actividad",
+    "retention_purge_interval_seconds": "Intervalo de la purga (segundos)",
+    "meta_comentarios_ventana_horas": "Ventana para responder comentarios (horas)",
+    "meta_max_pending_events": "Capacidad de la bandeja de entrada",
+    "meta_processing_timeout_seconds": "Tiempo máximo por mensaje (segundos)",
+    "flacso_inquiries_token": "Token del puente de consultas (WordPress)",
+}
+
+
+def _control_config(c: CampoConfig) -> str:
+    nombre = f"v__{c.variable}"
+    ident = f"cfg-{c.variable}"
+    if c.tipo == "secreto":
+        texto = "configurada: dejá vacío para no cambiarla" if c.valor == "configurada" else "vacía"
+        control = (f'<input id="{ident}" type="password" name="{nombre}" autocomplete="new-password" '
+                   f'placeholder="{_esc(texto)}">')
+        if c.valor == "configurada":
+            control += (f'<label class="casilla"><input type="checkbox" name="borrar__{_esc(c.variable)}" value="si">'
+                        "Borrarla</label>")
+        return control
+    if c.tipo in ("bool", "opcion"):
+        valores = (("true", "Sí"), ("false", "No")) if c.tipo == "bool" else tuple((o, o) for o in c.opciones)
+        opciones = "".join(
+            f'<option value="{_esc(v)}"{" selected" if v == c.valor else ""}>{_esc(t)}</option>' for v, t in valores
+        )
+        return f'<select id="{ident}" name="{nombre}">{opciones}</select>'
+    modo = ' inputmode="decimal"' if c.tipo == "numero" else ""
+    return f'<input id="{ident}" type="text" name="{nombre}" value="{_esc(c.valor)}"{modo} autocomplete="off">'
+
+
+def _campo_config(c: CampoConfig) -> str:
+    etiqueta = _ETIQUETAS_CONFIG.get(c.variable, c.variable)
+    origen = ('<span class="estado-tag estado-activo">fijada en el panel</span>' if c.origen == "panel"
+              else '<span class="estado-tag">del .env</span>')
+    restaurar = (f'<label class="casilla"><input type="checkbox" name="restaurar__{_esc(c.variable)}" value="si">'
+                 "Volver al valor del .env</label>") if c.origen == "panel" else ""
+    confirmar = (
+        '<label class="casilla"><input type="checkbox" name="confirmo_envios" value="si">'
+        "Confirmo que quiero activar los envíos reales: el bot va a mandar mensajes de verdad y registrar "
+        "consultas que disparan correos.</label>"
+    ) if c.variable == "meta_send_enabled" and c.valor != "true" else ""
+    return (
+        '<div class="campo-config">'
+        f'<label for="cfg-{_esc(c.variable)}">{_esc(etiqueta)} {origen}'
+        f'<span class="ayuda-campo"><code>{_esc(c.variable.upper())}</code></span></label>'
+        f"{_control_config(c)}{confirmar}{restaurar}"
+        "</div>"
+    )
+
+
 def vista_configuracion(
     sesion: SesionVista,
-    filas: list[tuple[str, str, str]],
+    campos: list[CampoConfig],
+    fijas: list[tuple[str, str, str]],
+    historial: list[dict] = (),
+    editable: bool = False,
     aviso: str = "",
     error: str = "",
 ) -> str:
-    """Pantalla de configuración en modo de solo lectura."""
-    cuerpo_filas = []
-    for variable, valor, nota in filas:
-        cuerpo_filas.append(
-            "<tr>"
-            f'<td data-label="Variable"><code>{_esc(variable)}</code></td>'
-            f'<td data-label="Valor / Estado"><strong>{_esc(valor)}</strong></td>'
-            f'<td data-label="Detalle">{_esc(nota)}</td>'
-            "</tr>"
+    """Configuración: un admin la cambia (se aplica sin reiniciar); los demás la ven."""
+    envios = any(c.variable == "meta_send_enabled" and c.valor == "true" for c in campos)
+    partes = []
+    if envios:
+        partes.append('<p class="alerta-envios" role="status"><strong>Envíos reales activados:</strong> '
+                      "el bot manda mensajes y registra consultas de verdad.</p>")
+    if editable:
+        partes.append(
+            '<p class="aviso-info">Los cambios se aplican al guardar, sin reiniciar el servicio. Antes se valida '
+            "todo y, si cambia Gemini, se lo prueba. Lo que se fija acá tiene prioridad sobre el <code>.env</code> "
+            "y sobre <code>asistente-config</code>. Los secretos nunca se muestran. Aplicar detiene un momento la "
+            "atención de mensajes: un mensaje que se estaba procesando queda en revisión.</p>"
         )
-    if not cuerpo_filas:
-        cuerpo_filas.append(
-            '<tr><td colspan="3" data-label="Estado">No hay variables para mostrar.</td></tr>'
+        grupos: dict[str, list[CampoConfig]] = {}
+        for c in campos:
+            grupos.setdefault(c.grupo, []).append(c)
+        bloques = "".join(
+            f"<fieldset><legend>{_esc(grupo)}</legend>"
+            f'<div class="campos-config">{"".join(_campo_config(c) for c in lista)}</div></fieldset>'
+            for grupo, lista in grupos.items()
+        )
+        partes.append(
+            '<form method="post" action="/admin/configuracion">'
+            f'<input type="hidden" name="csrf" value="{_esc(sesion.csrf)}">'
+            f"{bloques}"
+            '<div class="acciones-formulario"><button type="submit">Aplicar cambios</button></div>'
+            "</form>"
+        )
+    else:
+        motivo = ("Solo un usuario con rol admin puede cambiar la configuración." if sesion.rol != "admin"
+                  else "Cambiar la configuración requiere una base de datos persistente.")
+        partes.append(f'<p class="aviso-info">{_esc(motivo)} Los secretos nunca se muestran.</p>')
+        filas = "".join(
+            "<tr>"
+            f'<td data-label="Variable"><code>{_esc(c.variable)}</code></td>'
+            f'<td data-label="Valor"><strong>{_esc(c.valor)}</strong></td>'
+            f'<td data-label="Origen">{_esc(c.origen)}</td>'
+            "</tr>"
+            for c in campos
+        )
+        partes.append(
+            '<section class="panel"><h2>Configuración editable</h2><table class="tabla-responsiva">'
+            "<thead><tr><th>Variable</th><th>Valor</th><th>Origen</th></tr></thead>"
+            f"<tbody>{filas}</tbody></table></section>"
         )
 
-    contenido = (
-        '<p class="aviso-info">'
-        "Esta pantalla es de <strong>solo lectura</strong> y nunca expone claves ni tokens secretos. "
-        "Los cambios en la configuración de Gemini se realizan únicamente por SSH con la herramienta "
-        "<code>asistente-config</code> (<code>set</code>, <code>show</code> y <code>apply</code>)."
-        "</p>"
-        '<section class="panel">'
-        "<h2>Variables del entorno</h2>"
-        '<table class="tabla-responsiva">'
-        "<thead><tr><th>Variable</th><th>Valor / Estado</th><th>Nota</th></tr></thead>"
-        f"<tbody>{''.join(cuerpo_filas)}</tbody>"
-        "</table>"
-        "</section>"
+    filas_fijas = "".join(
+        "<tr>"
+        f'<td data-label="Variable"><code>{_esc(variable)}</code></td>'
+        f'<td data-label="Valor"><strong>{_esc(valor)}</strong></td>'
+        f'<td data-label="Nota">{_esc(nota)}</td>'
+        "</tr>"
+        for variable, valor, nota in fijas
     )
-    return _marco(sesion, "configuracion", "Configuración del servicio", contenido, aviso=aviso, error=error)
+    partes.append(
+        '<section class="panel"><h2>Solo por SSH</h2>'
+        '<p class="texto-suave">Si se rompen, el servicio o el panel dejan de funcionar: se cambian en el '
+        "<code>.env</code> del servidor.</p>"
+        '<table class="tabla-responsiva"><thead><tr><th>Variable</th><th>Valor</th><th>Nota</th></tr></thead>'
+        f"<tbody>{filas_fijas}</tbody></table></section>"
+    )
+
+    if historial:
+        filas_historial = "".join(
+            "<tr>"
+            f'<td data-label="Fecha">{_esc(str(h.get("fecha", ""))[:16])}</td>'
+            f'<td data-label="Usuario">{_esc(h.get("usuario", ""))}</td>'
+            f'<td data-label="Variable"><code>{_esc(h.get("variable", ""))}</code></td>'
+            f'<td data-label="Acción">{"volvió al .env" if h.get("accion") == "restaurar" else "cambio"}</td>'
+            "</tr>"
+            for h in historial
+        )
+        partes.append(
+            '<section class="panel"><h2>Últimos cambios</h2>'
+            '<p class="texto-suave">Se registra quién cambió qué variable, nunca el valor.</p>'
+            '<table class="tabla-responsiva"><thead><tr><th>Fecha (UTC)</th><th>Usuario</th><th>Variable</th>'
+            f"<th>Acción</th></tr></thead><tbody>{filas_historial}</tbody></table></section>"
+        )
+    return _marco(sesion, "configuracion", "Configuración del servicio", "".join(partes), aviso=aviso, error=error)
 
 
 def vista_usuarios(

@@ -10,20 +10,24 @@ import secrets
 import time
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from html import escape
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlencode
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
+from pydantic import SecretStr
+
 from asistente.application.comentarios import RESPUESTAS_PERMITIDAS, validar_disparador
-from asistente.config import Settings
+from asistente.config import EDITABLES, Settings, valor_visible
 from asistente.domain.comentarios import Disparador, resolver
 from asistente.infrastructure.meta.admin_usuarios import MIN_CLAVE, AdminUsuarioStore, hash_clave, verificar_clave
 from asistente.infrastructure.meta.comentarios import ComentarioStore, DisparadorStore
 from asistente.infrastructure.meta.store import MetaEventStore
+from asistente.interfaces.admin_vistas import CampoConfig, vista_configuracion
 from asistente.infrastructure.wordpress.api import WordPressApi
 from asistente.infrastructure.wordpress.programas import WordPressProgramasRepository
 from asistente.domain.ports import FuenteNoDisponible
+from asistente.interfaces.admin_vistas import CampoConfig
 
 log = logging.getLogger(__name__)
 COOKIE = "admin_sesion"
@@ -141,7 +145,6 @@ def crear_router(settings: Settings) -> APIRouter:
         return r
 
     def volver(aviso="", error=""):
-        from urllib.parse import urlencode
         return RedirectResponse(RUTA + "/palabras?" + urlencode({"aviso": aviso, "error": error}), status_code=303)
 
     @router.get("/admin/static/admin.css")
@@ -272,17 +275,54 @@ def crear_router(settings: Settings) -> APIRouter:
         logging.getLogger('asistente.admin').info('cierre de revisión: %s', 'resuelta' if cerrado else 'sin cambios')
         return RedirectResponse('/admin/estado',status_code=303)
 
+    def vigente(request: Request) -> Settings:
+        config = getattr(request.app.state, "config", None)
+        if config is not None:
+            return config.efectivos
+        return getattr(request.app.state, "settings", settings)
+
     @router.get("/admin/configuracion")
-    async def configuracion(request: Request):
-        s=await exigir(request); filas=[]
-        secretos={'gemini_api_key':settings.gemini_api_key.get_secret_value(),'admin_token':token,'database_url':settings.database_url,'meta_verify_token':settings.meta_verify_token.get_secret_value(),'meta_instagram_access_token':settings.meta_instagram_access_token.get_secret_value(),'meta_instagram_app_secret':settings.meta_instagram_app_secret.get_secret_value(),'meta_messenger_access_token':settings.meta_messenger_access_token.get_secret_value(),'meta_messenger_app_secret':settings.meta_messenger_app_secret.get_secret_value(),'flacso_inquiries_token':settings.flacso_inquiries_token}
-        for k,v in settings.model_dump().items():
-            secret = k in secretos
-            visible = ('configurada' if secretos[k] else 'vacía') if secret else str(v)
-            filas.append((k,visible,'secreto' if secret else ''))
-        vista=_vista('vista_configuracion',type('SesionVista',(),s)(),filas)
-        if vista: return HTMLResponse(vista)
-        return _pagina('Configuración','<table>'+''.join(f'<tr><th>{escape(a)}</th><td>{escape(b)}</td></tr>' for a,b,_ in filas)+'</table>')
+    async def configuracion(request: Request, aviso: str = "", error: str = ""):
+        s = await exigir(request)
+        actual, config = vigente(request), getattr(request.app.state, "config", None)
+        campos = [
+            CampoConfig(k, e.grupo, e.tipo, valor_visible(actual, k),
+                        config.origen(k) if config else ".env", e.opciones)
+            for k, e in EDITABLES.items()
+        ]
+        enmascaradas = {"admin_token", "database_url"}
+        fijas = [
+            (k, "configurada" if k in enmascaradas and v else str(v) if k not in enmascaradas else "vacía",
+             "secreto" if k in enmascaradas else "")
+            for k, v in actual.model_dump().items() if k not in EDITABLES
+        ]
+        historial = await config.store.historial() if config else []
+        editable = config is not None and s["rol"] == "admin"
+        sesion_vista = type("SesionVista", (), s)()
+        return HTMLResponse(vista_configuracion(sesion_vista, campos, fijas, historial, editable, aviso, error))
+
+    @router.post("/admin/configuracion")
+    async def configuracion_post(request: Request):
+        s, d = await formulario(request, "admin")
+        config = getattr(request.app.state, "config", None)
+        if config is None:
+            raise HTTPException(404)
+        actual = vigente(request)
+        restaurar = [k for k in EDITABLES if d.get(f"restaurar__{k}") == "si"]
+        valores: dict[str, str] = {}
+        for k, e in EDITABLES.items():
+            if k in restaurar:
+                continue
+            if e.tipo == "secreto":
+                if d.get(f"borrar__{k}") == "si":
+                    valores[k] = ""
+                elif d.get(f"v__{k}", ""):
+                    valores[k] = d[f"v__{k}"].strip()
+            elif f"v__{k}" in d and d[f"v__{k}"].strip() != valor_visible(actual, k):
+                valores[k] = d[f"v__{k}"].strip()
+        motivo = await config.aplicar(valores, restaurar, s["usuario"], d.get("confirmo_envios") == "si")
+        destino = RUTA + "/configuracion?" + urlencode({"error": motivo} if motivo else {"aviso": "Configuración aplicada."})
+        return RedirectResponse(destino, status_code=303)
 
     @router.get("/admin/usuarios")
     async def usuarios_get(request: Request):

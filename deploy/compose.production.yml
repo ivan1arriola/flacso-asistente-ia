@@ -30,10 +30,6 @@ services:
     restart: unless-stopped
     env_file: ../.env
     environment:
-      META_INSTAGRAM_ENABLED: "false"
-      META_MESSENGER_ENABLED: "false"
-      META_SEND_ENABLED: "false"
-      FLACSO_INQUIRIES_TOKEN: ""
       # Políticas aprobadas el 02/11/2026 con los valores propuestos de .env.example.
       RATE_LIMIT_ENABLED: "true"
       RETENTION_EXPIRATION_ENABLED: "true"

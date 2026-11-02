@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from functools import lru_cache
 from typing import Literal
 
@@ -85,6 +86,75 @@ class Settings(BaseSettings):
         if self.meta_send_enabled and not self.rate_limit_enabled:
             problemas.append("Con envíos reales hay que activar RATE_LIMIT_ENABLED.")
         return problemas
+
+
+@dataclass(frozen=True)
+class Editable:
+    grupo: str
+    tipo: Literal["secreto", "texto", "bool", "numero", "opcion"]
+    opciones: tuple[str, ...] = ()
+
+
+# Lo único que el panel puede cambiar. Quedan fuera DATABASE_URL, ADMIN_TOKEN y ENTORNO (sin ellos el
+# panel deja de funcionar) y los datos institucionales (sitio, zona horaria, correo de inscripciones).
+_GEMINI, _META, _INTERRUPTORES, _POLITICAS, _REGISTRO = (
+    "Gemini", "Credenciales de Meta", "Interruptores", "Límites y retención", "Registro de consultas",
+)
+EDITABLES: dict[str, Editable] = {
+    "gemini_api_key": Editable(_GEMINI, "secreto"),
+    "gemini_model": Editable(_GEMINI, "texto"),
+    "gemini_fallback_model": Editable(_GEMINI, "texto"),
+    "gemini_thinking_level": Editable(_GEMINI, "opcion", ("minimal", "low", "medium", "high")),
+    "meta_graph_api_version": Editable(_META, "texto"),
+    "meta_verify_token": Editable(_META, "secreto"),
+    "meta_instagram_account_id": Editable(_META, "texto"),
+    "meta_instagram_access_token": Editable(_META, "secreto"),
+    "meta_instagram_app_secret": Editable(_META, "secreto"),
+    "meta_messenger_page_id": Editable(_META, "texto"),
+    "meta_messenger_access_token": Editable(_META, "secreto"),
+    "meta_messenger_app_secret": Editable(_META, "secreto"),
+    "meta_instagram_enabled": Editable(_INTERRUPTORES, "bool"),
+    "meta_messenger_enabled": Editable(_INTERRUPTORES, "bool"),
+    "meta_comentarios_enabled": Editable(_INTERRUPTORES, "bool"),
+    "meta_send_enabled": Editable(_INTERRUPTORES, "bool"),
+    "rate_limit_enabled": Editable(_INTERRUPTORES, "bool"),
+    "retention_expiration_enabled": Editable(_INTERRUPTORES, "bool"),
+    "retention_purge_enabled": Editable(_INTERRUPTORES, "bool"),
+    "rate_limit_window_seconds": Editable(_POLITICAS, "numero"),
+    "rate_limit_max_messages": Editable(_POLITICAS, "numero"),
+    "rate_limit_active_order_margin": Editable(_POLITICAS, "numero"),
+    "rate_limit_global_max_llm_calls": Editable(_POLITICAS, "numero"),
+    "rate_limit_max_queued_per_session": Editable(_POLITICAS, "numero"),
+    "session_options_ttl_seconds": Editable(_POLITICAS, "numero"),
+    "session_confirmation_ttl_seconds": Editable(_POLITICAS, "numero"),
+    "session_pending_order_ttl_seconds": Editable(_POLITICAS, "numero"),
+    "session_idle_ttl_seconds": Editable(_POLITICAS, "numero"),
+    "session_uncertain_reconciliation_ttl_seconds": Editable(_POLITICAS, "numero"),
+    "session_retention_days": Editable(_POLITICAS, "numero"),
+    "retention_purge_interval_seconds": Editable(_POLITICAS, "numero"),
+    "meta_comentarios_ventana_horas": Editable(_POLITICAS, "numero"),
+    "meta_max_pending_events": Editable(_POLITICAS, "numero"),
+    "meta_processing_timeout_seconds": Editable(_POLITICAS, "numero"),
+    "flacso_inquiries_token": Editable(_REGISTRO, "secreto"),
+}
+
+
+def valor_visible(settings: Settings, variable: str) -> str:
+    """Valor como texto, salvo los secretos: de esos solo se dice si están configurados."""
+    valor = getattr(settings, variable)
+    secreto = isinstance(valor, SecretStr) or EDITABLES.get(variable, Editable("", "texto")).tipo == "secreto"
+    if secreto:
+        texto = valor.get_secret_value() if isinstance(valor, SecretStr) else str(valor)
+        return "configurada" if texto else "vacía"
+    return str(valor).lower() if isinstance(valor, bool) else str(valor)
+
+
+def con_ajustes(base: Settings, ajustes: dict[str, str]) -> Settings:
+    """`base` con los valores fijados desde el panel, validados como el resto. Lanza ValidationError."""
+    ajenas = set(ajustes) - set(EDITABLES)
+    if ajenas:
+        raise ValueError("Variables no editables: " + ", ".join(sorted(ajenas)))
+    return type(base).model_validate({**base.model_dump(), **ajustes})
 
 
 @lru_cache

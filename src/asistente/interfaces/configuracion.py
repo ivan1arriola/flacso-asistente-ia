@@ -1,0 +1,148 @@
+"""Configuración viva: lo que se fija en el panel se aplica sin recrear el contenedor.
+
+Orden al aplicar: validar (mismas reglas que el arranque) → probar Gemini si cambió → detener la integración
+vigente → arrancar la nueva → guardar. Nunca corren dos consumidores a la vez (restricción de una instancia).
+Si la nueva no arranca o no se puede guardar, se vuelve a la configuración anterior.
+"""
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+
+from pydantic import ValidationError
+
+from asistente.config import EDITABLES, Settings, con_ajustes
+from asistente.infrastructure.storage.configuracion import ConfiguracionStore
+from asistente.meta_container import build_meta_runtime
+
+log = logging.getLogger("asistente.admin")
+
+_GEMINI = ("gemini_api_key", "gemini_model", "gemini_fallback_model", "gemini_thinking_level")
+_MAX_VALOR = 4096
+
+
+async def sonda_gemini(clave: str, modelo: str, nivel: str) -> None:
+    """Un pedido mínimo a Gemini. Lanza si la clave o el modelo no sirven."""
+    from asistente.application.llm import Message
+    from asistente.infrastructure.gemini.client import GeminiClient
+
+    cliente = GeminiClient(clave, modelo, nivel)
+    try:
+        await asyncio.wait_for(cliente.generate(
+            [Message(role="user", text="Respondé solo: ok")], "Respondé solo con la palabra ok.", [],
+        ), timeout=40)
+    finally:
+        await cliente.close()
+
+
+class ConfiguracionViva:
+    def __init__(self, estado, base: Settings, store: ConfiguracionStore,
+                 sonda: Callable[[str, str, str], Awaitable[None]] = sonda_gemini,
+                 construir=build_meta_runtime) -> None:
+        self._estado = estado  # app.state: acá viven `settings` y `runtime`
+        self.base = base
+        self.store = store
+        self.sonda = sonda
+        self._construir = construir
+        self.ajustes: dict[str, str] = {}
+        self._lock = asyncio.Lock()
+        estado.settings = base
+        estado.runtime = None
+
+    @property
+    def efectivos(self) -> Settings:
+        return self._estado.settings
+
+    def origen(self, variable: str) -> str:
+        return "panel" if variable in self.ajustes else ".env"
+
+    async def iniciar(self) -> None:
+        try:
+            ajustes = await self.store.leer()
+            efectivos = con_ajustes(self.base, ajustes)
+        except Exception as exc:
+            # Sin la base o con un valor guardado inválido se arranca con el .env: nunca más permisivo.
+            log.warning("No se pudo cargar la configuración del panel (%s); se usa el .env", type(exc).__name__)
+            ajustes, efectivos = {}, self.base
+        runtime = self._construir(efectivos)
+        if runtime is not None:
+            await runtime.start()
+        self.ajustes = ajustes
+        self._estado.settings = efectivos
+        self._estado.runtime = runtime
+
+    async def aplicar(self, valores: dict[str, str], restaurar: list[str], usuario: str,
+                      confirmo_envios: bool = False) -> str | None:
+        """Devuelve un motivo de rechazo, o None si quedó aplicado. Los mensajes nunca incluyen valores."""
+        ajenas = sorted((set(valores) | set(restaurar)) - set(EDITABLES))
+        if ajenas:
+            return "No se pueden cambiar desde el panel: " + ", ".join(ajenas) + "."
+        for variable, valor in valores.items():
+            if len(valor) > _MAX_VALOR or any(c in valor for c in "\r\n\x00"):
+                return f"El valor de {variable} no puede tener saltos de línea ni ser tan largo."
+        if not valores and not restaurar:
+            return "No hay cambios para aplicar."
+
+        async with self._lock:
+            anteriores = self.efectivos
+            nuevos_ajustes = {k: v for k, v in self.ajustes.items() if k not in restaurar} | valores
+            try:
+                nuevos = con_ajustes(self.base, nuevos_ajustes)
+            except ValidationError as exc:
+                variables = sorted({str(e["loc"][0]) for e in exc.errors() if e.get("loc")})
+                return "Valor inválido en: " + ", ".join(variables) + "."
+            if nuevos.meta_send_enabled and not anteriores.meta_send_enabled and not confirmo_envios:
+                return "Para activar los envíos reales hay que marcar la confirmación."
+            if nuevos.entorno == "produccion" and (problemas := nuevos.problemas_produccion()):
+                return " ".join(problemas)
+
+            cambiaron_gemini = any(getattr(nuevos, v) != getattr(anteriores, v) for v in _GEMINI)
+            clave = nuevos.gemini_api_key.get_secret_value()
+            if cambiaron_gemini and clave:
+                modelos = [nuevos.gemini_model, *([nuevos.gemini_fallback_model] if nuevos.gemini_fallback_model else [])]
+                for modelo in modelos:
+                    try:
+                        await self.sonda(clave, modelo, nuevos.gemini_thinking_level)
+                    except Exception as exc:
+                        return f"Gemini no aceptó la configuración con el modelo {modelo} ({type(exc).__name__}). No se cambió nada."
+
+            try:
+                nuevo_runtime = self._construir(nuevos)
+            except ValueError as exc:
+                return f"{exc} No se cambió nada."
+
+            viejo = self._estado.runtime
+            if viejo is not None:
+                await viejo.close()
+            try:
+                if nuevo_runtime is not None:
+                    await nuevo_runtime.start()
+                await self.store.guardar(valores, [v for v in restaurar if v in self.ajustes], usuario)
+            except Exception as exc:
+                log.warning("No se pudo aplicar la configuración (%s); se vuelve a la anterior", type(exc).__name__)
+                if nuevo_runtime is not None:
+                    await nuevo_runtime.close()
+                await self._restaurar(anteriores)
+                return f"No se pudo aplicar ({type(exc).__name__}). Se volvió a la configuración anterior."
+
+            self.ajustes = nuevos_ajustes
+            self._estado.settings = nuevos
+            self._estado.runtime = nuevo_runtime
+            log.info("Configuración cambiada por %s: %s", usuario, ", ".join(sorted([*valores, *restaurar])))
+            return None
+
+    async def _restaurar(self, anteriores: Settings) -> None:
+        try:
+            runtime = self._construir(anteriores)
+            if runtime is not None:
+                await runtime.start()
+        except Exception as exc:
+            log.error("La integración quedó detenida tras un cambio fallido (%s)", type(exc).__name__)
+            runtime = None
+        self._estado.runtime = runtime
+
+    async def cerrar(self) -> None:
+        if self._estado.runtime is not None:
+            await self._estado.runtime.close()
+            self._estado.runtime = None
+        await self.store.close()
