@@ -144,8 +144,13 @@ respuesta del catálogo (ficha, lista, eventos…) y, **solo si el privado sali�
 comentario. Decide el código, no la IA. Sin palabra clave, un pedido genérico («info», «costos») usa el
 programa asociado a la publicación o pregunta sobre qué quiere consultar; felicitaciones y debates no abren nada.
 
+**Panel web:** `https://ia.flacso.edu.uy/admin/palabras`. Se activa con `ADMIN_TOKEN` (mínimo 32 caracteres,
+`openssl rand -hex 32`) y `META_COMENTARIOS_ENABLED=true`; sin eso responde 404. Permite agregar, activar/desactivar y quitar
+palabras clave y probar un comentario sin enviar nada. Entra con esa clave (cookie firmada de 8 h, HttpOnly, Secure, SameSite
+estricta, con protección CSRF). Compartir la clave solo con quien administre las palabras.
+
 Activar: `META_COMENTARIOS_ENABLED=true` (requiere Instagram habilitado y suscribir el campo `comments` en Meta).
-Con `META_SEND_ENABLED=false` todo es ensayo. Palabras clave (provisorio, por SSH; luego habrá una interfaz web):
+Con `META_SEND_ENABLED=false` todo es ensayo. Palabras clave por SSH (alternativa al panel):
 
 ```sh
 asistente-palabras agregar genero --palabras "género,genero e infancias" --respuesta ficha_programa --param programa="Maestría en Género"
@@ -153,8 +158,10 @@ asistente-palabras agregar post-123 --respuesta ficha_programa --param programa=
 asistente-palabras listar | probar "Género!" --publicacion 123 | quitar genero
 ```
 
-**Sin verificar con Meta:** plazo y cantidad de Private Replies por comentario (se usa una ventana de 24 h,
-`META_COMENTARIOS_VENTANA_HORAS`), y que `from.id` del comentario coincida con el remitente del DM posterior.
+**Verificado el 02/11/2026 contra la documentación de Meta** (detalle en
+`docs/analisis/2026-11-02-comentarios/verificacion-meta.md`): la respuesta privada admite un mensaje por comentario,
+solo texto, dentro de los 7 días (`META_COMENTARIOS_VENTANA_HORAS=144` deja un día de margen).
+**Sigue sin verificar** que `from.id` del comentario coincida con el remitente del DM posterior: probarlo con una cuenta de prueba.
 
 ## Modo prueba
 

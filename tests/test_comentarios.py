@@ -112,6 +112,18 @@ def test_descarta_lo_que_no_es_un_pedido_de_otra_persona(valor):
     assert normalizar_comentarios(_payload(**valor), CUENTA) == []
 
 
+def test_lee_la_forma_de_instagram_login_con_field_y_value_en_la_entrada():
+    directo = {"object": "instagram", "entry": [{"id": "ig1", "time": 1790000000, "field": "comments", "value": {
+        "id": "c9", "text": "Info", "from": {"id": "u2", "username": "x"}, "media": {"id": "P1"}}}]}
+    [c] = normalizar_comentarios(directo, CUENTA)
+    assert (c.comentario_id, c.user_id, c.texto) == ("c9", "u2", "Info")
+
+
+def test_lee_comment_id_de_la_forma_unified_login():
+    [c] = normalizar_comentarios(_payload(id=None, comment_id="c7"), CUENTA)
+    assert c.comentario_id == "c7"
+
+
 def test_ignora_otros_objetos_cuentas_y_campos():
     assert normalizar_comentarios({"object": "page"}, CUENTA) == []
     assert normalizar_comentarios("x", CUENTA) == []

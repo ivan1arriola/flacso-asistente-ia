@@ -55,7 +55,9 @@ class Settings(BaseSettings):
     meta_send_enabled: bool = False
     # Comentarios públicos de Instagram: palabras clave → mensaje privado. Requiere Instagram habilitado.
     meta_comentarios_enabled: bool = False
-    meta_comentarios_ventana_horas: float = Field(default=24, gt=0)
+    # Clave del panel /admin/palabras (mínimo 32 caracteres). Vacía = el panel no existe (404).
+    admin_token: SecretStr = SecretStr('')
+    meta_comentarios_ventana_horas: float = Field(default=144, gt=0)  # Meta admite 7 días; margen de 1
     meta_graph_api_version: str = ''  # Elegir la versión habilitada para la app en Meta.
     meta_verify_token: SecretStr = SecretStr('')
     meta_instagram_account_id: str = ''

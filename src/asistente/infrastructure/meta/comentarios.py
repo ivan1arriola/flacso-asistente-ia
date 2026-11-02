@@ -45,7 +45,8 @@ def normalizar_comentarios(payload: Any, cuenta: MetaCuenta) -> list[ComentarioM
     for entry in payload.get("entry") or []:
         if not isinstance(entry, dict) or str(entry.get("id", "")) != cuenta.account_id:
             continue
-        for cambio in entry.get("changes") or []:
+        # Instagram Login entrega field/value directo en la entrada; Unified Login, dentro de changes[].
+        for cambio in [*(entry.get("changes") or []), entry]:
             try:
                 c = _comentario(cambio, entry, cuenta)
             except Exception:
@@ -63,7 +64,7 @@ def _comentario(cambio: Any, entry: dict, cuenta: MetaCuenta) -> ComentarioMeta 
         return None
     autor = str((valor.get("from") or {}).get("id") or "")
     media = str((valor.get("media") or {}).get("id") or "")
-    comentario_id, texto = str(valor.get("id") or ""), valor.get("text")
+    comentario_id, texto = str(valor.get("id") or valor.get("comment_id") or ""), valor.get("text")
     if not (autor and media and comentario_id) or autor == cuenta.account_id:
         return None
     if not isinstance(texto, str) or not texto.strip():

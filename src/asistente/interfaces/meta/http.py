@@ -10,6 +10,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 
 from asistente.config import Settings, get_settings
+from asistente.interfaces.admin import crear_router
 from asistente.infrastructure.meta.comentarios import normalizar_comentarios
 from asistente.infrastructure.meta.eventos import normalizar_eventos
 from asistente.infrastructure.meta.seguridad import verificar_challenge, verificar_firma
@@ -36,6 +37,7 @@ def create_app(settings: Settings | None = None, runtime: MetaRuntime | None = N
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.runtime = runtime
+    app.include_router(crear_router(settings))
 
     @app.get('/')
     async def index():
