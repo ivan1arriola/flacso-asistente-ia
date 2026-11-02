@@ -55,6 +55,9 @@ def create_app(
             wp_admin = getattr(app.state, 'admin_wordpress_api', None)
             if wp_admin is not None:
                 await wp_admin.close()
+            chat_prueba = getattr(app.state, 'admin_chat', None)
+            if chat_prueba is not None:
+                await chat_prueba[1].close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.runtime = runtime

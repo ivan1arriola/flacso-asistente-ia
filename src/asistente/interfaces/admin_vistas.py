@@ -602,6 +602,73 @@ label.casilla {
   margin-top: 6px;
 }
 
+.visualmente-oculto {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.chat-ventana {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 280px;
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.chat-burbuja {
+  max-width: 85%;
+  padding: 8px 12px;
+  border-radius: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-burbuja-persona {
+  align-self: flex-end;
+  background: var(--primary);
+  color: var(--primary-contrast);
+}
+
+.chat-burbuja-bot {
+  align-self: flex-start;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.chat-opciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-self: flex-start;
+}
+
+.chat-nota {
+  align-self: center;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.chat-envio {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.chat-envio input[type="text"] {
+  flex: 1;
+  min-width: 200px;
+}
+
 .alerta-envios {
   background: var(--error-bg);
   border-left: 4px solid var(--error-border);
@@ -813,6 +880,99 @@ def js() -> str:
   } else {
     inicializarPalabras();
   }
+  // Probar chat: manda el mensaje al bot en modo prueba y dibuja la respuesta.
+  var chat = document.getElementById("chat-ventana");
+  if (chat) {
+    var formChat = document.getElementById("chat-envio");
+    var campoChat = document.getElementById("chat-texto");
+    var campoCsrf = formChat.querySelector('input[name="csrf"]');
+    var conversacion = chat.getAttribute("data-conversacion");
+
+    var nueva = function () {
+      var bytes = new Uint8Array(6);
+      window.crypto.getRandomValues(bytes);
+      return Array.prototype.map.call(bytes, function (b) { return ("0" + b.toString(16)).slice(-2); }).join("");
+    };
+    var burbuja = function (clase, texto) {
+      var d = document.createElement("div");
+      d.className = "chat-burbuja " + clase;
+      d.textContent = texto;
+      chat.appendChild(d);
+      chat.scrollTop = chat.scrollHeight;
+      return d;
+    };
+    var nota = function (texto) {
+      var d = document.createElement("div");
+      d.className = "chat-nota";
+      d.textContent = texto;
+      chat.appendChild(d);
+      chat.scrollTop = chat.scrollHeight;
+    };
+    var limpiarOpciones = function () {
+      var viejas = chat.querySelectorAll(".chat-opciones");
+      for (var i = 0; i < viejas.length; i++) { viejas[i].remove(); }
+    };
+    var enviar = function (texto) {
+      texto = texto.trim();
+      if (!texto) { return; }
+      limpiarOpciones();
+      burbuja("chat-burbuja-persona", texto);
+      var espera = burbuja("chat-burbuja-bot", "…");
+      var boton = formChat.querySelector('button[type="submit"]');
+      boton.disabled = true;
+      var cuerpo = new URLSearchParams({ csrf: campoCsrf.value, conversacion: conversacion, texto: texto });
+      window.fetch("/admin/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: cuerpo.toString(),
+        credentials: "same-origin"
+      }).then(function (r) {
+        return r.json().catch(function () { return { error: "Respuesta inválida (" + r.status + ")." }; });
+      }).then(function (datos) {
+        if (datos.error) {
+          espera.textContent = datos.error;
+          return;
+        }
+        espera.textContent = datos.texto;
+        if (datos.opciones && datos.opciones.length) {
+          var caja = document.createElement("div");
+          caja.className = "chat-opciones";
+          datos.opciones.forEach(function (o) {
+            var b = document.createElement(o.url ? "a" : "button");
+            b.className = "btn btn-secundario btn-chico";
+            b.textContent = o.titulo;
+            if (o.url) {
+              b.href = o.url; b.target = "_blank"; b.rel = "noopener noreferrer";
+            } else {
+              b.type = "button";
+              b.addEventListener("click", function () { enviar(o.valor || o.titulo); });
+            }
+            caja.appendChild(b);
+          });
+          chat.appendChild(caja);
+        }
+        chat.scrollTop = chat.scrollHeight;
+      }).catch(function () {
+        espera.textContent = "No se pudo conectar con el servidor.";
+      }).then(function () {
+        boton.disabled = false;
+        campoChat.focus();
+      });
+    };
+    formChat.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var texto = campoChat.value;
+      campoChat.value = "";
+      enviar(texto);
+    });
+    document.getElementById("chat-reiniciar").addEventListener("click", function () {
+      conversacion = nueva();
+      chat.innerHTML = "";
+      nota("Conversación nueva: el bot no recuerda lo anterior.");
+      campoChat.focus();
+    });
+    nota("Probás el bot real, en modo prueba: no se registran consultas ni se envían correos.");
+  }
 })();
 """
 
@@ -853,6 +1013,7 @@ def _marco(
 ) -> str:
     items_nav = [
         ("palabras", "/admin/palabras", "Palabras clave"),
+        ("chat", "/admin/chat", "Probar chat"),
         ("estado", "/admin/estado", "Estado"),
         ("configuracion", "/admin/configuracion", "Configuración"),
     ]
@@ -1209,6 +1370,33 @@ def vista_estado(
         "</section>"
     )
     return _marco(sesion, "estado", "Estado operativo", contenido, aviso=aviso, error=error)
+
+
+def vista_chat(sesion: SesionVista, conversacion: str, listo: bool, motivo: str = "") -> str:
+    """Chat de prueba: el bot real en modo prueba, sin Meta y sin registrar nada."""
+    if not listo:
+        contenido = (
+            f'<p class="aviso-info">{_esc(motivo)}</p>'
+            '<p><a class="btn btn-secundario" href="/admin/configuracion">Ir a Configuración</a></p>'
+        )
+        return _marco(sesion, "chat", "Probar el chat", contenido)
+    contenido = (
+        '<p class="texto-suave">Conversás con el asistente real (Gemini y datos reales del sitio), '
+        "pero en <strong>modo prueba</strong>: no se registran consultas, no se mandan correos y esta "
+        "conversación no se mezcla con las de las personas. Cada mensaje usa una llamada a Gemini.</p>"
+        f'<div id="chat-ventana" class="chat-ventana" data-conversacion="{_esc(conversacion)}" '
+        'role="log" aria-live="polite" aria-label="Conversación de prueba"></div>'
+        '<form id="chat-envio" class="chat-envio" method="post" action="/admin/api/chat">'
+        f'<input type="hidden" name="csrf" value="{_esc(sesion.csrf)}">'
+        '<label for="chat-texto" class="visualmente-oculto">Mensaje</label>'
+        '<input id="chat-texto" type="text" name="texto" maxlength="1000" autocomplete="off" '
+        'placeholder="Escribí como lo haría una persona en Instagram" required>'
+        '<button type="submit">Enviar</button>'
+        '<button type="button" id="chat-reiniciar" class="btn-secundario">Conversación nueva</button>'
+        "</form>"
+        '<noscript><p class="alerta error">Este chat necesita JavaScript.</p></noscript>'
+    )
+    return _marco(sesion, "chat", "Probar el chat", contenido)
 
 
 @dataclass(frozen=True)

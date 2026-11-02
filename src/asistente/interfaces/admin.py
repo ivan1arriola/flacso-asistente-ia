@@ -324,6 +324,73 @@ def crear_router(settings: Settings) -> APIRouter:
         destino = RUTA + "/configuracion?" + urlencode({"error": motivo} if motivo else {"aviso": "Configuración aplicada."})
         return RedirectResponse(destino, status_code=303)
 
+    chat_lock = asyncio.Lock()
+
+    async def aplicacion_de_prueba(request: Request):
+        """El asistente real en modo prueba: memoria aparte, sin registrar consultas ni mandar correos.
+
+        Se reconstruye cuando cambia la configuración (por ejemplo la clave de Gemini).
+        """
+        from asistente.container import build_application
+
+        actual = vigente(request)
+        if not actual.gemini_api_key.get_secret_value():
+            return None, "Falta la clave de Gemini. Cargala en Configuración y volvé acá."
+        prueba = actual.model_copy(update={
+            "database_url": "", "flacso_inquiries_token": "", "retention_purge_enabled": False,
+        })
+        huella = (prueba.gemini_api_key.get_secret_value(), prueba.model_dump_json())
+        async with chat_lock:
+            guardada = getattr(request.app.state, "admin_chat", None)
+            if guardada is not None and guardada[0] == huella:
+                return guardada[1], ""
+            if guardada is not None:
+                await guardada[1].close()
+                request.app.state.admin_chat = None
+            try:
+                app_prueba = build_application(prueba)
+            except Exception as exc:
+                log.warning("No se pudo armar el chat de prueba (%s)", type(exc).__name__)
+                return None, "No se pudo armar el asistente con la configuración actual."
+            request.app.state.admin_chat = (huella, app_prueba)
+            return app_prueba, ""
+
+    @router.get("/admin/chat")
+    async def chat_get(request: Request):
+        s = await exigir(request)
+        app_prueba, motivo = await aplicacion_de_prueba(request)
+        conversacion = secrets.token_hex(6)
+        return HTMLResponse(_vista("vista_chat", type("SesionVista", (), s)(), conversacion, app_prueba is not None, motivo)
+                            or "Chat no disponible.")
+
+    @router.post("/admin/api/chat")
+    async def chat_post(request: Request):
+        s, d = await formulario(request)
+        conversacion, texto = d.get("conversacion", ""), d.get("texto", "").strip()
+        if not re.fullmatch(r"[a-f0-9]{8,32}", conversacion) or not texto:
+            return JSONResponse({"error": "Mensaje inválido."}, status_code=400)
+        app_prueba, motivo = await aplicacion_de_prueba(request)
+        if app_prueba is None:
+            return JSONResponse({"error": motivo}, status_code=409)
+        from asistente.application.messages import IncomingMessage
+        from asistente.infrastructure.atribucion import contexto_origen
+        from asistente.interfaces.atribucion import atribuir_respuesta
+
+        clave = f"prueba:{s['usuario']}:{conversacion}"
+        try:
+            with contexto_origen("consola"):
+                respuesta = await asyncio.wait_for(
+                    app_prueba.agent.responder(IncomingMessage(clave, clave, texto[:1000])), timeout=60,
+                )
+            respuesta = atribuir_respuesta(respuesta, "consola")
+        except Exception as exc:
+            log.warning("Falló el chat de prueba (%s)", type(exc).__name__)
+            return JSONResponse({"error": "El asistente no pudo responder (tiempo agotado o error)."}, status_code=502)
+        return JSONResponse({
+            "texto": respuesta.texto,
+            "opciones": [{"titulo": o.titulo, "valor": o.valor, "url": o.url} for o in respuesta.opciones],
+        })
+
     @router.get("/admin/usuarios")
     async def usuarios_get(request: Request):
         s=await exigir(request,'admin'); users,_=persistente(request); filas=[]
