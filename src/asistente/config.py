@@ -97,8 +97,9 @@ class Editable:
 
 # Lo único que el panel puede cambiar. Quedan fuera DATABASE_URL, ADMIN_TOKEN y ENTORNO (sin ellos el
 # panel deja de funcionar) y los datos institucionales (sitio, zona horaria, correo de inscripciones).
-_GEMINI, _META, _INTERRUPTORES, _POLITICAS, _REGISTRO = (
-    "Gemini", "Credenciales de Meta", "Interruptores", "Límites y retención", "Registro de consultas",
+_GEMINI, _META, _INSTAGRAM, _FACEBOOK, _INTERRUPTORES, _POLITICAS, _REGISTRO = (
+    "Gemini", "Meta: datos comunes", "Instagram", "Facebook (Messenger)", "Envíos y límites",
+    "Límites y retención", "Registro de consultas",
 )
 EDITABLES: dict[str, Editable] = {
     "gemini_api_key": Editable(_GEMINI, "secreto"),
@@ -107,15 +108,15 @@ EDITABLES: dict[str, Editable] = {
     "gemini_thinking_level": Editable(_GEMINI, "opcion", ("minimal", "low", "medium", "high")),
     "meta_graph_api_version": Editable(_META, "texto"),
     "meta_verify_token": Editable(_META, "secreto"),
-    "meta_instagram_account_id": Editable(_META, "texto"),
-    "meta_instagram_access_token": Editable(_META, "secreto"),
-    "meta_instagram_app_secret": Editable(_META, "secreto"),
-    "meta_messenger_page_id": Editable(_META, "texto"),
-    "meta_messenger_access_token": Editable(_META, "secreto"),
-    "meta_messenger_app_secret": Editable(_META, "secreto"),
-    "meta_instagram_enabled": Editable(_INTERRUPTORES, "bool"),
-    "meta_messenger_enabled": Editable(_INTERRUPTORES, "bool"),
-    "meta_comentarios_enabled": Editable(_INTERRUPTORES, "bool"),
+    "meta_instagram_enabled": Editable(_INSTAGRAM, "bool"),
+    "meta_comentarios_enabled": Editable(_INSTAGRAM, "bool"),
+    "meta_instagram_account_id": Editable(_INSTAGRAM, "texto"),
+    "meta_instagram_access_token": Editable(_INSTAGRAM, "secreto"),
+    "meta_instagram_app_secret": Editable(_INSTAGRAM, "secreto"),
+    "meta_messenger_enabled": Editable(_FACEBOOK, "bool"),
+    "meta_messenger_page_id": Editable(_FACEBOOK, "texto"),
+    "meta_messenger_access_token": Editable(_FACEBOOK, "secreto"),
+    "meta_messenger_app_secret": Editable(_FACEBOOK, "secreto"),
     "meta_send_enabled": Editable(_INTERRUPTORES, "bool"),
     "rate_limit_enabled": Editable(_INTERRUPTORES, "bool"),
     "retention_expiration_enabled": Editable(_INTERRUPTORES, "bool"),

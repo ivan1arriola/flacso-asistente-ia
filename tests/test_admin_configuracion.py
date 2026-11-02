@@ -259,3 +259,19 @@ async def test_restaurar_variable_vuelve_al_valor_del_env(app_con_config):
     assert config_viva.origen("rate_limit_max_messages") == ".env"
     assert config_viva.efectivos.rate_limit_max_messages == config_viva.base.rate_limit_max_messages
 
+
+
+async def test_la_configuracion_separa_los_canales_y_anuncia_whatsapp_sin_campos(app_con_config):
+    http, _, _ = app_con_config
+    await login(http, "admin", "clave-admin-suficientemente-larga")
+    pagina = (await http.get("/admin/configuracion")).text
+    for grupo in ("Meta: datos comunes", "Instagram", "Facebook (Messenger)", "WhatsApp"):
+        assert f"<legend>{grupo}</legend>" in pagina
+    assert pagina.index("<legend>Instagram</legend>") < pagina.index("<legend>Facebook (Messenger)</legend>") \
+        < pagina.index("<legend>WhatsApp</legend>")
+    assert "En proceso" in pagina
+    from asistente.config import EDITABLES
+
+    assert not any("whatsapp" in k for k in EDITABLES)  # sin variables todavía
+    assert EDITABLES["meta_instagram_enabled"].grupo == "Instagram"
+    assert EDITABLES["meta_messenger_enabled"].grupo == "Facebook (Messenger)"

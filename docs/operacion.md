@@ -92,8 +92,8 @@ aplicación ya cerrada.
 
 Los usuarios con rol `admin` pueden ajustar variables operativas directamente desde el panel sin recrear el contenedor:
 - **Gemini:** clave de API, modelo principal, modelo de respaldo y nivel de razonamiento. Se ejecuta una sonda mínima a Gemini antes de aplicar cualquier cambio; si Google rechaza la clave o el modelo, no se guarda nada y se mantiene la configuración anterior.
-- **Credenciales de Meta:** versión de Graph API, tokens de verificación, IDs de cuenta, tokens de acceso y secretos de aplicación para Instagram y Messenger.
-- **Interruptores y políticas:** activación de canales, límites de frecuencia, tiempos de retención y expiración de sesiones.
+- **Instagram y Facebook (Messenger):** cada canal tiene su bloque con su interruptor, ID de cuenta o página, token de acceso y secreto de la app. La versión de Graph y el token de verificación del webhook son comunes y están en «Meta: datos comunes». WhatsApp figura como «en proceso», sin campos.
+- **Envíos, límites y retención:** envíos reales, límites de frecuencia, tiempos de retención y expiración de sesiones.
 - **Registro institucional (`FLACSO_INQUIRIES_TOKEN`):** token para registrar pedidos de información reales que disparan correos en Mautic.
 - **Envíos reales (`META_SEND_ENABLED`):** solo un administrador puede encenderlo, marcando obligatoriamente una casilla de confirmación explícita.
 

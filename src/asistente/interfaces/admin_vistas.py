@@ -669,6 +669,11 @@ label.casilla {
   min-width: 200px;
 }
 
+.canal-en-proceso {
+  opacity: 0.75;
+  border-style: dashed;
+}
+
 .alerta-envios {
   background: var(--error-bg);
   border-left: 4px solid var(--error-border);
@@ -1514,9 +1519,16 @@ def vista_configuracion(
         grupos: dict[str, list[CampoConfig]] = {}
         for c in campos:
             grupos.setdefault(c.grupo, []).append(c)
+        # WhatsApp todavía no existe en el código: solo se anuncia, sin campos ni variables.
+        whatsapp = (
+            '<fieldset class="canal-en-proceso" aria-disabled="true"><legend>WhatsApp</legend>'
+            '<p class="texto-suave"><span class="estado-tag">En proceso</span> Todavía no está disponible: '
+            "cuando esté listo, sus credenciales se van a cargar acá.</p></fieldset>"
+        )
         bloques = "".join(
             f"<fieldset><legend>{_esc(grupo)}</legend>"
             f'<div class="campos-config">{"".join(_campo_config(c) for c in lista)}</div></fieldset>'
+            + (whatsapp if grupo == "Facebook (Messenger)" else "")
             for grupo, lista in grupos.items()
         )
         partes.append(
