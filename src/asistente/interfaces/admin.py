@@ -1,229 +1,333 @@
-"""Panel para administrar las palabras clave de los comentarios.
-
-HTML en el servidor, sin dependencias nuevas. Sin `ADMIN_TOKEN` (mínimo 32 caracteres) o sin base
-persistente, todas las rutas responden 404. No depende de que Instagram esté activo. Entrada con el token, cookie firmada HttpOnly/SameSite y CSRF.
-"""
+"""Rutas del panel local de administración."""
 
 import asyncio
 import hashlib
 import hmac
+import json
+import logging
+import re
 import secrets
 import time
+from base64 import urlsafe_b64decode, urlsafe_b64encode
 from html import escape
 from urllib.parse import parse_qs
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from asistente.application.comentarios import RESPUESTAS_PERMITIDAS, validar_disparador
 from asistente.config import Settings
 from asistente.domain.comentarios import Disparador, resolver
-from asistente.infrastructure.meta.comentarios import DisparadorStore
+from asistente.infrastructure.meta.admin_usuarios import AdminUsuarioStore, hash_clave, verificar_clave
+from asistente.infrastructure.meta.comentarios import ComentarioStore, DisparadorStore
+from asistente.infrastructure.meta.store import MetaEventStore
+from asistente.infrastructure.wordpress.api import WordPressApi
+from asistente.infrastructure.wordpress.programas import WordPressProgramasRepository
+from asistente.domain.ports import FuenteNoDisponible
 
+log = logging.getLogger(__name__)
 COOKIE = "admin_sesion"
 DURACION = 8 * 3600
-RUTA = "/admin/palabras"
-
-# Qué parámetro completa el campo «Programa o tema» en cada respuesta.
-_PARAMETRO = {
-    "ficha_programa": "programa", "contacto": "programa", "buscar_programas": "consulta",
-    "eventos": "consulta", "preguntas_frecuentes": "consulta", "convenios": "institucion",
-    "proximas_convocatorias": None,
-}
+RUTA = "/admin"
+_PARAMETRO = {"ficha_programa": "programa", "contacto": "programa", "buscar_programas": "consulta", "eventos": "consulta", "preguntas_frecuentes": "consulta", "convenios": "institucion"}
 _CON_TIPO = {"ficha_programa", "buscar_programas", "proximas_convocatorias", "contacto"}
 _TIPOS = ("cualquiera", "maestria", "diploma", "diplomado", "especializacion", "seminario")
-
-_CSS = ("body{font:16px system-ui,sans-serif;max-width:900px;margin:0 auto;padding:16px}"
-        "table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ddd;padding:6px;text-align:left}"
-        "input,select{padding:6px;margin:2px 0;max-width:100%}label{display:block;margin-top:8px}"
-        "button{padding:6px 12px}.ok{color:#0a6b2d}.error{color:#b00020}fieldset{margin:16px 0}")
+_fallos: dict[str, tuple[int, float]] = {}
 
 
 async def _leer_form(request: Request) -> dict[str, str]:
-    """Formulario urlencoded sin dependencias extra y con tope de tamaño."""
     cuerpo = await request.body()
     if len(cuerpo) > 64 * 1024:
         raise HTTPException(413)
     return {k: v[0] for k, v in parse_qs(cuerpo.decode("utf-8", "replace"), keep_blank_values=True).items()}
 
 
-def _firmar(clave: str, texto: str) -> str:
-    return hmac.new(clave.encode(), texto.encode(), hashlib.sha256).hexdigest()
+def _codificar(valor: str) -> str:
+    return urlsafe_b64encode(valor.encode()).decode().rstrip("=")
 
 
-def _pagina(titulo: str, cuerpo: str) -> HTMLResponse:
-    html = (f"<!doctype html><html lang='es'><head><meta charset='utf-8'>"
-            f"<meta name='viewport' content='width=device-width,initial-scale=1'>"
-            f"<meta name='robots' content='noindex'><title>{escape(titulo)}</title><style>{_CSS}</style></head>"
-            f"<body><h1>{escape(titulo)}</h1>{cuerpo}</body></html>")
-    return HTMLResponse(html, headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY"})
+def _decodificar(valor: str) -> str:
+    return urlsafe_b64decode(valor + "=" * (-len(valor) % 4)).decode()
+
+
+def _hash(token: str, payload: str) -> str:
+    return hmac.new(token.encode(), payload.encode(), hashlib.sha256).hexdigest()
+
+
+def _pagina(titulo: str, contenido: str) -> HTMLResponse:
+    # Respaldo transitorio hasta que admin_vistas.py esté disponible.
+    return HTMLResponse(f"<!doctype html><html lang='es'><meta charset='utf-8'><title>{escape(titulo)}</title><body><h1>{escape(titulo)}</h1>{contenido}</body></html>", headers={"Cache-Control": "no-store"})
+
+
+def _vista(nombre: str, *args, **kwargs) -> str | None:
+    try:
+        from asistente.interfaces import admin_vistas
+        return getattr(admin_vistas, nombre)(*args, **kwargs)
+    except (ImportError, AttributeError):
+        return None
 
 
 def crear_router(settings: Settings) -> APIRouter:
     router = APIRouter()
     token = settings.admin_token.get_secret_value()
+    firma = token or secrets.token_urlsafe(32)
 
-    def disponible(request: Request) -> DisparadorStore:
-        """El almacén de la integración Meta si existe; si no, uno propio sobre la misma base."""
-        if len(token) < 32:
+    def persistente(request: Request):
+        if not settings.database_url or (":memory:" in settings.database_url and not settings.database_url.startswith("sqlite")):
             raise HTTPException(404)
-        activo = getattr(request.app.state, "runtime", None)
-        if activo is not None and activo.disparadores is not None:
-            return activo.disparadores
-        url = settings.database_url
-        if not url or ":memory:" in url:
-            raise HTTPException(404)
-        if getattr(request.app.state, "admin_disparadores", None) is None:
-            request.app.state.admin_disparadores = DisparadorStore(url)
-        return request.app.state.admin_disparadores
+        estado = request.app.state
+        if getattr(estado, "admin_usuarios", None) is None:
+            estado.admin_usuarios = AdminUsuarioStore(settings.database_url)
+        runtime = getattr(estado, "runtime", None)
+        disparadores = getattr(runtime, "disparadores", None) if runtime else None
+        if disparadores is None:
+            if getattr(estado, "admin_disparadores", None) is None:
+                estado.admin_disparadores = DisparadorStore(settings.database_url)
+            disparadores = estado.admin_disparadores
+        return estado.admin_usuarios, disparadores
 
-    def sesion_valida(request: Request) -> str | None:
-        valor = request.cookies.get(COOKIE, "")
-        partes = valor.split(".")
-        if len(partes) != 3 or not partes[0].isdigit() or int(partes[0]) < time.time():
+    def bandejas(request: Request):
+        runtime = getattr(request.app.state, "runtime", None)
+        if runtime is not None:
+            return runtime.store, runtime.comentarios
+        estado = request.app.state
+        if getattr(estado, "admin_eventos", None) is None:
+            estado.admin_eventos = MetaEventStore(settings.database_url)
+        if getattr(estado, "admin_comentarios", None) is None:
+            estado.admin_comentarios = ComentarioStore(settings.database_url)
+        return estado.admin_eventos, estado.admin_comentarios
+
+    def sesion(request: Request):
+        raw = request.cookies.get(COOKIE, "").split(".")
+        if len(raw) != 3:
             return None
-        if not hmac.compare_digest(partes[2], _firmar(token, f"{partes[0]}.{partes[1]}")):
+        try:
+            contenido = _decodificar(raw[0])
+            vencimiento, usuario, rol, csrf, cambio = contenido.split("|", 4)
+            if int(vencimiento) < time.time() or not hmac.compare_digest(raw[1], _hash(firma, raw[0])):
+                return None
+            return {"usuario": usuario, "rol": rol, "csrf": csrf, "cambio": cambio == "1"}
+        except (ValueError, UnicodeError):
             return None
-        return valor
 
-    def csrf_de(sesion: str) -> str:
-        return _firmar(token, "csrf." + sesion)
-
-    def exigir(request: Request) -> str:
-        sesion = sesion_valida(request)
-        if sesion is None:
-            raise HTTPException(303, headers={"Location": RUTA + "/entrar"})
-        return sesion
-
-    async def formulario(request: Request) -> tuple[str, dict]:
-        sesion = exigir(request)
-        datos = await _leer_form(request)
-        if not hmac.compare_digest(datos.get("csrf", ""), csrf_de(sesion)):
-            raise HTTPException(403, "Formulario vencido o inválido.")
-        return sesion, datos
-
-    @router.get(RUTA + "/entrar", response_class=HTMLResponse)
-    async def entrar(request: Request):
-        disponible(request)
-        return _pagina("Palabras clave", "<form method='post'><label>Clave de administración"
-                       "<input type='password' name='token' autocomplete='current-password' required></label>"
-                       "<button>Entrar</button></form>")
-
-    @router.post(RUTA + "/entrar")
-    async def entrar_post(request: Request):
-        disponible(request)
-        enviado = (await _leer_form(request)).get("token", "")
-        if not hmac.compare_digest(enviado.encode(), token.encode()):
-            await asyncio.sleep(1)  # frena la fuerza bruta
-            return _pagina("Palabras clave", "<p class='error'>Clave incorrecta.</p>"
-                           f"<p><a href='{RUTA}/entrar'>Volver</a></p>")
-        vence = str(int(time.time()) + DURACION)
-        azar = secrets.token_hex(8)
-        respuesta = RedirectResponse(RUTA, status_code=303)
-        respuesta.set_cookie(COOKIE, f"{vence}.{azar}.{_firmar(token, f'{vence}.{azar}')}", max_age=DURACION,
-                             httponly=True, secure=True, samesite="strict", path="/admin")
-        return respuesta
-
-    @router.post(RUTA + "/salir")
-    async def salir(request: Request):
-        disponible(request)
-        await formulario(request)
-        respuesta = RedirectResponse(RUTA + "/entrar", status_code=303)
-        respuesta.delete_cookie(COOKIE, path="/admin")
-        return respuesta
-
-    def _fila(d: Disparador, csrf: str) -> str:
-        destino = ", ".join(f"{k}: {v}" for k, v in d.parametros.items()) or "—"
-        accion = lambda ruta, texto: (  # noqa: E731
-            f"<form method='post' action='{RUTA}/{ruta}' style='display:inline'>"
-            f"<input type='hidden' name='csrf' value='{csrf}'><input type='hidden' name='id' value='{escape(d.id)}'>"
-            f"<button>{texto}</button></form>")
-        return (f"<tr><td>{escape(d.id)}</td><td>{escape(', '.join(d.palabras) or '(por defecto)')}</td>"
-                f"<td>{escape(d.respuesta)}<br><small>{escape(destino)}</small></td>"
-                f"<td>{escape(d.publicacion or 'todas')}</td><td>{'Sí' if d.activo else 'No'}</td>"
-                f"<td>{accion('alternar', 'Desactivar' if d.activo else 'Activar')} {accion('quitar', 'Quitar')}</td></tr>")
-
-    @router.get(RUTA, response_class=HTMLResponse)
-    async def listado(request: Request, mensaje: str = "", error: str = "", probar: str = "", publicacion: str = ""):
-        store = disponible(request)
-        csrf = csrf_de(exigir(request))
-        todas = await store.listar()
-        resultado = ""
-        if probar:
-            d = resolver(probar, publicacion, todas)
-            resultado = ("<p><b>Resultado:</b> " + escape(d.accion) +
-                         (f" → {escape(d.disparador.id)}" if d.disparador else "") + "</p>")
-        opciones = "".join(f"<option>{r}</option>" for r in RESPUESTAS_PERMITIDAS)
-        tipos = "".join(f"<option>{t}</option>" for t in _TIPOS)
-        cuerpo = (
-            (f"<p class='ok'>{escape(mensaje)}</p>" if mensaje else "") +
-            (f"<p class='error'>{escape(error)}</p>" if error else "") +
-            "<table><tr><th>Id</th><th>Palabras</th><th>Responde</th><th>Publicación</th><th>Activa</th><th></th></tr>" +
-            "".join(_fila(d, csrf) for d in todas) + ("" if todas else "<tr><td colspan=6>Todavía no hay palabras clave.</td></tr>") +
-            "</table>"
-            f"<fieldset><legend>Agregar o reemplazar</legend><form method='post' action='{RUTA}/guardar'>"
-            f"<input type='hidden' name='csrf' value='{csrf}'>"
-            "<label>Identificador<input name='id' required maxlength='64' pattern='[a-z0-9_-]+'></label>"
-            "<label>Palabras clave (separadas por coma; vacío = programa por defecto de la publicación)"
-            "<input name='palabras' size='50'></label>"
-            f"<label>Respuesta<select name='respuesta'>{opciones}</select></label>"
-            "<label>Programa o tema<input name='objetivo' size='50'></label>"
-            f"<label>Tipo<select name='tipo'>{tipos}</select></label>"
-            "<label>ID de la publicación (vacío = todas)<input name='publicacion'></label>"
-            "<button>Guardar</button></form></fieldset>"
-            f"<fieldset><legend>Probar un comentario (no envía nada)</legend><form method='get' action='{RUTA}'>"
-            f"<label>Comentario<input name='probar' value='{escape(probar)}' size='40'></label>"
-            f"<label>Publicación<input name='publicacion' value='{escape(publicacion)}'></label>"
-            f"<button>Probar</button></form>{resultado}</fieldset>"
-            f"<form method='post' action='{RUTA}/salir'><input type='hidden' name='csrf' value='{csrf}'>"
-            "<button>Salir</button></form>"
-        )
-        return _pagina("Palabras clave de comentarios", cuerpo)
-
-    def volver(mensaje: str = "", error: str = "") -> RedirectResponse:
-        from urllib.parse import urlencode
-
-        return RedirectResponse(RUTA + "?" + urlencode({"mensaje": mensaje, "error": error}), status_code=303)
-
-    @router.post(RUTA + "/guardar")
-    async def guardar(request: Request):
-        store = disponible(request)
-        _, datos = await formulario(request)
-        respuesta = datos.get("respuesta", "")
-        parametros = {}
-        clave = _PARAMETRO.get(respuesta)
-        if clave and datos.get("objetivo", "").strip():
-            parametros[clave] = datos["objetivo"].strip()
-        if respuesta in _CON_TIPO and datos.get("tipo", "cualquiera") != "cualquiera":
-            parametros["tipo"] = datos["tipo"]
-        d = Disparador(
-            datos.get("id", "").strip(),
-            tuple(p.strip() for p in datos.get("palabras", "").split(",") if p.strip()),
-            respuesta, parametros, datos.get("publicacion", "").strip(),
-        )
-        if motivo := validar_disparador(d):
-            return volver(error=motivo)
-        await store.guardar(d)
-        return volver(mensaje="Guardada.")
-
-    @router.post(RUTA + "/quitar")
-    async def quitar(request: Request):
-        store = disponible(request)
-        _, datos = await formulario(request)
-        if await store.quitar(datos.get("id", "")):
-            return volver(mensaje="Quitada.")
-        return volver(error="No existe.")
-
-    @router.post(RUTA + "/alternar")
-    async def alternar(request: Request):
-        store = disponible(request)
-        _, datos = await formulario(request)
-        actual = next((d for d in await store.listar() if d.id == datos.get("id", "")), None)
+    async def exigir(request: Request, rol: str | None = None):
+        actual = sesion(request)
         if actual is None:
-            return volver(error="No existe.")
-        from dataclasses import replace
+            raise HTTPException(303, headers={"Location": RUTA + "/entrar"})
+        users, _ = persistente(request)
+        cuenta = await users.obtener(actual["usuario"])
+        if cuenta is None or not cuenta["activo"]:
+            raise HTTPException(303, headers={"Location": RUTA + "/entrar"})
+        actual["rol"] = cuenta["rol"]
+        if actual["cambio"] and request.url.path != RUTA + "/clave":
+            raise HTTPException(303, headers={"Location": RUTA + "/clave"})
+        if rol == "admin" and actual["rol"] != "admin":
+            raise HTTPException(403)
+        return actual
 
-        await store.guardar(replace(actual, activo=not actual.activo))
-        return volver(mensaje="Actualizada.")
+    async def formulario(request: Request, rol: str | None = None):
+        actual = await exigir(request, rol)
+        datos = await _leer_form(request)
+        if not hmac.compare_digest(datos.get("csrf", ""), actual["csrf"]):
+            raise HTTPException(403, "Formulario vencido o inválido.")
+        return actual, datos
+
+    def cookie(usuario: str, rol: str, cambio=False):
+        vence = str(int(time.time()) + DURACION)
+        csrf = secrets.token_urlsafe(24)
+        payload = _codificar("|".join((vence, usuario, rol, csrf, "1" if cambio else "0")))
+        r = RedirectResponse(RUTA + ("/clave" if cambio else "/palabras"), status_code=303)
+        r.set_cookie(COOKIE, f"{payload}.{_hash(firma, payload)}.v1", max_age=DURACION, httponly=True, secure=True, samesite="strict", path="/admin")
+        return r
+
+    def volver(aviso="", error=""):
+        from urllib.parse import urlencode
+        return RedirectResponse(RUTA + "/palabras?" + urlencode({"aviso": aviso, "error": error}), status_code=303)
+
+    @router.get("/admin/static/admin.css")
+    async def css():
+        try:
+            from asistente.interfaces.admin_vistas import css as emitir
+            return Response(emitir(), media_type="text/css", headers={"Cache-Control": "public, max-age=60"})
+        except ImportError:
+            return Response("", media_type="text/css", headers={"Cache-Control": "public, max-age=60"})
+
+    @router.get("/admin/static/admin.js")
+    async def js():
+        try:
+            from asistente.interfaces.admin_vistas import js as emitir
+            return Response(emitir(), media_type="application/javascript", headers={"Cache-Control": "public, max-age=60"})
+        except ImportError:
+            return Response("", media_type="application/javascript", headers={"Cache-Control": "public, max-age=60"})
+
+    @router.get("/admin/entrar", response_class=HTMLResponse)
+    async def entrar(request: Request):
+        persistente(request)
+        vista = _vista("vista_login")
+        return HTMLResponse(vista) if vista else _pagina("Entrar", "<form method='post'><label>Usuario<input name='usuario' required autocomplete='username'></label><label>Clave<input name='clave' type='password' required autocomplete='current-password'></label><button>Entrar</button></form>")
+
+    @router.post("/admin/entrar")
+    async def entrar_post(request: Request):
+        usuarios, _ = persistente(request)
+        datos = await _leer_form(request)
+        nombre, clave = datos.get("usuario", "").strip(), datos.get("clave", "")
+        ip = request.client.host if request.client else "desconocida"
+        ahora = time.monotonic()
+        for llave in ("u:" + nombre.casefold(), "i:" + ip):
+            n, hasta = _fallos.get(llave, (0, 0))
+            if ahora < hasta:
+                return _pagina("Entrar", "<p>Demasiados intentos. Esperá un momento.</p>")
+        cuenta = await usuarios.obtener(nombre)
+        valido = bool(cuenta and cuenta["activo"] and verificar_clave(clave, cuenta["hash_clave"]))
+        bootstrap = bool(valido and nombre == "admin" and token and hmac.compare_digest(clave.encode(), token.encode()))
+        if not valido and not cuenta and nombre == "admin" and token and await usuarios.cantidad() == 0 and hmac.compare_digest(clave.encode(), token.encode()):
+            await usuarios.crear("admin", token, "admin")
+            cuenta = await usuarios.obtener("admin")
+            valido, bootstrap = True, True
+        if not valido:
+            logging.getLogger("asistente.admin").warning("login fallido")
+            for llave in ("u:" + nombre.casefold(), "i:" + ip):
+                n, _ = _fallos.get(llave, (0, 0)); n += 1
+                espera = min(300, 2 ** min(n, 8))
+                _fallos[llave] = (n, ahora + espera)
+            await asyncio.sleep(0.15)
+            html = _vista("vista_login", "Usuario o clave incorrectos.")
+            return _pagina("Entrar", "<p>Usuario o clave incorrectos.</p>") if html is None else HTMLResponse(html)
+        _fallos.pop("u:" + nombre.casefold(), None); _fallos.pop("i:" + ip, None)
+        if not bootstrap:
+            await usuarios.registrar_ingreso(nombre)
+        return cookie(nombre, cuenta["rol"], bootstrap)
+
+    @router.post("/admin/salir")
+    async def salir(request: Request):
+        await formulario(request)
+        r = RedirectResponse("/admin/entrar", status_code=303); r.delete_cookie(COOKIE, path="/admin"); return r
+
+    @router.get("/admin/clave")
+    async def clave_get(request: Request):
+        s = await exigir(request)
+        html = _vista("vista_cambiar_clave", type("SesionVista", (), s)())
+        return HTMLResponse(html) if html else _pagina("Cambiar clave", f"<form method='post'><input type='hidden' name='csrf' value='{escape(s['csrf'])}'><label>Clave actual<input type='password' name='actual' required></label><label>Nueva clave<input type='password' name='nueva' minlength='12' required></label><label>Repetir<input type='password' name='repetir' required></label><button>Guardar</button></form>")
+
+    @router.post("/admin/clave")
+    async def clave_post(request: Request):
+        s, d = await formulario(request); usuarios, _ = persistente(request)
+        cuenta = await usuarios.obtener(s['usuario'])
+        if not verificar_clave(d.get('actual',''), cuenta['hash_clave']) or len(d.get('nueva','')) < 12 or d.get('nueva') != d.get('repetir') or (token and hmac.compare_digest(d.get('nueva','').encode(), token.encode())):
+            html = _vista("vista_cambiar_clave", type("SesionVista", (), s)(), "La clave debe tener 12 caracteres y coincidir.")
+            return HTMLResponse(html or "Clave inválida.", status_code=400)
+        await usuarios.cambiar_clave(s['usuario'], d['nueva'])
+        return cookie(s['usuario'], s['rol'])
+
+    @router.get("/admin/palabras")
+    async def palabras(request: Request, probar: str = "", publicacion: str = "", aviso: str = "", error: str = ""):
+        s = await exigir(request); _, store = persistente(request); filas = await store.listar()
+        result = ""
+        if probar:
+            d = resolver(probar, publicacion, filas)
+            result = d.accion + (f" → {d.disparador.id}" if d.disparador else "")
+        vista = _vista("vista_palabras", type("SesionVista", (), s)(), filas, probar, publicacion, result, aviso, error)
+        if vista is not None: return HTMLResponse(vista)
+        csrf = escape(s['csrf'])
+        tabla = "".join(f"<tr><td>{escape(d.id)}</td><td>{escape(', '.join(d.palabras))}</td><td>{escape(d.respuesta)}</td><td>{escape(d.publicacion)}</td><td>{'Sí' if d.activo else 'No'}</td></tr>" for d in filas)
+        resp = "".join(f"<option>{escape(x)}</option>" for x in RESPUESTAS_PERMITIDAS); tipos = "".join(f"<option>{x}</option>" for x in _TIPOS)
+        return _pagina("Palabras clave", f"<p>{escape(aviso)} {escape(error)}</p><table>{tabla}</table><form method='post' action='/admin/palabras/guardar'><input name='csrf' type='hidden' value='{csrf}'><label>Identificador<input name='id' required></label><label>Palabras<input name='palabras'></label><label>Respuesta<select name='respuesta'>{resp}</select></label><label>Programa o tema<input name='objetivo'></label><label>Tipo<select name='tipo'>{tipos}</select></label><label>Publicación<input name='publicacion'></label><button>Guardar</button></form>")
+
+    @router.post("/admin/palabras/guardar")
+    async def guardar(request: Request):
+        s, d = await formulario(request); _, store = persistente(request)
+        respuesta=d.get('respuesta',''); parametros={}; clave=_PARAMETRO.get(respuesta)
+        if clave and d.get('objetivo','').strip(): parametros[clave]=d['objetivo'].strip()
+        if respuesta in _CON_TIPO and d.get('tipo','cualquiera')!='cualquiera': parametros['tipo']=d['tipo']
+        item=Disparador(d.get('id','').strip(), tuple(x.strip() for x in d.get('palabras','').split(',') if x.strip()), respuesta, parametros, d.get('publicacion','').strip())
+        if motivo:=validar_disparador(item): return volver(error=motivo)
+        await store.guardar(item); return volver(aviso='Guardada.')
+
+    @router.post("/admin/palabras/alternar")
+    async def alternar(request: Request):
+        _, d = await formulario(request); _, store = persistente(request)
+        actual=next((x for x in await store.listar() if x.id==d.get('id')),None)
+        if actual is None: return volver(error='No existe.')
+        from dataclasses import replace
+        await store.guardar(replace(actual,activo=not actual.activo)); return volver(aviso='Actualizada.')
+
+    @router.post("/admin/palabras/quitar")
+    async def quitar(request: Request):
+        _, d=await formulario(request); _,store=persistente(request)
+        ok = await store.quitar(d.get('id',''))
+        return volver(aviso='Quitada.' if ok else '', error='' if ok else 'No existe.')
+
+    @router.get("/admin/estado")
+    async def estado(request: Request):
+        s=await exigir(request); meta_store, comentario_store=bandejas(request)
+        mensajes=await meta_store.recuentos(); rm=await meta_store.revisiones()
+        comentarios=await comentario_store.recuentos() if comentario_store else {}; rc=await comentario_store.revisiones() if comentario_store else []
+        vista=_vista('vista_estado',type('SesionVista',(),s)(),comentarios,mensajes,rc,rm)
+        return HTMLResponse(vista) if vista else _pagina('Estado',escape(json.dumps({'comentarios':comentarios,'mensajes':mensajes,'revisiones_comentarios':rc,'revisiones_mensajes':rm},ensure_ascii=False)))
+
+    @router.post("/admin/estado/cerrar")
+    async def cerrar(request: Request):
+        s,d=await formulario(request,'admin'); meta_store, comentario_store=bandejas(request); cerrado=False
+        cerrado=await (meta_store.cerrar_revision(d.get('clave_evento','')) if d.get('tipo')=='mensaje' else comentario_store.cerrar_revision(d.get('clave_evento','')) if d.get('tipo')=='comentario' and comentario_store else asyncio.sleep(0,result=False))
+        logging.getLogger('asistente.admin').info('cierre de revisión: %s', 'resuelta' if cerrado else 'sin cambios')
+        return RedirectResponse('/admin/estado',status_code=303)
+
+    @router.get("/admin/configuracion")
+    async def configuracion(request: Request):
+        s=await exigir(request); filas=[]
+        secretos={'gemini_api_key':settings.gemini_api_key.get_secret_value(),'admin_token':token,'database_url':settings.database_url,'meta_verify_token':settings.meta_verify_token.get_secret_value(),'meta_instagram_access_token':settings.meta_instagram_access_token.get_secret_value(),'meta_instagram_app_secret':settings.meta_instagram_app_secret.get_secret_value(),'meta_messenger_access_token':settings.meta_messenger_access_token.get_secret_value(),'meta_messenger_app_secret':settings.meta_messenger_app_secret.get_secret_value(),'flacso_inquiries_token':settings.flacso_inquiries_token}
+        for k,v in settings.model_dump().items():
+            secret = k in secretos
+            visible = ('configurada' if secretos[k] else 'vacía') if secret else str(v)
+            filas.append((k,visible,'secreto' if secret else ''))
+        vista=_vista('vista_configuracion',type('SesionVista',(),s)(),filas)
+        if vista: return HTMLResponse(vista)
+        return _pagina('Configuración','<table>'+''.join(f'<tr><th>{escape(a)}</th><td>{escape(b)}</td></tr>' for a,b,_ in filas)+'</table>')
+
+    @router.get("/admin/usuarios")
+    async def usuarios_get(request: Request):
+        s=await exigir(request,'admin'); users,_=persistente(request); filas=[]
+        for u in await users.listar(): filas.append({'usuario':u['usuario'],'rol':u['rol'],'activo':u['activo'],'ultimo_ingreso':str(u['ultimo_ingreso'] or '')})
+        vista=_vista('vista_usuarios',type('SesionVista',(),s)(),filas)
+        return HTMLResponse(vista) if vista else _pagina('Usuarios',escape(json.dumps(filas,ensure_ascii=False)))
+
+    @router.post("/admin/usuarios/crear")
+    async def usuarios_crear(request: Request):
+        _,d=await formulario(request,'admin'); users,_=persistente(request)
+        nombre = d.get('usuario','').strip()
+        if len(d.get('clave',''))<12 or (token and hmac.compare_digest(d.get('clave','').encode(), token.encode())) or d.get('rol') not in ('admin','editor') or not re.fullmatch(r'[A-Za-z0-9_.@-]{1,64}', nombre): return HTMLResponse('Datos inválidos.',status_code=400)
+        await users.crear(nombre,d['clave'],d['rol']); log.info('alta usuario')
+        return RedirectResponse('/admin/usuarios',status_code=303)
+
+    @router.post("/admin/usuarios/desactivar")
+    async def usuarios_desactivar(request: Request):
+        _,d=await formulario(request,'admin'); users,_=persistente(request)
+        todos = await users.listar()
+        objetivo = d.get('usuario','')
+        cuenta = next((u for u in todos if u['usuario'] == objetivo), None)
+        if cuenta and cuenta['activo'] and cuenta['rol'] == 'admin' and sum(u['activo'] and u['rol'] == 'admin' for u in todos) <= 1: raise HTTPException(400)
+        await users.desactivar(objetivo); log.info('baja usuario'); return RedirectResponse('/admin/usuarios',status_code=303)
+
+    @router.post("/admin/usuarios/reiniciar")
+    async def usuarios_reiniciar(request: Request):
+        _,d=await formulario(request,'admin'); users,_=persistente(request)
+        if len(d.get('clave',''))<12: raise HTTPException(400)
+        await users.cambiar_clave(d.get('usuario',''),d['clave']); return RedirectResponse('/admin/usuarios',status_code=303)
+
+    @router.get('/admin/api/programas')
+    async def api_programas(request: Request, q: str=''):
+        await exigir(request)
+        api = getattr(request.app.state, 'admin_wordpress_api', None)
+        if api is None:
+            api = WordPressApi(settings.wordpress_base_url)
+            request.app.state.admin_wordpress_api = api
+        try:
+            programas=await WordPressProgramasRepository(api).listar()
+            needle=q.casefold().strip()
+            return JSONResponse([{'nombre':p.nombre,'tipo':p.tipo} for p in programas if needle in p.nombre.casefold()][:8])
+        except Exception:
+            return JSONResponse([])
+        except FuenteNoDisponible:
+            return JSONResponse([])
 
     return router

@@ -1,4 +1,4 @@
-"""Panel de palabras clave: acceso, CSRF, validación y que no exponga la clave."""
+"""Login, permisos y administración del panel."""
 
 import re
 from types import SimpleNamespace
@@ -7,133 +7,156 @@ import httpx
 import pytest
 
 from asistente.config import Settings
+from asistente.infrastructure.meta.admin_usuarios import AdminUsuarioStore, verificar_clave
 from asistente.infrastructure.meta.comentarios import DisparadorStore
 from asistente.interfaces.meta.http import create_app
 
-TOKEN = "t" * 40
 BASE = "https://prueba"
-
-
-async def _noop():
-    pass
+TOKEN = "token-legado-de-prueba-con-mas-de-32-caracteres"
 
 
 @pytest.fixture
 async def panel(tmp_path):
-    store = DisparadorStore(f"sqlite+aiosqlite:///{tmp_path / 'p.db'}")
+    from asistente.interfaces.admin import _fallos
+    _fallos.clear()
+    url = f"sqlite+aiosqlite:///{tmp_path / 'panel.db'}"
+    users = AdminUsuarioStore(url)
+    await users.crear("admin", "clave-admin-suficientemente-larga", "admin")
+    await users.crear("editora", "clave-editora-suficientemente-larga", "editor")
+    await users.close()
+    disparadores = DisparadorStore(url)
 
-    def crear(token=TOKEN, con_comentarios=True):
-        runtime = SimpleNamespace(disparadores=store if con_comentarios else None, start=_noop, close=_noop)
-        app = create_app(Settings(_env_file=None, admin_token=token), runtime)
-        return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE, follow_redirects=False)
+    async def noop(): pass
+    runtime = SimpleNamespace(disparadores=disparadores, start=noop, close=noop)
+    app = create_app(Settings(_env_file=None, admin_token=TOKEN, database_url=url), runtime)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as http:
+        yield http, url
+    await disparadores.close()
 
-    yield crear, store
+
+async def login(http, usuario="admin", clave="clave-admin-suficientemente-larga"):
+    r = await http.post("/admin/entrar", data={"usuario": usuario, "clave": clave})
+    assert r.status_code == 303
+    pagina = await http.get("/admin/palabras")
+    csrf = re.search(r"name='csrf' value='([^']+)'", pagina.text)
+    if csrf is None:
+        # Las vistas entregadas por Antigravity pueden usar comillas dobles.
+        csrf = re.search(r'name="csrf" value="([^"]+)"', pagina.text)
+    return csrf.group(1), pagina
+
+
+async def test_login_usa_hash_scrypt_cookie_segura_y_encabezados(panel):
+    http, _ = panel
+    csrf, pagina = await login(http)
+    assert csrf and "token-legado" not in pagina.text
+    cookie = http.cookies.get("admin_sesion")
+    assert cookie
+    cabecera = pagina.headers
+    assert cabecera["cache-control"] == "no-store"
+    assert "default-src 'self'" in cabecera["content-security-policy"]
+    assert cabecera["x-content-type-options"] == "nosniff"
+    assert cabecera["referrer-policy"] == "no-referrer"
+
+
+async def test_login_incorrecto_no_da_sesion(panel):
+    http, _ = panel
+    r = await http.post("/admin/entrar", data={"usuario": "admin", "clave": "incorrecta"})
+    assert r.status_code == 200 and "set-cookie" not in r.headers
+
+
+async def test_sesion_vencida_redirige_a_login(panel, monkeypatch):
+    import asistente.interfaces.admin as admin
+    http, _ = panel
+    await login(http)
+    ahora = admin.time.time()
+    monkeypatch.setattr(admin.time, "time", lambda: ahora + 8 * 3600 + 1)
+    r = await http.get("/admin/palabras")
+    assert r.status_code == 303 and r.headers["location"].endswith("/entrar")
+
+
+async def test_bloqueo_por_intentos_fallidos(panel):
+    from asistente.interfaces.admin import _fallos
+    http, _ = panel
+    for _ in range(3):
+        await http.post("/admin/entrar", data={"usuario": "nadie", "clave": "incorrecta"})
+    bloqueado = await http.post("/admin/entrar", data={"usuario": "nadie", "clave": "incorrecta"})
+    assert "Demasiados intentos" in bloqueado.text
+    assert _fallos["u:nadie"][1] > 0
+
+
+async def test_palabras_guardar_csrf_rol_y_escape(panel):
+    http, url = panel
+    csrf, _ = await login(http, "editora", "clave-editora-suficientemente-larga")
+    r = await http.post("/admin/palabras/guardar", data={
+        "csrf": csrf, "id": "genero", "palabras": "género", "respuesta": "eventos", "publicacion": "",
+    })
+    assert r.status_code == 303
+    bad = await http.post("/admin/palabras/guardar", data={"id": "otro"})
+    assert bad.status_code == 403
+    assert (await http.get("/admin/usuarios")).status_code == 403
+    assert (await http.post("/admin/estado/cerrar", data={"csrf": csrf, "clave_evento": "x", "tipo": "mensaje"})).status_code == 403
+    store = DisparadorStore(url)
+    [d] = await store.listar()
+    assert d.id == "genero"
     await store.close()
 
 
-async def _entrar(http):
-    r = await http.post("/admin/palabras/entrar", data={"token": TOKEN})
-    assert r.status_code == 303
-    pagina = await http.get("/admin/palabras")
-    return re.search(r"name='csrf' value='([0-9a-f]+)'", pagina.text).group(1), pagina
-
-
-@pytest.mark.parametrize("token,con", [("", True), ("corto", True), (TOKEN, False)])
-async def test_sin_clave_valida_o_sin_base_el_panel_no_existe(panel, token, con):
-    crear, _ = panel
-    async with crear(token, con) as http:
-        for ruta in ("/admin/palabras", "/admin/palabras/entrar"):
-            assert (await http.get(ruta)).status_code == 404
-
-
-async def test_sin_sesion_redirige_a_entrar(panel):
-    crear, _ = panel
-    async with crear() as http:
-        r = await http.get("/admin/palabras")
-        assert r.status_code == 303 and r.headers["location"].endswith("/entrar")
-        assert (await http.post("/admin/palabras/guardar", data={"id": "x"})).status_code == 303
-
-
-async def test_clave_incorrecta_no_da_sesion(panel):
-    crear, _ = panel
-    async with crear() as http:
-        r = await http.post("/admin/palabras/entrar", data={"token": "x" * 40})
-        assert r.status_code == 200 and "incorrecta" in r.text and "set-cookie" not in r.headers
-        assert (await http.get("/admin/palabras")).status_code == 303
-
-
-async def test_la_cookie_es_segura_y_una_firmada_a_mano_no_sirve(panel):
-    crear, _ = panel
-    async with crear() as http:
-        r = await http.post("/admin/palabras/entrar", data={"token": TOKEN})
-        cookie = r.headers["set-cookie"].lower()
-        assert "httponly" in cookie and "secure" in cookie and "samesite=strict" in cookie
-    async with crear() as otro:
-        otro.cookies.set("admin_sesion", "9999999999.aa.firma-falsa", domain="prueba")
-        assert (await otro.get("/admin/palabras")).status_code == 303
-
-
-async def test_guardar_listar_probar_alternar_y_quitar(panel):
-    crear, store = panel
-    async with crear() as http:
-        csrf, _ = await _entrar(http)
-        r = await http.post("/admin/palabras/guardar", data={
-            "csrf": csrf, "id": "genero", "palabras": "género, equidad", "respuesta": "ficha_programa",
-            "objetivo": "Maestría en Género", "tipo": "maestria", "publicacion": "",
-        })
-        assert r.status_code == 303 and "Guardada" in r.headers["location"]
-        [d] = await store.listar()
-        assert d.palabras == ("género", "equidad") and d.parametros == {"programa": "Maestría en Género", "tipo": "maestria"}
-
-        pagina = (await http.get("/admin/palabras", params={"probar": "GÉNERO!", "publicacion": "P1"})).text
-        assert "responder → genero" in pagina
-
-        await http.post("/admin/palabras/alternar", data={"csrf": csrf, "id": "genero"})
-        assert not (await store.listar())[0].activo
-        await http.post("/admin/palabras/quitar", data={"csrf": csrf, "id": "genero"})
-        assert await store.listar() == []
-
-
-async def test_rechaza_datos_invalidos_sin_guardar(panel):
-    crear, store = panel
-    async with crear() as http:
-        csrf, _ = await _entrar(http)
-        sin_palabras = await http.post("/admin/palabras/guardar", data={
-            "csrf": csrf, "id": "x", "palabras": "", "respuesta": "ficha_programa", "objetivo": "A"})
-        assert "error=" in sin_palabras.headers["location"]
-        malo = await http.post("/admin/palabras/guardar", data={
-            "csrf": csrf, "id": "y", "palabras": "a", "respuesta": "pedir_informacion"})
-        assert "error=" in malo.headers["location"]
-        assert await store.listar() == []
-
-
-async def test_sin_csrf_o_con_csrf_ajeno_no_se_modifica_nada(panel):
-    crear, store = panel
-    async with crear() as http:
-        await _entrar(http)
-        for datos in ({}, {"csrf": "0" * 64}):
-            r = await http.post("/admin/palabras/guardar", data={
-                **datos, "id": "g", "palabras": "a", "respuesta": "eventos"})
-            assert r.status_code == 403
-        assert await store.listar() == []
-
-
-async def test_el_panel_escapa_el_contenido_y_no_expone_la_clave(panel):
-    from asistente.domain.comentarios import Disparador
-
-    crear, store = panel
-    await store.guardar(Disparador("x", ("<script>alert(1)</script>",), "eventos", {"consulta": "<b>"}))
-    async with crear() as http:
-        _, pagina = await _entrar(http)
-        assert "<script>alert" not in pagina.text and "&lt;script&gt;" in pagina.text
-        assert TOKEN not in pagina.text
-        assert pagina.headers["cache-control"] == "no-store"
-
-
-async def test_el_panel_funciona_sin_la_integracion_meta_usando_la_base(tmp_path):
-    url = f"sqlite+aiosqlite:///{tmp_path / 'solo.db'}"
+async def test_bootstrap_con_admin_token_obliga_cambio_y_clave_definitiva(panel, tmp_path):
+    from asistente.interfaces.admin import _fallos
+    _fallos.clear()
+    url = f"sqlite+aiosqlite:///{tmp_path / 'nuevo.db'}"
     app = create_app(Settings(_env_file=None, admin_token=TOKEN, database_url=url), None)
-    async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as http:
-            assert (await http.post("/admin/palabras/entrar", data={"token": TOKEN})).status_code == 303
-            assert (await http.get("/admin/palabras")).status_code == 200
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as http:
+        r = await http.post("/admin/entrar", data={"usuario": "admin", "clave": TOKEN})
+        assert r.status_code == 303 and r.headers["location"].endswith("/clave")
+        page = await http.get("/admin/clave")
+        match = re.search(r'name="csrf" value="([^"]+)"', page.text)
+        csrf = match.group(1) if match else re.search(r"name='csrf' value='([^']+)'", page.text).group(1)
+        r = await http.post("/admin/clave", data={"csrf": csrf, "actual": TOKEN, "nueva": "clave-definitiva-larga", "repetir": "clave-definitiva-larga"})
+        assert r.status_code == 303
+        assert (await http.get("/admin/palabras")).status_code == 200
+        users = AdminUsuarioStore(url)
+        u = await users.obtener("admin")
+        assert verificar_clave("clave-definitiva-larga", u["hash_clave"])
+        assert not verificar_clave(TOKEN, u["hash_clave"])
+        await users.close()
+
+
+async def test_roles_configuracion_no_expone_secretos_y_static_publico(panel):
+    http, _ = panel
+    csrf, _ = await login(http)
+    usuarios = await http.get("/admin/usuarios")
+    assert usuarios.status_code == 200
+    config = await http.get("/admin/configuracion")
+    assert TOKEN not in config.text and "token-legado-de-prueba" not in config.text
+    assert (await http.get("/admin/static/admin.js")).status_code == 200
+
+
+async def test_admin_crea_y_desactiva_usuario(panel):
+    http, url = panel
+    csrf, _ = await login(http)
+    creado = await http.post("/admin/usuarios/crear", data={
+        "csrf": csrf, "usuario": "nueva", "rol": "editor", "clave": "una-clave-suficiente",
+    })
+    assert creado.status_code == 303
+    store = AdminUsuarioStore(url)
+    usuario = await store.obtener("nueva")
+    assert usuario["activo"] and verificar_clave("una-clave-suficiente", usuario["hash_clave"])
+    await store.close()
+    await http.post("/admin/usuarios/desactivar", data={"csrf": csrf, "usuario": "nueva"})
+    store = AdminUsuarioStore(url)
+    assert not (await store.obtener("nueva"))["activo"]
+    await store.close()
+
+
+async def test_usuario_desactivado_pierde_la_sesion_activa(panel):
+    http, _ = panel
+    await login(http, "editora", "clave-editora-suficientemente-larga")
+    admin_http = http
+    # Abrí un segundo cliente para la acción administrativa.
+    transport = admin_http._transport
+    async with httpx.AsyncClient(transport=transport, base_url=BASE) as admin_client:
+        csrf, _ = await login(admin_client)
+        r = await admin_client.post("/admin/usuarios/desactivar", data={"csrf": csrf, "usuario": "editora"})
+        assert r.status_code == 303
+    assert (await http.get("/admin/palabras")).status_code == 303

@@ -1,0 +1,1340 @@
+"""Vistas HTML, hoja de estilos y cliente JS del panel de administración.
+
+Funciones puras que devuelven `str` con HTML, CSS o JS completo. No importan FastAPI ni la base
+de datos. Todos los valores dinámicos se escapan con `html.escape`. Compatible con
+`Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'`
+(sin estilos ni scripts inline).
+"""
+
+from dataclasses import dataclass
+from html import escape
+
+from asistente.application.comentarios import RESPUESTAS_PERMITIDAS
+from asistente.application.respuestas import vistas
+from asistente.domain.comentarios import Disparador, resolver
+
+_TIPOS = ("cualquiera", "maestria", "diploma", "diplomado", "especializacion", "seminario")
+
+_ETIQUETAS_RESPUESTA = {
+    "ficha_programa": "Ficha de un programa (ficha_programa)",
+    "buscar_programas": "Búsqueda de programas (buscar_programas)",
+    "proximas_convocatorias": "Próximas convocatorias (proximas_convocatorias)",
+    "eventos": "Eventos y charlas (eventos)",
+    "preguntas_frecuentes": "Preguntas frecuentes (preguntas_frecuentes)",
+    "convenios": "Convenios y descuentos (convenios)",
+    "contacto": "Datos de contacto (contacto)",
+}
+
+_ETIQUETAS_ESTADO = {
+    "pending": "Pendiente",
+    "processing": "En proceso",
+    "prepared": "Preparado",
+    "sending": "Enviando",
+    "sent": "Enviado",
+    "done": "Completado",
+    "simulated": "Simulado",
+    "review": "En revisión",
+    "resolved": "Resuelto",
+    "rejected": "Rechazado",
+    "uncertain": "Incierto",
+    "ignored": "Ignorado",
+}
+
+
+@dataclass(frozen=True)
+class SesionVista:
+    usuario: str
+    rol: str          # "admin" | "editor"
+    csrf: str         # va en un <input type="hidden" name="csrf"> de CADA formulario POST
+
+
+def _esc(valor: object) -> str:
+    return escape(str(valor if valor is not None else ""), quote=True)
+
+
+def css() -> str:
+    """Hoja de estilos servida en `/admin/static/admin.css`."""
+    return """\
+:root {
+  color-scheme: light dark;
+  --bg: #f5f7fa;
+  --surface: #ffffff;
+  --surface-alt: #eef2f6;
+  --border: #d0d7de;
+  --text: #1b2430;
+  --text-muted: #52606d;
+  --primary: #163a5f;
+  --primary-hover: #0f2942;
+  --primary-contrast: #ffffff;
+  --accent: #1d5b96;
+  --ok-bg: #e6f4ea;
+  --ok-border: #1e7e34;
+  --ok-text: #0d5520;
+  --error-bg: #fce8e6;
+  --error-border: #c5221f;
+  --error-text: #8c1816;
+  --warn-bg: #fef7e0;
+  --warn-border: #b06000;
+  --warn-text: #5f370e;
+  --danger: #a61b1b;
+  --danger-hover: #7d1212;
+  --focus: #1d5b96;
+  --shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+  --radius: 6px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1720;
+    --surface: #18222f;
+    --surface-alt: #1f2d3d;
+    --border: #314256;
+    --text: #e6edf3;
+    --text-muted: #9fb0c2;
+    --primary: #4c8eda;
+    --primary-hover: #69a3e6;
+    --primary-contrast: #0b1219;
+    --accent: #6cb0ff;
+    --ok-bg: #132e1e;
+    --ok-border: #2ea043;
+    --ok-text: #7ee787;
+    --error-bg: #36181a;
+    --error-border: #f85149;
+    --error-text: #ffa198;
+    --warn-bg: #332711;
+    --warn-border: #d29922;
+    --warn-text: #f2cc60;
+    --danger: #e5534b;
+    --danger-hover: #f47067;
+    --focus: #6cb0ff;
+    --shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  }
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  background: var(--bg);
+  color: var(--text);
+}
+
+a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+a:hover {
+  text-decoration-thickness: 2px;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 8px;
+  background: var(--primary);
+  color: var(--primary-contrast);
+  padding: 8px 14px;
+  border-radius: var(--radius);
+  z-index: 1000;
+}
+
+.skip-link:focus {
+  left: 12px;
+}
+
+.encabezado {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+
+.encabezado-interior {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 12px 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.marca {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.marca-institucion {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.marca-titulo {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.navegacion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.nav-enlace {
+  display: inline-block;
+  padding: 6px 11px;
+  border-radius: var(--radius);
+  text-decoration: none;
+  color: var(--text);
+  font-weight: 500;
+  border: 1px solid transparent;
+}
+
+.nav-enlace:hover {
+  background: var(--surface-alt);
+}
+
+.nav-enlace-activo {
+  background: var(--primary);
+  color: var(--primary-contrast);
+}
+
+.nav-enlace-activo:hover {
+  background: var(--primary-hover);
+  color: var(--primary-contrast);
+}
+
+.barra-usuario {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.92rem;
+}
+
+.insignia-usuario {
+  color: var(--text-muted);
+}
+
+.insignia-rol {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.contenedor {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 20px 16px 48px;
+}
+
+.contenedor-angosto {
+  max-width: 440px;
+  margin: 48px auto;
+  padding: 0 16px;
+}
+
+h1 {
+  font-size: 1.5rem;
+  margin: 0 0 8px;
+}
+
+h2 {
+  font-size: 1.18rem;
+  margin: 0 0 10px;
+}
+
+h3 {
+  font-size: 1.02rem;
+  margin: 0 0 8px;
+}
+
+.subtitulo {
+  margin: 0 0 18px;
+  color: var(--text-muted);
+}
+
+.panel, fieldset {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px;
+  margin: 0 0 20px;
+  box-shadow: var(--shadow);
+}
+
+legend {
+  font-weight: 700;
+  padding: 0 6px;
+}
+
+.grilla-dos {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.alerta, .ok, .error, .aviso-info {
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  margin: 0 0 16px;
+  border-left: 4px solid transparent;
+  font-weight: 500;
+}
+
+.ok {
+  background: var(--ok-bg);
+  border-left-color: var(--ok-border);
+  color: var(--ok-text);
+}
+
+.error {
+  background: var(--error-bg);
+  border-left-color: var(--error-border);
+  color: var(--error-text);
+}
+
+.aviso-info {
+  background: var(--warn-bg);
+  border-left-color: var(--warn-border);
+  color: var(--warn-text);
+}
+
+label {
+  display: block;
+  font-weight: 600;
+  margin-top: 12px;
+  margin-bottom: 4px;
+}
+
+label:first-child {
+  margin-top: 0;
+}
+
+.ayuda-campo {
+  display: block;
+  font-weight: 400;
+  font-size: 0.86rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+input[type="text"],
+input[type="password"],
+input[type="search"],
+input:not([type]),
+select,
+textarea {
+  width: 100%;
+  max-width: 100%;
+  padding: 8px 10px;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+button, .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px;
+  font: inherit;
+  font-weight: 600;
+  border-radius: var(--radius);
+  border: 1px solid transparent;
+  background: var(--primary);
+  color: var(--primary-contrast);
+  cursor: pointer;
+  text-decoration: none;
+}
+
+button:hover, .btn:hover {
+  background: var(--primary-hover);
+}
+
+.btn-secundario {
+  background: var(--surface-alt);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.btn-secundario:hover {
+  background: var(--border);
+}
+
+.btn-peligro {
+  background: var(--danger);
+  color: #ffffff;
+}
+
+.btn-peligro:hover {
+  background: var(--danger-hover);
+}
+
+.btn-chico {
+  padding: 5px 10px;
+  font-size: 0.88rem;
+}
+
+.acciones-formulario {
+  margin-top: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.form-inline {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 4px 2px 0;
+}
+
+.input-inline {
+  width: auto;
+  min-width: 160px;
+  padding: 5px 8px;
+  font-size: 0.88rem;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.95rem;
+}
+
+th, td {
+  padding: 10px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+th {
+  font-weight: 700;
+  color: var(--text-muted);
+  background: var(--surface-alt);
+}
+
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9em;
+  background: var(--surface-alt);
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+
+.estado-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+
+.estado-activo {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+  border-color: var(--ok-border);
+}
+
+.estado-inactivo {
+  background: var(--error-bg);
+  color: var(--error-text);
+  border-color: var(--error-border);
+}
+
+.texto-suave {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.contenedor-autocompletado {
+  position: relative;
+}
+
+.sugerencias {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 4px 0;
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.sugerencia-item {
+  padding: 8px 12px;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sugerencia-item:hover,
+.sugerencia-item[aria-selected="true"] {
+  background: var(--surface-alt);
+}
+
+.caja-vista-previa {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  margin-top: 14px;
+  white-space: pre-wrap;
+}
+
+.burbuja-chat {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  margin-top: 8px;
+}
+
+@media (max-width: 720px) {
+  .encabezado-interior {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .tabla-responsiva thead {
+    display: none;
+  }
+
+  .tabla-responsiva,
+  .tabla-responsiva tbody,
+  .tabla-responsiva tr,
+  .tabla-responsiva td {
+    display: block;
+    width: 100%;
+  }
+
+  .tabla-responsiva tr {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 8px 10px;
+    margin-bottom: 12px;
+    background: var(--surface);
+  }
+
+  .tabla-responsiva td {
+    border-bottom: 1px solid var(--surface-alt);
+    padding: 6px 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    text-align: right;
+  }
+
+  .tabla-responsiva td:last-child {
+    border-bottom: none;
+  }
+
+  .tabla-responsiva td::before {
+    content: attr(data-label);
+    font-weight: 700;
+    color: var(--text-muted);
+    text-align: left;
+  }
+}
+"""
+
+
+def js() -> str:
+    """Script cliente servido en `/admin/static/admin.js`."""
+    return """\
+(function () {
+  "use strict";
+
+  document.addEventListener("submit", function (ev) {
+    var form = ev.target;
+    if (!form || form.tagName !== "FORM") {
+      return;
+    }
+    var boton = ev.submitter;
+    var mensaje = (boton && boton.getAttribute("data-confirmar")) || form.getAttribute("data-confirmar");
+    if (mensaje && !window.confirm(mensaje)) {
+      ev.preventDefault();
+    }
+  });
+
+  function inicializarPalabras() {
+    var form = document.getElementById("form-disparador");
+    if (!form) {
+      return;
+    }
+    var campoId = form.elements.namedItem("id");
+    var campoPalabras = form.elements.namedItem("palabras");
+    var campoRespuesta = form.elements.namedItem("respuesta");
+    var campoObjetivo = form.elements.namedItem("objetivo");
+    var campoTipo = form.elements.namedItem("tipo");
+    var campoPublicacion = form.elements.namedItem("publicacion");
+    var datalist = document.getElementById("sugerencias-programas");
+    var lista = document.getElementById("lista-sugerencias-programas");
+    var previaPrivado = document.getElementById("previa-mensaje-privado");
+    var previaCondicion = document.getElementById("previa-condicion");
+    var contenedorPrevia = document.getElementById("vista-previa-comentario");
+
+    var descripciones = {
+      ficha_programa: "Ficha completa del programa con fechas, modalidad y estado de preinscripción.",
+      buscar_programas: "Listado de propuestas que coinciden con la búsqueda para elegir una opción.",
+      proximas_convocatorias: "Propuestas académicas con inscripción abierta o próxima a abrir.",
+      eventos: "Próximos eventos y actividades abiertas de FLACSO Uruguay.",
+      preguntas_frecuentes: "Respuesta oficial publicada en Preguntas Frecuentes del sitio.",
+      convenios: "Información sobre convenios e instituciones con beneficios vigentes.",
+      contacto: "Correo y canales de contacto del programa o de Inscripciones."
+    };
+
+    function actualizarVistaPrevia() {
+      if (!contenedorPrevia || !previaPrivado || !previaCondicion) {
+        return;
+      }
+      var apertura = contenedorPrevia.getAttribute("data-apertura") || "";
+      var palabras = campoPalabras ? campoPalabras.value.trim() : "";
+      var respuesta = campoRespuesta ? campoRespuesta.value : "ficha_programa";
+      var objetivo = campoObjetivo ? campoObjetivo.value.trim() : "";
+      var tipo = campoTipo ? campoTipo.value : "cualquiera";
+      var publicacion = campoPublicacion ? campoPublicacion.value.trim() : "";
+
+      var ambito = publicacion ? ("la publicación " + publicacion) : "cualquier publicación";
+      if (palabras) {
+        previaCondicion.textContent = "Cuando comenten «" + palabras + "» en " + ambito + ":";
+      } else if (publicacion) {
+        previaCondicion.textContent = "Cuando hagan un pedido genérico («info», «costos», «inscripción») en la publicación " + publicacion + ":";
+      } else {
+        previaCondicion.textContent = "Indicá al menos una palabra clave o el ID de una publicación para activar la regla.";
+      }
+
+      var detalle = descripciones[respuesta] || ("Respuesta del catálogo: " + respuesta);
+      var parametros = [];
+      if (objetivo && respuesta !== "proximas_convocatorias") {
+        parametros.push("«" + objetivo + "»");
+      }
+      if (tipo && tipo !== "cualquiera") {
+        parametros.push("tipo: " + tipo);
+      }
+      var sufijo = parametros.length ? (" (" + parametros.join(", ") + ")") : "";
+      previaPrivado.textContent = apertura + "\\n\\n[" + detalle + sufijo + "]";
+    }
+
+    ["input", "change"].forEach(function (evento) {
+      form.addEventListener(evento, actualizarVistaPrevia);
+    });
+    actualizarVistaPrevia();
+
+    var botonesCargar = document.querySelectorAll("[data-cargar-disparador]");
+    botonesCargar.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        if (campoId) campoId.value = btn.getAttribute("data-id") || "";
+        if (campoPalabras) campoPalabras.value = btn.getAttribute("data-palabras") || "";
+        if (campoRespuesta) campoRespuesta.value = btn.getAttribute("data-respuesta") || "ficha_programa";
+        if (campoObjetivo) campoObjetivo.value = btn.getAttribute("data-objetivo") || "";
+        if (campoTipo) campoTipo.value = btn.getAttribute("data-tipo") || "cualquiera";
+        if (campoPublicacion) campoPublicacion.value = btn.getAttribute("data-publicacion") || "";
+        actualizarVistaPrevia();
+        if (campoId) campoId.focus();
+      });
+    });
+
+    if (!campoObjetivo) {
+      return;
+    }
+
+    var temporizador = null;
+    var ultimoPedido = 0;
+
+    function cerrarSugerencias() {
+      if (lista) {
+        lista.hidden = true;
+        lista.innerHTML = "";
+      }
+    }
+
+    function elegirPrograma(item) {
+      campoObjetivo.value = item.nombre || "";
+      if (campoTipo && item.tipo) {
+        var opciones = Array.prototype.slice.call(campoTipo.options);
+        var coincide = opciones.some(function (opt) { return opt.value === item.tipo; });
+        if (coincide) {
+          campoTipo.value = item.tipo;
+        }
+      }
+      cerrarSugerencias();
+      actualizarVistaPrevia();
+    }
+
+    campoObjetivo.addEventListener("input", function () {
+      var q = campoObjetivo.value.trim();
+      if (temporizador) {
+        window.clearTimeout(temporizador);
+      }
+      if (q.length < 2) {
+        cerrarSugerencias();
+        return;
+      }
+      temporizador = window.setTimeout(function () {
+        var pedidoActual = ++ultimoPedido;
+        fetch("/admin/api/programas?q=" + encodeURIComponent(q), {
+          headers: { "Accept": "application/json" },
+          credentials: "same-origin"
+        })
+          .then(function (r) { return r.ok ? r.json() : []; })
+          .then(function (items) {
+            if (pedidoActual !== ultimoPedido || !Array.isArray(items)) {
+              return;
+            }
+            if (datalist) {
+              datalist.innerHTML = "";
+              items.slice(0, 8).forEach(function (it) {
+                if (it && it.nombre) {
+                  var opt = document.createElement("option");
+                  opt.value = it.nombre;
+                  datalist.appendChild(opt);
+                }
+              });
+            }
+            if (!lista) {
+              return;
+            }
+            lista.innerHTML = "";
+            var mostrados = items.slice(0, 8);
+            if (!mostrados.length) {
+              lista.hidden = true;
+              return;
+            }
+            mostrados.forEach(function (it) {
+              if (!it || !it.nombre) {
+                return;
+              }
+              var li = document.createElement("li");
+              li.className = "sugerencia-item";
+              li.setAttribute("role", "option");
+              var spanNombre = document.createElement("span");
+              spanNombre.textContent = it.nombre;
+              var spanTipo = document.createElement("small");
+              spanTipo.className = "texto-suave";
+              spanTipo.textContent = it.tipo || "";
+              li.appendChild(spanNombre);
+              li.appendChild(spanTipo);
+              li.addEventListener("mousedown", function (ev) {
+                ev.preventDefault();
+                elegirPrograma(it);
+              });
+              lista.appendChild(li);
+            });
+            lista.hidden = false;
+          })
+          .catch(function () {
+            cerrarSugerencias();
+          });
+      }, 180);
+    });
+
+    campoObjetivo.addEventListener("blur", function () {
+      window.setTimeout(cerrarSugerencias, 150);
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", inicializarPalabras);
+  } else {
+    inicializarPalabras();
+  }
+})();
+"""
+
+
+def _alertas(aviso: str = "", error: str = "") -> str:
+    partes: list[str] = []
+    if aviso:
+        partes.append(f'<p class="alerta ok" role="status">{_esc(aviso)}</p>')
+    if error:
+        partes.append(f'<p class="alerta error" role="alert">{_esc(error)}</p>')
+    return "".join(partes)
+
+
+def _documento(titulo: str, cuerpo: str) -> str:
+    return (
+        "<!doctype html>"
+        '<html lang="es">'
+        "<head>"
+        '<meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="robots" content="noindex">'
+        f"<title>{_esc(titulo)} — FLACSO Uruguay</title>"
+        '<link rel="stylesheet" href="/admin/static/admin.css">'
+        '<script src="/admin/static/admin.js" defer></script>'
+        "</head>"
+        f"<body>{cuerpo}</body>"
+        "</html>"
+    )
+
+
+def _marco(
+    sesion: SesionVista,
+    seccion_activa: str,
+    titulo: str,
+    contenido: str,
+    aviso: str = "",
+    error: str = "",
+) -> str:
+    items_nav = [
+        ("palabras", "/admin/palabras", "Palabras clave"),
+        ("estado", "/admin/estado", "Estado"),
+        ("configuracion", "/admin/configuracion", "Configuración"),
+    ]
+    if sesion.rol == "admin":
+        items_nav.append(("usuarios", "/admin/usuarios", "Usuarios"))
+
+    enlaces_nav = []
+    for clave, ruta, etiqueta in items_nav:
+        clase = "nav-enlace nav-enlace-activo" if clave == seccion_activa else "nav-enlace"
+        aria = ' aria-current="page"' if clave == seccion_activa else ""
+        enlaces_nav.append(f'<a href="{ruta}" class="{clase}"{aria}>{_esc(etiqueta)}</a>')
+
+    clase_clave = "nav-enlace nav-enlace-activo" if seccion_activa == "clave" else "nav-enlace"
+    aria_clave = ' aria-current="page"' if seccion_activa == "clave" else ""
+
+    cuerpo = (
+        '<a class="skip-link" href="#contenido-principal">Saltar al contenido</a>'
+        '<header class="encabezado">'
+        '<div class="encabezado-interior">'
+        '<div class="marca">'
+        '<span class="marca-institucion">FLACSO Uruguay</span>'
+        '<a href="/admin/palabras" class="marca-titulo">Panel del Asistente IA</a>'
+        "</div>"
+        '<nav class="navegacion" aria-label="Navegación principal">'
+        + " ".join(enlaces_nav)
+        + "</nav>"
+        '<div class="barra-usuario">'
+        f'<span class="insignia-usuario">Conectado como <strong>{_esc(sesion.usuario)}</strong></span>'
+        f'<span class="insignia-rol">{_esc(sesion.rol)}</span>'
+        f'<a href="/admin/clave" class="{clase_clave}"{aria_clave}>Cambiar clave</a>'
+        '<form method="post" action="/admin/salir" class="form-inline">'
+        f'<input type="hidden" name="csrf" value="{_esc(sesion.csrf)}">'
+        '<button type="submit" class="btn-secundario btn-chico">Salir</button>'
+        "</form>"
+        "</div>"
+        "</div>"
+        "</header>"
+        '<main id="contenido-principal" class="contenedor">'
+        f"<h1>{_esc(titulo)}</h1>"
+        + _alertas(aviso=aviso, error=error)
+        + contenido
+        + "</main>"
+    )
+    return _documento(titulo, cuerpo)
+
+
+def vista_login(error: str = "", aviso: str = "") -> str:
+    """Pantalla de ingreso con usuario y contraseña."""
+    cuerpo = (
+        '<main id="contenido-principal" class="contenedor-angosto">'
+        '<section class="panel">'
+        '<div class="marca">'
+        '<span class="marca-institucion">FLACSO Uruguay</span>'
+        "<h1>Administración del Asistente IA</h1>"
+        "</div>"
+        '<p class="subtitulo">Ingresá con tu usuario y contraseña para gestionar el asistente.</p>'
+        + _alertas(aviso=aviso, error=error)
+        + '<form method="post" action="/admin/entrar">'
+        '<label for="login-usuario">Usuario'
+        '<input id="login-usuario" type="text" name="usuario" autocomplete="username" required autofocus>'
+        "</label>"
+        '<label for="login-clave">Contraseña'
+        '<input id="login-clave" type="password" name="clave" autocomplete="current-password" required>'
+        "</label>"
+        '<div class="acciones-formulario">'
+        '<button type="submit">Entrar</button>'
+        "</div>"
+        "</form>"
+        "</section>"
+        "</main>"
+    )
+    return _documento("Ingresar al panel", cuerpo)
+
+
+def _objetivo_y_tipo(d: Disparador) -> tuple[str, str]:
+    parametros = d.parametros or {}
+    objetivo = (
+        parametros.get("programa")
+        or parametros.get("consulta")
+        or parametros.get("institucion")
+        or ""
+    )
+    tipo = parametros.get("tipo", "cualquiera") or "cualquiera"
+    return str(objetivo), str(tipo)
+
+
+def _fila_disparador(d: Disparador, csrf: str) -> str:
+    destino = ", ".join(f"{k}: {v}" for k, v in d.parametros.items()) or "—"
+    palabras_txt = ", ".join(d.palabras)
+    objetivo, tipo = _objetivo_y_tipo(d)
+    confirmacion_quitar = f"¿Seguro que querés quitar la palabra clave «{d.id}»?"
+    estado_txt = "Sí" if d.activo else "No"
+    estado_clase = "estado-tag estado-activo" if d.activo else "estado-tag estado-inactivo"
+
+    return (
+        "<tr>"
+        f'<td data-label="Id"><code>{_esc(d.id)}</code></td>'
+        f'<td data-label="Palabras">{_esc(palabras_txt or "(por defecto)")}</td>'
+        f'<td data-label="Responde"><strong>{_esc(d.respuesta)}</strong><br><small class="texto-suave">{_esc(destino)}</small></td>'
+        f'<td data-label="Publicación">{_esc(d.publicacion or "todas")}</td>'
+        f'<td data-label="Activa"><span class="{estado_clase}">{estado_txt}</span></td>'
+        '<td data-label="Acciones">'
+        '<button type="button" class="btn-secundario btn-chico" '
+        f'data-cargar-disparador="1" data-id="{_esc(d.id)}" data-palabras="{_esc(palabras_txt)}" '
+        f'data-respuesta="{_esc(d.respuesta)}" data-objetivo="{_esc(objetivo)}" '
+        f'data-tipo="{_esc(tipo)}" data-publicacion="{_esc(d.publicacion)}">'
+        "Editar</button> "
+        '<form method="post" action="/admin/palabras/alternar" class="form-inline">'
+        f'<input type="hidden" name="csrf" value="{_esc(csrf)}">'
+        f'<input type="hidden" name="id" value="{_esc(d.id)}">'
+        f'<button type="submit" class="btn-secundario btn-chico">{"Desactivar" if d.activo else "Activar"}</button>'
+        "</form>"
+        f'<form method="post" action="/admin/palabras/quitar" class="form-inline" data-confirmar="{_esc(confirmacion_quitar)}">'
+        f'<input type="hidden" name="csrf" value="{_esc(csrf)}">'
+        f'<input type="hidden" name="id" value="{_esc(d.id)}">'
+        f'<button type="submit" class="btn-peligro btn-chico" data-confirmar="{_esc(confirmacion_quitar)}">Quitar</button>'
+        "</form>"
+        "</td>"
+        "</tr>"
+    )
+
+
+def vista_palabras(
+    sesion: SesionVista,
+    disparadores: list[Disparador],
+    probar: str = "",
+    publicacion: str = "",
+    resultado: str = "",
+    aviso: str = "",
+    error: str = "",
+) -> str:
+    """Pantalla de gestión de palabras clave de comentarios públicos."""
+    filas = "".join(_fila_disparador(d, sesion.csrf) for d in disparadores)
+    if not filas:
+        filas = '<tr><td colspan="6" data-label="Estado">Todavía no hay palabras clave configuradas.</td></tr>'
+
+    opciones_respuesta = "".join(
+        f'<option value="{_esc(r)}">{_esc(_ETIQUETAS_RESPUESTA.get(r, r))}</option>'
+        for r in RESPUESTAS_PERMITIDAS
+    )
+    opciones_tipo = "".join(f'<option value="{_esc(t)}">{_esc(t)}</option>' for t in _TIPOS)
+
+    texto_resultado = resultado
+    if not texto_resultado and probar.strip():
+        decision = resolver(probar, publicacion, disparadores)
+        texto_resultado = decision.accion + (
+            f" → {decision.disparador.id}" if decision.disparador else ""
+        )
+
+    bloque_resultado = (
+        f'<div class="caja-vista-previa" role="status"><strong>Resultado:</strong> {_esc(texto_resultado)}</div>'
+        if texto_resultado
+        else ""
+    )
+
+    contenido = (
+        '<p class="subtitulo">'
+        "Definí qué palabras comentadas en publicaciones de Instagram abren una respuesta automática por mensaje privado."
+        "</p>"
+        '<section class="panel">'
+        "<h2>Palabras clave configuradas</h2>"
+        '<table class="tabla-responsiva">'
+        "<thead><tr>"
+        "<th>Id</th><th>Palabras</th><th>Responde</th><th>Publicación</th><th>Activa</th><th>Acciones</th>"
+        "</tr></thead>"
+        f"<tbody>{filas}</tbody>"
+        "</table>"
+        "</section>"
+        '<div class="grilla-dos">'
+        '<fieldset>'
+        "<legend>Agregar o reemplazar palabra clave</legend>"
+        '<form id="form-disparador" method="post" action="/admin/palabras/guardar">'
+        f'<input type="hidden" name="csrf" value="{_esc(sesion.csrf)}">'
+        '<label for="campo-id">Identificador'
+        '<span class="ayuda-campo">Solo minúsculas, números, guion o guion bajo (p. ej. <code>maestria-genero</code>).</span>'
+        '<input id="campo-id" type="text" name="id" required maxlength="64" pattern="[a-z0-9_-]+">'
+        "</label>"
+        '<label for="campo-palabras">Palabras clave'
+        '<span class="ayuda-campo">Separadas por coma. Dejalo vacío solo si asignás un programa por defecto a una publicación específica.</span>'
+        '<input id="campo-palabras" type="text" name="palabras">'
+        "</label>"
+        '<label for="campo-respuesta">Respuesta del catálogo'
+        f'<select id="campo-respuesta" name="respuesta">{opciones_respuesta}</select>'
+        "</label>"
+        '<label for="campo-objetivo">Programa o tema'
+        '<span class="ayuda-campo">Escribí al menos 2 letras para autocompletar con el catálogo de WordPress.</span>'
+        '<div class="contenedor-autocompletado">'
+        '<input id="campo-objetivo" type="text" name="objetivo" list="sugerencias-programas" autocomplete="off">'
+        '<datalist id="sugerencias-programas"></datalist>'
+        '<ul id="lista-sugerencias-programas" class="sugerencias" role="listbox" hidden></ul>'
+        "</div>"
+        "</label>"
+        '<label for="campo-tipo">Tipo de propuesta'
+        f'<select id="campo-tipo" name="tipo">{opciones_tipo}</select>'
+        "</label>"
+        '<label for="campo-publicacion">ID de la publicación (opcional)'
+        '<span class="ayuda-campo">Vacío = vale para todas las publicaciones.</span>'
+        '<input id="campo-publicacion" type="text" name="publicacion">'
+        "</label>"
+        '<div class="acciones-formulario">'
+        '<button type="submit">Guardar</button>'
+        "</div>"
+        "</form>"
+        "</fieldset>"
+        "<div>"
+        '<section class="panel" id="vista-previa-comentario" '
+        f'data-apertura="{_esc(vistas.TEXTO_COMENTARIO_APERTURA)}" '
+        f'data-aclarar="{_esc(vistas.TEXTO_COMENTARIO_ACLARAR)}" '
+        f'data-publico="{_esc(vistas.TEXTO_COMENTARIO_PUBLICO)}">'
+        "<h2>Vista previa de la respuesta</h2>"
+        '<p id="previa-condicion" class="texto-suave">'
+        "Al coincidir el comentario de la persona, el asistente envía el siguiente encabezado junto con los datos reales de WordPress:"
+        "</p>"
+        "<h3>Respuesta pública en el comentario</h3>"
+        f'<div class="burbuja-chat">{_esc(vistas.TEXTO_COMENTARIO_PUBLICO)}</div>'
+        "<h3>Mensaje privado (DM) que recibe la persona</h3>"
+        '<div id="previa-mensaje-privado" class="caja-vista-previa">'
+        f"{_esc(vistas.TEXTO_COMENTARIO_APERTURA)}\n\n[Se completa con la respuesta seleccionada y datos vigentes del sitio de FLACSO Uruguay]"
+        "</div>"
+        "</section>"
+        "<fieldset>"
+        "<legend>Probar un comentario (no envía nada)</legend>"
+        '<form method="get" action="/admin/palabras">'
+        '<label for="probar-comentario">Comentario de prueba'
+        f'<input id="probar-comentario" type="text" name="probar" value="{_esc(probar)}">'
+        "</label>"
+        '<label for="probar-publicacion">ID de la publicación (opcional)'
+        f'<input id="probar-publicacion" type="text" name="publicacion" value="{_esc(publicacion)}">'
+        "</label>"
+        '<div class="acciones-formulario">'
+        '<button type="submit" class="btn-secundario">Probar</button>'
+        "</div>"
+        "</form>"
+        f"{bloque_resultado}"
+        "</fieldset>"
+        "</div>"
+        "</div>"
+    )
+    return _marco(sesion, "palabras", "Palabras clave de comentarios", contenido, aviso=aviso, error=error)
+
+
+def _tabla_recuentos(recuentos: dict[str, int], vacio: str) -> str:
+    if not recuentos:
+        return f'<p class="texto-suave">{_esc(vacio)}</p>'
+    filas = []
+    for estado, cantidad in sorted(recuentos.items()):
+        etiqueta = _ETIQUETAS_ESTADO.get(estado, estado)
+        filas.append(
+            "<tr>"
+            f'<td data-label="Estado">{_esc(etiqueta)} <code>{_esc(estado)}</code></td>'
+            f'<td data-label="Cantidad"><strong>{_esc(cantidad)}</strong></td>'
+            "</tr>"
+        )
+    return (
+        '<table class="tabla-responsiva">'
+        "<thead><tr><th>Estado</th><th>Cantidad</th></tr></thead>"
+        f"<tbody>{''.join(filas)}</tbody>"
+        "</table>"
+    )
+
+
+def _clave_de_revision(item: dict) -> str:
+    return str(
+        item.get("clave_evento")
+        or item.get("event_key")
+        or item.get("comentario_id")
+        or item.get("id")
+        or ""
+    )
+
+
+def _filas_revisiones(
+    sesion: SesionVista,
+    items: list[dict],
+    tipo: str,
+    etiqueta_tipo: str,
+) -> list[str]:
+    filas: list[str] = []
+    es_admin = sesion.rol == "admin"
+    for item in items:
+        clave = _clave_de_revision(item)
+        codigo = str(item.get("codigo") or "—")
+        confirmacion = (
+            f"¿Cerrar la revisión de «{clave}»? "
+            "Se marcará como resuelto sin reintentar envíos ni registros."
+        )
+        if es_admin:
+            accion = (
+                f'<form method="post" action="/admin/estado/cerrar" class="form-inline" data-confirmar="{_esc(confirmacion)}">'
+                f'<input type="hidden" name="csrf" value="{_esc(sesion.csrf)}">'
+                f'<input type="hidden" name="clave_evento" value="{_esc(clave)}">'
+                f'<input type="hidden" name="tipo" value="{_esc(tipo)}">'
+                f'<button type="submit" class="btn-secundario btn-chico" data-confirmar="{_esc(confirmacion)}">Cerrar revisión</button>'
+                "</form>"
+            )
+        else:
+            accion = '<span class="texto-suave">Solo admin</span>'
+        filas.append(
+            "<tr>"
+            f'<td data-label="Tipo">{_esc(etiqueta_tipo)} (<code>{_esc(tipo)}</code>)</td>'
+            f'<td data-label="Clave del evento"><code>{_esc(clave)}</code></td>'
+            f'<td data-label="Código técnico"><code>{_esc(codigo)}</code></td>'
+            f'<td data-label="Acción">{accion}</td>'
+            "</tr>"
+        )
+    return filas
+
+
+def vista_estado(
+    sesion: SesionVista,
+    comentarios: dict[str, int],
+    mensajes: dict[str, int],
+    revisiones_comentarios: list[dict],
+    revisiones_mensajes: list[dict],
+    aviso: str = "",
+    error: str = "",
+) -> str:
+    """Pantalla operativa con recuentos por bandeja y elementos en revisión."""
+    filas_rev = (
+        _filas_revisiones(sesion, revisiones_mensajes, "mensaje", "Mensaje privado")
+        + _filas_revisiones(sesion, revisiones_comentarios, "comentario", "Comentario")
+    )
+    cuerpo_revisiones = (
+        "".join(filas_rev)
+        if filas_rev
+        else '<tr><td colspan="4" data-label="Estado">No hay elementos pendientes de revisión.</td></tr>'
+    )
+
+    contenido = (
+        '<p class="subtitulo">'
+        "Resumen operativo de las bandejas de mensajes privados y comentarios públicos (sin datos personales ni textos privados)."
+        "</p>"
+        '<div class="grilla-dos">'
+        '<section class="panel">'
+        "<h2>Mensajes privados</h2>"
+        + _tabla_recuentos(mensajes, "No hay mensajes registrados en la bandeja.")
+        + "</section>"
+        '<section class="panel">'
+        "<h2>Comentarios públicos</h2>"
+        + _tabla_recuentos(comentarios, "No hay comentarios registrados en la bandeja.")
+        + "</section>"
+        "</div>"
+        '<section class="panel">'
+        "<h2>Elementos en revisión</h2>"
+        '<p class="aviso-info">'
+        "Cerrar una revisión solo marca el caso como resuelto por operación (<code>operator_resolved</code>) para retirarlo de la lista: <strong>no reintenta nada ni vuelve a enviar mensajes</strong>."
+        "</p>"
+        '<table class="tabla-responsiva">'
+        "<thead><tr>"
+        "<th>Origen</th><th>Clave del evento</th><th>Código técnico</th><th>Acción</th>"
+        "</tr></thead>"
+        f"<tbody>{cuerpo_revisiones}</tbody>"
+        "</table>"
+        "</section>"
+    )
+    return _marco(sesion, "estado", "Estado operativo", contenido, aviso=aviso, error=error)
+
+
+def vista_configuracion(
+    sesion: SesionVista,
+    filas: list[tuple[str, str, str]],
+    aviso: str = "",
+    error: str = "",
+) -> str:
+    """Pantalla de configuración en modo de solo lectura."""
+    cuerpo_filas = []
+    for variable, valor, nota in filas:
+        cuerpo_filas.append(
+            "<tr>"
+            f'<td data-label="Variable"><code>{_esc(variable)}</code></td>'
+            f'<td data-label="Valor / Estado"><strong>{_esc(valor)}</strong></td>'
+            f'<td data-label="Detalle">{_esc(nota)}</td>'
+            "</tr>"
+        )
+    if not cuerpo_filas:
+        cuerpo_filas.append(
+            '<tr><td colspan="3" data-label="Estado">No hay variables para mostrar.</td></tr>'
+        )
+
+    contenido = (
+        '<p class="aviso-info">'
+        "Esta pantalla es de <strong>solo lectura</strong> y nunca expone claves ni tokens secretos. "
+        "Los cambios en la configuración de Gemini se realizan únicamente por SSH con la herramienta "
+        "<code>asistente-config</code> (<code>set</code>, <code>show</code> y <code>apply</code>)."
+        "</p>"
+        '<section class="panel">'
+        "<h2>Variables del entorno</h2>"
+        '<table class="tabla-responsiva">'
+        "<thead><tr><th>Variable</th><th>Valor / Estado</th><th>Nota</th></tr></thead>"
+        f"<tbody>{''.join(cuerpo_filas)}</tbody>"
+        "</table>"
+        "</section>"
+    )
+    return _marco(sesion, "configuracion", "Configuración del servicio", contenido, aviso=aviso, error=error)
+
+
+def vista_usuarios(
+    sesion: SesionVista,
+    usuarios: list[dict],
+    aviso: str = "",
+    error: str = "",
+) -> str:
+    """Pantalla de administración de cuentas de usuario (solo rol admin)."""
+    filas = []
+    for u in usuarios:
+        nombre = str(u.get("usuario", ""))
+        rol = str(u.get("rol", "editor"))
+        activo = bool(u.get("activo", False))
+        ultimo = str(u.get("ultimo_ingreso") or "Nunca")
+        etiqueta_activo = "Activo" if activo else "Inactivo"
+        clase_activo = "estado-tag estado-activo" if activo else "estado-tag estado-inactivo"
+
+        confirmar_baja = f"¿Seguro que querés desactivar al usuario «{nombre}»?"
+        confirmar_clave = f"¿Seguro que querés reiniciar la contraseña de «{nombre}»?"
+
+        form_desactivar = (
+            f'<form method="post" action="/admin/usuarios/desactivar" class="form-inline" data-confirmar="{_esc(confirmar_baja)}">'
+            f'<input type="hidden" name="csrf" value="{_esc(sesion.csrf)}">'
+            f'<input type="hidden" name="usuario" value="{_esc(nombre)}">'
+            f'<button type="submit" class="btn-peligro btn-chico" data-confirmar="{_esc(confirmar_baja)}">Desactivar</button>'
+            "</form>"
+            if activo
+            else '<span class="texto-suave">Desactivado</span>'
+        )
+
+        form_reiniciar = (
+            f'<form method="post" action="/admin/usuarios/reiniciar" class="form-inline" data-confirmar="{_esc(confirmar_clave)}">'
+            f'<input type="hidden" name="csrf" value="{_esc(sesion.csrf)}">'
+            f'<input type="hidden" name="usuario" value="{_esc(nombre)}">'
+            '<input type="password" name="clave" class="input-inline" '
+            f'placeholder="Nueva clave (mín. 12)" aria-label="Nueva clave para {_esc(nombre)}" '
+            'required minlength="12" autocomplete="new-password">'
+            f'<button type="submit" class="btn-secundario btn-chico" data-confirmar="{_esc(confirmar_clave)}">Reiniciar clave</button>'
+            "</form>"
+        )
+
+        filas.append(
+            "<tr>"
+            f'<td data-label="Usuario"><strong>{_esc(nombre)}</strong></td>'
+            f'<td data-label="Rol"><span class="insignia-rol">{_esc(rol)}</span></td>'
+            f'<td data-label="Activo"><span class="{clase_activo}">{etiqueta_activo}</span></td>'
+            f'<td data-label="Último ingreso">{_esc(ultimo)}</td>'
+            f'<td data-label="Acciones">{form_desactivar} {form_reiniciar}</td>'
+            "</tr>"
+        )
+
+    if not filas:
+        filas.append('<tr><td colspan="5" data-label="Estado">No hay usuarios registrados.</td></tr>')
+
+    contenido = (
+        '<p class="subtitulo">'
+        "Administrá quiénes pueden ingresar al panel. El rol <code>editor</code> gestiona palabras clave y consulta el estado; el rol <code>admin</code> además cierra revisiones y administra usuarios."
+        "</p>"
+        '<section class="panel">'
+        "<h2>Usuarios registrados</h2>"
+        '<table class="tabla-responsiva">'
+        "<thead><tr>"
+        "<th>Usuario</th><th>Rol</th><th>Estado</th><th>Último ingreso</th><th>Acciones</th>"
+        "</tr></thead>"
+        f"<tbody>{''.join(filas)}</tbody>"
+        "</table>"
+        "</section>"
+        "<fieldset>"
+        "<legend>Crear nuevo usuario</legend>"
+        '<form method="post" action="/admin/usuarios/crear">'
+        f'<input type="hidden" name="csrf" value="{_esc(sesion.csrf)}">'
+        '<label for="nuevo-usuario">Nombre de usuario'
+        '<input id="nuevo-usuario" type="text" name="usuario" required maxlength="64" autocomplete="off">'
+        "</label>"
+        '<label for="nuevo-rol">Rol'
+        '<select id="nuevo-rol" name="rol">'
+        '<option value="editor">editor</option>'
+        '<option value="admin">admin</option>'
+        "</select>"
+        "</label>"
+        '<label for="nueva-clave-usuario">Contraseña inicial (mínimo 12 caracteres)'
+        '<input id="nueva-clave-usuario" type="password" name="clave" required minlength="12" autocomplete="new-password">'
+        "</label>"
+        '<div class="acciones-formulario">'
+        '<button type="submit">Crear usuario</button>'
+        "</div>"
+        "</form>"
+        "</fieldset>"
+    )
+    return _marco(sesion, "usuarios", "Usuarios del panel", contenido, aviso=aviso, error=error)
+
+
+def vista_cambiar_clave(
+    sesion: SesionVista,
+    error: str = "",
+    aviso: str = "",
+) -> str:
+    """Pantalla para cambiar la contraseña del usuario conectado."""
+    contenido = (
+        '<p class="subtitulo">'
+        "Elegí una contraseña nueva de al menos 12 caracteres."
+        "</p>"
+        "<fieldset>"
+        "<legend>Cambiar contraseña</legend>"
+        '<form method="post" action="/admin/clave">'
+        f'<input type="hidden" name="csrf" value="{_esc(sesion.csrf)}">'
+        '<label for="clave-actual">Contraseña actual'
+        '<input id="clave-actual" type="password" name="actual" required autocomplete="current-password">'
+        "</label>"
+        '<label for="clave-nueva">Nueva contraseña (mínimo 12 caracteres)'
+        '<input id="clave-nueva" type="password" name="nueva" required minlength="12" autocomplete="new-password">'
+        "</label>"
+        '<label for="clave-repetir">Repetir nueva contraseña'
+        '<input id="clave-repetir" type="password" name="repetir" required minlength="12" autocomplete="new-password">'
+        "</label>"
+        '<div class="acciones-formulario">'
+        '<button type="submit">Guardar nueva contraseña</button>'
+        "</div>"
+        "</form>"
+        "</fieldset>"
+    )
+    return _marco(sesion, "clave", "Cambiar clave", contenido, aviso=aviso, error=error)

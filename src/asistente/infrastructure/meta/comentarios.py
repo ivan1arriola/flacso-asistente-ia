@@ -243,6 +243,24 @@ class ComentarioStore:
                 select(comentarios.c.status, func.count()).group_by(comentarios.c.status)
             )).all())
 
+    async def revisiones(self) -> list[dict]:
+        """Códigos e identificadores técnicos sin exponer el texto del comentario."""
+        await self.inicializar()
+        async with self._engine.connect() as conn:
+            rows = await conn.execute(select(comentarios.c.comentario_id, comentarios.c.codigo).where(
+                comentarios.c.status == "review"
+            ).order_by(comentarios.c.orden).limit(100))
+            return [dict(r) for r in rows.mappings()]
+
+    async def cerrar_revision(self, key: str) -> bool:
+        """Marca la revisión como resuelta; no reintenta mensajes ni comentarios."""
+        await self.inicializar()
+        async with self._lock, self._engine.begin() as conn:
+            result = await conn.execute(comentarios.update().where(
+                comentarios.c.comentario_id == key, comentarios.c.status == "review"
+            ).values(status="resolved", codigo="operator_resolved"))
+            return result.rowcount == 1
+
     async def close(self) -> None:
         await self._engine.dispose()
 

@@ -37,10 +37,28 @@ def create_app(settings: Settings | None = None, runtime: MetaRuntime | None = N
             propio = getattr(app.state, 'admin_disparadores', None)
             if propio is not None:
                 await propio.close()
+            for nombre in ('admin_usuarios', 'admin_eventos', 'admin_comentarios'):
+                propio = getattr(app.state, nombre, None)
+                if propio is not None:
+                    await propio.close()
+            wp_admin = getattr(app.state, 'admin_wordpress_api', None)
+            if wp_admin is not None:
+                await wp_admin.close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.runtime = runtime
     app.include_router(crear_router(settings))
+
+    @app.middleware('http')
+    async def encabezados_admin(request, call_next):
+        respuesta = await call_next(request)
+        if request.url.path.startswith('/admin'):
+            respuesta.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'"
+            respuesta.headers['X-Content-Type-Options'] = 'nosniff'
+            respuesta.headers['Referrer-Policy'] = 'no-referrer'
+            if not request.url.path.startswith('/admin/static/'):
+                respuesta.headers['Cache-Control'] = 'no-store'
+        return respuesta
 
     @app.get('/')
     async def index():
