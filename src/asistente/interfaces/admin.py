@@ -1,7 +1,7 @@
 """Panel para administrar las palabras clave de los comentarios.
 
-HTML en el servidor, sin dependencias nuevas. Sin `ADMIN_TOKEN` (mínimo 32 caracteres) o sin comentarios
-habilitados, todas las rutas responden 404. Entrada con el token, cookie firmada HttpOnly/SameSite y CSRF.
+HTML en el servidor, sin dependencias nuevas. Sin `ADMIN_TOKEN` (mínimo 32 caracteres) o sin base
+persistente, todas las rutas responden 404. No depende de que Instagram esté activo. Entrada con el token, cookie firmada HttpOnly/SameSite y CSRF.
 """
 
 import asyncio
@@ -18,6 +18,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from asistente.application.comentarios import RESPUESTAS_PERMITIDAS, validar_disparador
 from asistente.config import Settings
 from asistente.domain.comentarios import Disparador, resolver
+from asistente.infrastructure.meta.comentarios import DisparadorStore
 
 COOKIE = "admin_sesion"
 DURACION = 8 * 3600
@@ -62,11 +63,19 @@ def crear_router(settings: Settings) -> APIRouter:
     router = APIRouter()
     token = settings.admin_token.get_secret_value()
 
-    def disponible(request: Request):
-        activo = getattr(request.app.state, "runtime", None)
-        if len(token) < 32 or activo is None or activo.disparadores is None:
+    def disponible(request: Request) -> DisparadorStore:
+        """El almacén de la integración Meta si existe; si no, uno propio sobre la misma base."""
+        if len(token) < 32:
             raise HTTPException(404)
-        return activo.disparadores
+        activo = getattr(request.app.state, "runtime", None)
+        if activo is not None and activo.disparadores is not None:
+            return activo.disparadores
+        url = settings.database_url
+        if not url or ":memory:" in url:
+            raise HTTPException(404)
+        if getattr(request.app.state, "admin_disparadores", None) is None:
+            request.app.state.admin_disparadores = DisparadorStore(url)
+        return request.app.state.admin_disparadores
 
     def sesion_valida(request: Request) -> str | None:
         valor = request.cookies.get(COOKIE, "")

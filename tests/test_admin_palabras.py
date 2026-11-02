@@ -39,7 +39,7 @@ async def _entrar(http):
 
 
 @pytest.mark.parametrize("token,con", [("", True), ("corto", True), (TOKEN, False)])
-async def test_sin_clave_valida_o_sin_comentarios_el_panel_no_existe(panel, token, con):
+async def test_sin_clave_valida_o_sin_base_el_panel_no_existe(panel, token, con):
     crear, _ = panel
     async with crear(token, con) as http:
         for ruta in ("/admin/palabras", "/admin/palabras/entrar"):
@@ -128,3 +128,12 @@ async def test_el_panel_escapa_el_contenido_y_no_expone_la_clave(panel):
         assert "<script>alert" not in pagina.text and "&lt;script&gt;" in pagina.text
         assert TOKEN not in pagina.text
         assert pagina.headers["cache-control"] == "no-store"
+
+
+async def test_el_panel_funciona_sin_la_integracion_meta_usando_la_base(tmp_path):
+    url = f"sqlite+aiosqlite:///{tmp_path / 'solo.db'}"
+    app = create_app(Settings(_env_file=None, admin_token=TOKEN, database_url=url), None)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as http:
+            assert (await http.post("/admin/palabras/entrar", data={"token": TOKEN})).status_code == 303
+            assert (await http.get("/admin/palabras")).status_code == 200

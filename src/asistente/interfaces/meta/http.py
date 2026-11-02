@@ -34,6 +34,9 @@ def create_app(settings: Settings | None = None, runtime: MetaRuntime | None = N
         finally:
             if activo:
                 await activo.close()
+            propio = getattr(app.state, 'admin_disparadores', None)
+            if propio is not None:
+                await propio.close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.runtime = runtime
