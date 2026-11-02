@@ -1,0 +1,31 @@
+Delegación de trabajo para flacso-asistente-ia (02/11/2026). Hay tres tareas independientes entre sí: podés hacerlas en paralelo o en el orden que prefieras.
+
+Contexto. Leé primero AGENTS.md y docs/analisis/2026-10-31-instagram/cu-13-seguimiento-comentarios.md. Hoy se implementó, SIN COMMIT todavía, el seguimiento de comentarios públicos de Instagram por palabras clave: domain/comentarios.py (reglas), application/comentarios.py (caso de uso), infrastructure/meta/comentarios.py (webhook, bandeja y palabras clave en SQL), interfaces/meta/comentarios.py (consumidor), operacion/palabras.py (CLI provisoria `asistente-palabras`) y tests/test_comentarios.py. La suite pasa (423 tests). El flujo: comentario -> palabra clave -> respuesta del catálogo -> mensaje privado (Private Reply) -> si salió bien, respuesta pública. Preservá esos cambios locales; no los reviertas ni los reescribas sin necesidad. El administrador de palabras clave será una interfaz web: hoy solo hay CLI por SSH, que el usuario considera complicada.
+
+TAREA 1 — Interfaz web para administrar las palabras clave.
+- Rutas HTTP bajo /admin/palabras dentro de la app FastAPI existente (interfaces/meta/http.py) o un router propio en interfaces/, pero sin tocar la lógica del dominio. Listar, crear, editar, activar/desactivar, quitar y una caja «Probar un comentario» que muestre qué haría el bot (usa domain.comentarios.resolver), sin enviar nada.
+- Reutilizá DisparadorStore y validar_disparador. El formulario ofrece solo las respuestas de RESPUESTAS_PERMITIDAS y sus parámetros (programa/tipo, consulta, etc.), con textos en español rioplatense (trato de usted en lo que ve el público; el panel puede usar voseo).
+- Autenticación OBLIGATORIA: nada de administración abierta a Internet. Proponé un mecanismo simple y seguro (por ejemplo un token de administración en una variable de entorno SecretStr, comparación en tiempo constante, cookie de sesión firmada HttpOnly/SameSite, protección CSRF en los formularios). Si la variable no está configurada, las rutas devuelven 404. Sin dependencias pesadas: HTML renderizado en servidor, sin SPA.
+- No registrar textos de comentarios, tokens ni datos personales en logs.
+- Pruebas con httpx.ASGITransport y SQLite temporal: sin token no se accede, con token sí; CSRF; validación; que el panel no exponga secretos.
+
+TAREA 2 — Verificar contra la documentación ACTUAL de Meta (solo investigación y un informe; no implementes envíos).
+Verificá en la documentación oficial de Instagram Platform (Private Replies, webhooks de comentarios, Instagram Login) y respondé con fuente y fecha de consulta:
+ a) plazo máximo para responder en privado a un comentario y cantidad de respuestas privadas por comentario;
+ b) permisos/acceso de la app y suscripciones necesarias (campo `comments`);
+ c) forma exacta del payload del webhook de comentarios (campos from.id, media.id, id, text, parent_id, entry.time) y si `from.id` coincide con el IGSID que luego llega como sender.id en el DM (de eso depende que la conversación continúe con contexto: conversation_id = instagram:<cuenta>:<from.id>);
+ d) endpoint, host y cuerpo de la Private Reply (el código usa POST /{versión}/{cuenta}/messages con recipient.comment_id) y de la respuesta pública (POST /{comment_id}/replies con message); qué devuelve cada una;
+ e) si el mensaje de la Private Reply admite solo texto o también botones/plantillas; si el código debe cambiar;
+ f) límites de tasa y diferencias entre publicaciones, reels, directos y anuncios.
+Si una página devuelve 429 u otro bloqueo, decilo y no inventes el dato. Dejá marcado qué quedó sin verificar. Resultado en docs/analisis/2026-11-02-comentarios/verificacion-meta.md. Si encontrás que el código asume algo incorrecto, listalo con archivo y línea, pero no lo corrijas sin avisar en el resumen.
+
+TAREA 3 — Pruebas contra PostgreSQL real de las bandejas nuevas.
+- Levantá la base local (docker compose --profile db up -d db) y ejecutá ComentarioStore y DisparadorStore contra postgresql+asyncpg (los tests actuales usan SQLite). Verificá create_all, deduplicación por comentario_id, orden, reserva de partes sin duplicar bajo concurrencia (varios consumidores sobre el mismo comentario), recuperar_interrumpidos y que el tipo JSON de palabras/parametros se comporte igual.
+- Agregá tests que corran solo si hay una variable (por ejemplo TEST_POSTGRES_URL) y se omitan si no, para no romper la suite sin red/Docker.
+- Informá cualquier diferencia de comportamiento entre SQLite y PostgreSQL y proponé el arreglo.
+
+Fuera de alcance: despliegue, commit y push, secretos y credenciales de Meta, cualquier mensaje o comentario real, registros externos, cambios al servidor. No envíes chats privados ni el ZIP de Instagram a ningún proveedor. Usá datos ficticios.
+
+Validación: corré la suite completa (pytest -q) antes y después; distinguí pruebas ejecutadas de revisión estática; si un permiso te impide ejecutar algo, informá el bloqueo sin cambiar protecciones.
+
+Al terminar devolvé SIEMPRE un resumen con archivos cambiados, comportamiento, pruebas con resultados exactos, decisiones propuestas y pendientes o bloqueos, y guardalo en docs/analisis/2026-11-02-comentarios/resultado-antigravity.md.

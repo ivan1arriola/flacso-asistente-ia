@@ -1,0 +1,118 @@
+"""Consume los comentarios guardados: manda el privado y, solo si salió bien, responde en el comentario."""
+
+import asyncio
+import logging
+from datetime import UTC, datetime, timedelta
+
+from asistente.application.comentarios import AtenderComentario, Comentario
+from asistente.infrastructure.atribucion import contexto_origen
+from asistente.infrastructure.meta.comentarios import ComentarioStore
+from asistente.interfaces.atribucion import atribuir_respuesta
+from asistente.interfaces.presentacion import MensajeTexto, PresentadorTexto
+
+log = logging.getLogger(__name__)
+
+# Un comentario admite un solo mensaje privado: texto plano, con las opciones escritas debajo.
+_PRESENTADOR = PresentadorTexto(max_caracteres=1000)
+
+
+class ConsumidorComentarios:
+    def __init__(self, atender: AtenderComentario, store: ComentarioStore, clientes: dict, *,
+                 enviar: bool = False, ahora=lambda: datetime.now(UTC), pausa: float = 0.25,
+                 procesamiento_timeout: float = 180, ventana_horas: float = 24):
+        self.atender, self.store, self.clientes = atender, store, clientes
+        self.enviar, self.ahora, self.pausa = enviar, ahora, pausa
+        self.procesamiento_timeout = procesamiento_timeout
+        self.ventana = timedelta(hours=ventana_horas)
+        self._tarea = None
+        self._recuperacion_pendiente = False
+
+    def iniciar(self):
+        if self._tarea is None:
+            self._tarea = asyncio.create_task(self._bucle())
+
+    def _vigente(self, comentario) -> bool:
+        diferencia = self.ahora() - comentario.occurred_at
+        return -timedelta(minutes=5) <= diferencia < self.ventana
+
+    async def paso(self) -> bool:
+        if self._recuperacion_pendiente:
+            await self.store.recuperar_interrumpidos()
+            self._recuperacion_pendiente = False
+        try:
+            return await self._procesar_paso()
+        except Exception:
+            self._recuperacion_pendiente = True
+            raise
+
+    async def _procesar_paso(self) -> bool:
+        preparado = await self.store.siguiente_preparado()
+        if preparado is not None:
+            await self._entregar(*preparado)
+            return True
+        comentario = await self.store.reclamar()
+        if comentario is None:
+            return False
+        if not self._vigente(comentario):
+            await self.store.marcar(comentario.comentario_id, "expired", "outside_window")
+            return True
+        try:
+            with contexto_origen(comentario.channel):
+                atencion = await asyncio.wait_for(self.atender.ejecutar(Comentario(
+                    comentario_id=comentario.comentario_id, publicacion_id=comentario.publicacion_id,
+                    conversation_id=comentario.conversation_id, user_id=comentario.user_id,
+                    texto=comentario.texto,
+                )), timeout=self.procesamiento_timeout)
+            if atencion is None:
+                await self.store.marcar(comentario.comentario_id, "ignored", "")
+                return True
+            privado = atribuir_respuesta(atencion.privado, comentario.channel)
+            texto = next(m.texto for m in _PRESENTADOR.presentar(privado) if isinstance(m, MensajeTexto))
+            await self.store.preparar(comentario.comentario_id, texto, atencion.publico)
+        except Exception as exc:
+            log.warning("Comentario requiere revisión (%s)", type(exc).__name__)
+            await self.store.marcar(comentario.comentario_id, "review", "processing_failed")
+        return True
+
+    async def _entregar(self, comentario, estado: dict):
+        for parte, texto in (("privado", estado["privado"]), ("publico", estado["publico"])):
+            if estado[f"{parte}_status"] != "pending":
+                continue
+            if not self._vigente(comentario):
+                await self.store.marcar(comentario.comentario_id, "expired", "outside_window")
+                return
+            if not await self.store.reservar(comentario.comentario_id, parte):
+                return
+            if not self.enviar:
+                await self.store.resultado(comentario.comentario_id, parte, "simulada")
+                continue
+            try:
+                cliente = self.clientes[comentario.channel]
+                enviar = cliente.responder_privado if parte == "privado" else cliente.responder_publico
+                resultado = await enviar(comentario.comentario_id, texto)
+            except Exception:
+                # Una excepción local después de reservar no prueba que Meta no recibió el envío.
+                await self.store.resultado(comentario.comentario_id, parte, "incierta")
+                return
+            await self.store.resultado(comentario.comentario_id, parte, resultado.estado)
+            if resultado.estado != "enviada":
+                return
+
+    async def _bucle(self):
+        while True:
+            try:
+                hubo_trabajo = await self.paso()
+            except Exception as exc:
+                log.warning("Consumidor de comentarios detenido temporalmente (%s)", type(exc).__name__)
+                hubo_trabajo = False
+            if not hubo_trabajo:
+                await asyncio.sleep(self.pausa)
+
+    async def close(self):
+        if self._tarea is not None:
+            self._tarea.cancel()
+            try:
+                await self._tarea
+            except asyncio.CancelledError:
+                pass
+            self._tarea = None

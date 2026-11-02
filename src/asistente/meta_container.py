@@ -6,9 +6,12 @@ from dataclasses import dataclass
 
 from asistente.config import Settings
 from asistente.container import build_application
+from asistente.application.comentarios import AtenderComentario
 from asistente.infrastructure.meta.client import MetaClient
+from asistente.infrastructure.meta.comentarios import ComentarioStore, DisparadorStore
 from asistente.infrastructure.meta.models import MetaCuenta
 from asistente.infrastructure.meta.store import MetaEventStore
+from asistente.interfaces.meta.comentarios import ConsumidorComentarios
 from asistente.interfaces.meta.worker import ConsumidorMeta
 
 log = logging.getLogger(__name__)
@@ -47,15 +50,24 @@ class MetaRuntime:
     cuentas: dict
     clientes: dict
     consumidor: ConsumidorMeta
+    comentarios: ComentarioStore | None = None
+    consumidor_comentarios: ConsumidorComentarios | None = None
+    disparadores: DisparadorStore | None = None
 
     async def start(self):
         await self.store.inicializar()
         await self.store.recuperar_interrumpidos()
         await self.aplicacion.start()
         self.consumidor.iniciar()
+        if self.comentarios is not None:
+            await self.comentarios.inicializar()
+            await self.comentarios.recuperar_interrumpidos()
+            self.consumidor_comentarios.iniciar()
 
     async def close(self):
-        for recurso in (self.consumidor, *self.clientes.values(), self.aplicacion, self.store):
+        extras = (self.consumidor_comentarios, self.comentarios, self.disparadores)
+        for recurso in (self.consumidor, *(r for r in extras if r), *self.clientes.values(),
+                        self.aplicacion, self.store):
             try:
                 await recurso.close()
             except Exception as exc:
@@ -81,4 +93,13 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
     clientes = {canal: MetaClient(cuenta) for canal, cuenta in cuentas.items()}
     consumidor = ConsumidorMeta(app.agent, store, clientes, enviar=settings.meta_send_enabled,
                                procesamiento_timeout=settings.meta_processing_timeout_seconds)
-    return MetaRuntime(app, store, cuentas, clientes, consumidor)
+    runtime = MetaRuntime(app, store, cuentas, clientes, consumidor)
+    if settings.meta_comentarios_enabled and 'instagram' in cuentas:
+        runtime.disparadores = DisparadorStore(settings.database_url)
+        runtime.comentarios = ComentarioStore(settings.database_url, settings.meta_max_pending_events)
+        runtime.consumidor_comentarios = ConsumidorComentarios(
+            AtenderComentario(app.agent, runtime.disparadores), runtime.comentarios, clientes,
+            enviar=settings.meta_send_enabled, ventana_horas=settings.meta_comentarios_ventana_horas,
+            procesamiento_timeout=settings.meta_processing_timeout_seconds,
+        )
+    return runtime

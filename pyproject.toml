@@ -26,6 +26,7 @@ dev = [
 asistente-consola = "asistente.interfaces.cli:main"
 asistente-meta = "asistente.interfaces.meta.http:main"
 asistente-config = "asistente.operacion.cli:main"
+asistente-palabras = "asistente.operacion.palabras:main"
 
 [build-system]
 requires = ["setuptools>=68"]

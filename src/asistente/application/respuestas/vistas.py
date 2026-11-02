@@ -259,3 +259,14 @@ def opciones_de_ficha(f: FichaPrograma) -> tuple[Opcion, ...]:
         Opcion("Pedir información", "Quiero pedir más información de este programa por correo")
     )
     return tuple(opciones)
+
+
+# --- Comentarios públicos: el mensaje privado y la respuesta en el comentario ---
+
+TEXTO_COMENTARIO_APERTURA = "Hola, vimos su comentario en nuestra publicación. Esto es lo que encontramos:"
+TEXTO_COMENTARIO_ACLARAR = (
+    "Hola, vimos su comentario en nuestra publicación. ¿Sobre qué le gustaría consultar?"
+)
+TEXTO_COMENTARIO_PUBLICO = "Le enviamos un mensaje privado con la información."
+# Queda en el historial de la conversación en lugar del comentario de la persona.
+TEXTO_COMENTARIO_ORIGEN = "(comentario en una publicación)"

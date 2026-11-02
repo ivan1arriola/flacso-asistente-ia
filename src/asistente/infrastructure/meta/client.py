@@ -33,16 +33,27 @@ class MetaClient:
         silenciosamente. Clasifica el resultado en 'enviada', 'rechazada' o
         'incierta'. No efectúa reintentos automáticos ni registra datos privados.
         """
-        host = "graph.instagram.com" if self.cuenta.channel == "instagram" else "graph.facebook.com"
-        url = f"https://{host}/{self.cuenta.api_version}/{self.cuenta.account_id}/messages"
+        body = self._construir_body(user_id, mensaje)
+        return await self._post(f"{self._base()}/{self.cuenta.account_id}/messages", body, "message_id")
 
+    async def responder_privado(self, comentario_id: str, texto: str) -> ResultadoEnvio:
+        """Private Reply: el único mensaje que se puede mandar a quien comentó antes de que escriba."""
+        body = {"recipient": {"comment_id": comentario_id}, "message": {"text": texto}}
+        return await self._post(f"{self._base()}/{self.cuenta.account_id}/messages", body, "message_id")
+
+    async def responder_publico(self, comentario_id: str, texto: str) -> ResultadoEnvio:
+        """Respuesta visible debajo del comentario."""
+        return await self._post(f"{self._base()}/{comentario_id}/replies", {"message": texto}, "id")
+
+    def _base(self) -> str:
+        host = "graph.instagram.com" if self.cuenta.channel == "instagram" else "graph.facebook.com"
+        return f"https://{host}/{self.cuenta.api_version}"
+
+    async def _post(self, url: str, body: dict[str, Any], campo_id: str) -> ResultadoEnvio:
         headers = {
             "Authorization": f"Bearer {self.cuenta.access_token}",
             "Content-Type": "application/json",
         }
-
-        body = self._construir_body(user_id, mensaje)
-
         try:
             response = await self._http.post(url, json=body, headers=headers, follow_redirects=False)
         except httpx.TimeoutException:
@@ -55,14 +66,14 @@ class MetaClient:
         if response.is_success:
             try:
                 data = response.json()
-                if isinstance(data, dict) and isinstance(data.get("message_id"), str) and data['message_id'].strip():
+                if isinstance(data, dict) and isinstance(data.get(campo_id), str) and data[campo_id].strip():
                     return ResultadoEnvio(
                         estado="enviada",
-                        message_id=str(data["message_id"]),
+                        message_id=str(data[campo_id]),
                     )
             except Exception:
                 pass
-            return ResultadoEnvio(estado="incierta", codigo="2xx_sin_message_id")
+            return ResultadoEnvio(estado="incierta", codigo=f"2xx_sin_{campo_id}")
 
         if 400 <= response.status_code < 500:
             codigo = f"http_{response.status_code}"

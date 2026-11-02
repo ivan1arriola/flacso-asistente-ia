@@ -53,6 +53,9 @@ class Settings(BaseSettings):
     meta_instagram_enabled: bool = False
     meta_messenger_enabled: bool = False
     meta_send_enabled: bool = False
+    # Comentarios públicos de Instagram: palabras clave → mensaje privado. Requiere Instagram habilitado.
+    meta_comentarios_enabled: bool = False
+    meta_comentarios_ventana_horas: float = Field(default=24, gt=0)
     meta_graph_api_version: str = ''  # Elegir la versión habilitada para la app en Meta.
     meta_verify_token: SecretStr = SecretStr('')
     meta_instagram_account_id: str = ''

@@ -137,6 +137,25 @@ Backup de PostgreSQL: `deploy/backup-db.sh` (volcado comprimido y verificado, ro
 defecto, `BACKUP_DIR`/`BACKUP_DIAS`). Programarlo con cron en el servidor y **probar una restauración**
 antes de confiar en él. Los tests corren en CI (`.github/workflows/tests.yml`).
 
+## Comentarios públicos de Instagram (palabras clave)
+
+Un comentario con una palabra clave («género», «salud mental») abre un mensaje privado con una
+respuesta del catálogo (ficha, lista, eventos…) y, **solo si el privado salió bien**, el bot responde en el
+comentario. Decide el código, no la IA. Sin palabra clave, un pedido genérico («info», «costos») usa el
+programa asociado a la publicación o pregunta sobre qué quiere consultar; felicitaciones y debates no abren nada.
+
+Activar: `META_COMENTARIOS_ENABLED=true` (requiere Instagram habilitado y suscribir el campo `comments` en Meta).
+Con `META_SEND_ENABLED=false` todo es ensayo. Palabras clave (provisorio, por SSH; luego habrá una interfaz web):
+
+```sh
+asistente-palabras agregar genero --palabras "género,genero e infancias" --respuesta ficha_programa --param programa="Maestría en Género"
+asistente-palabras agregar post-123 --respuesta ficha_programa --param programa="Maestría en Género" --publicacion 123   # programa por defecto de esa publicación
+asistente-palabras listar | probar "Género!" --publicacion 123 | quitar genero
+```
+
+**Sin verificar con Meta:** plazo y cantidad de Private Replies por comentario (se usa una ventana de 24 h,
+`META_COMENTARIOS_VENTANA_HORAS`), y que `from.id` del comentario coincida con el remitente del DM posterior.
+
 ## Modo prueba
 
 Sin `FLACSO_INQUIRIES_TOKEN`, el proceso de pedir más información **no registra ninguna consulta ni

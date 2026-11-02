@@ -10,6 +10,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 
 from asistente.config import Settings, get_settings
+from asistente.infrastructure.meta.comentarios import normalizar_comentarios
 from asistente.infrastructure.meta.eventos import normalizar_eventos
 from asistente.infrastructure.meta.seguridad import verificar_challenge, verificar_firma
 from asistente.infrastructure.meta.store import ColaLlena, MetaEventStore
@@ -93,8 +94,11 @@ def create_app(settings: Settings | None = None, runtime: MetaRuntime | None = N
         if not isinstance(payload, dict):
             raise HTTPException(400, 'Evento inválido.')
         eventos = normalizar_eventos(payload, configuracion)
+        comentarios = app.state.runtime.comentarios
         try:
             nuevos = await app.state.runtime.store.guardar_eventos(eventos)
+            if comentarios is not None:
+                nuevos += await comentarios.guardar(normalizar_comentarios(payload, configuracion))
         except ColaLlena:
             raise HTTPException(503, 'Capacidad temporalmente agotada.') from None
         except Exception as exc:

@@ -140,6 +140,41 @@ class Agent:
             await self._store.save(message.session_key, sesion)
             return respuesta
 
+    async def abrir(self, message: IncomingMessage, nombre: str, args: dict) -> Respuesta:
+        """Abre la conversación con una respuesta del catálogo elegida por el código, sin IA.
+
+        `message.text` es lo que queda en el historial como origen. Así lo que la persona conteste
+        («2», «y los requisitos») se entiende con el contexto de lo que se le mostró.
+        """
+
+        async def salida(ctx: Contexto) -> Salida:
+            return await self._catalogo.ejecutar(nombre, args, ctx)
+
+        return await self._abrir(message, salida)
+
+    async def registrar_apertura(self, message: IncomingMessage, respuesta: Respuesta) -> None:
+        """Deja en la sesión un mensaje fijo ya decidido (texto y opciones) como primer turno."""
+
+        async def salida(ctx: Contexto) -> Salida:
+            return Salida(respuesta.texto, respuesta.opciones)
+
+        await self._abrir(message, salida)
+
+    async def _abrir(self, message: IncomingMessage, producir) -> Respuesta:
+        async with self._locks.acquire(message.session_key):
+            sesion = await self._store.load(message.session_key)
+            ctx = Contexto(
+                estado=sesion.estado,
+                conversacion_id=message.conversation_id,
+                usuario=message.user_id,
+                hoy=self._hoy(),
+                primer_contacto=not any(m.role == "assistant" for m in sesion.history),
+            )
+            respuesta = self._cerrar(sesion, message.text, await producir(ctx))
+            sesion.history = trim_history(sesion.history, self._limits.history_max_messages)
+            await self._store.save(message.session_key, sesion)
+            return respuesta
+
     async def _turno(self, sesion: Sesion, message: IncomingMessage, text: str) -> Respuesta:
         pedido_expirado = sesion.estado.pedido_expirado
         if pedido_expirado:
