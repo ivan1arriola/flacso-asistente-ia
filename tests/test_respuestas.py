@@ -114,6 +114,18 @@ async def test_lista_lo_que_empieza_en_el_periodo_ordenado_por_fecha():
     ]  # la edición cancelada no aparece
 
 
+async def test_desde_hoy_dice_proximamente_y_no_escribe_la_fecha_de_hoy():
+    # HOY es 01/11/2026: escribirla suena a que las propuestas empiezan hoy.
+    r, _ = await _responder(elegir("proximas_convocatorias", desde="2026-11-01", tipo="seminario"), _repo_fechas())
+    assert r.texto == "Seminarios que comienzan próximamente. Elija una opción para ver su información:"
+    assert [o.detalle for o in r.opciones] == ["Empieza el 04/11/2026", "Empieza el 20/11/2026"]
+
+
+async def test_una_fecha_de_inicio_que_no_es_hoy_se_conserva_en_el_texto():
+    r, _ = await _responder(elegir("proximas_convocatorias", desde="2026-11-10", tipo="seminario"), _repo_fechas())
+    assert r.texto.startswith("Seminarios que comienzan desde el 10/11/2026.")
+
+
 async def test_si_hay_varios_tipos_en_el_periodo_pregunta_cual():
     r, _ = await _responder(elegir("proximas_convocatorias", desde="2026-11-01", hasta="2026-12-31"), _repo_fechas())
     assert r.texto == "¿Qué tipo de propuesta le interesa?"

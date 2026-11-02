@@ -85,6 +85,9 @@ class PlantillaProximasConvocatorias(Plantilla):
         if params.tipo == "cualquiera" and len(conteo) > 1:
             return vistas.preguntar_tipo(conteo, acotada=False)
 
+        # «Desde hoy» es solo el límite de la búsqueda: escribir la fecha suena a que empiezan hoy.
+        if desde == ctx.hoy and hasta is None:
+            desde = None
         periodo = (
             f"entre el {vistas.fecha(desde)} y el {vistas.fecha(hasta)}" if desde and hasta
             else f"desde el {vistas.fecha(desde)}" if desde
