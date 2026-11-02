@@ -160,3 +160,16 @@ async def test_usuario_desactivado_pierde_la_sesion_activa(panel):
         r = await admin_client.post("/admin/usuarios/desactivar", data={"csrf": csrf, "usuario": "editora"})
         assert r.status_code == 303
     assert (await http.get("/admin/palabras")).status_code == 303
+
+
+async def test_la_clave_minima_es_de_11_caracteres(panel):
+    from asistente.infrastructure.meta.admin_usuarios import MIN_CLAVE
+
+    http, url = panel
+    assert MIN_CLAVE == 11
+    csrf, _ = await login(http)
+    for nombre, clave, creado in (("corta", "a" * 10, False), ("justa", "a" * 11, True)):
+        r = await http.post("/admin/usuarios/crear", data={"csrf": csrf, "usuario": nombre, "rol": "editor", "clave": clave})
+        store = AdminUsuarioStore(url)
+        assert (await store.obtener(nombre) is not None) is creado, (nombre, r.status_code)
+        await store.close()

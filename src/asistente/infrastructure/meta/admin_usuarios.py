@@ -18,6 +18,8 @@ usuarios = Table(
     Column("ultimo_ingreso", DateTime(timezone=True)),
 )
 _N, _R, _P = 2**14, 8, 1
+# Largo mínimo de la contraseña de un usuario del panel (único lugar donde se define).
+MIN_CLAVE = 11
 
 
 def hash_clave(clave: str, sal: bytes | None = None) -> str:

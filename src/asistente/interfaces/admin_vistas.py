@@ -1251,8 +1251,8 @@ def vista_usuarios(
             f'<input type="hidden" name="csrf" value="{_esc(sesion.csrf)}">'
             f'<input type="hidden" name="usuario" value="{_esc(nombre)}">'
             '<input type="password" name="clave" class="input-inline" '
-            f'placeholder="Nueva clave (mín. 12)" aria-label="Nueva clave para {_esc(nombre)}" '
-            'required minlength="12" autocomplete="new-password">'
+            f'placeholder="Nueva clave (mín. 11)" aria-label="Nueva clave para {_esc(nombre)}" '
+            'required minlength="11" autocomplete="new-password">'
             f'<button type="submit" class="btn-secundario btn-chico" data-confirmar="{_esc(confirmar_clave)}">Reiniciar clave</button>'
             "</form>"
         )
@@ -1296,8 +1296,8 @@ def vista_usuarios(
         '<option value="admin">admin</option>'
         "</select>"
         "</label>"
-        '<label for="nueva-clave-usuario">Contraseña inicial (mínimo 12 caracteres)'
-        '<input id="nueva-clave-usuario" type="password" name="clave" required minlength="12" autocomplete="new-password">'
+        '<label for="nueva-clave-usuario">Contraseña inicial (mínimo 11 caracteres)'
+        '<input id="nueva-clave-usuario" type="password" name="clave" required minlength="11" autocomplete="new-password">'
         "</label>"
         '<div class="acciones-formulario">'
         '<button type="submit">Crear usuario</button>'
@@ -1316,7 +1316,7 @@ def vista_cambiar_clave(
     """Pantalla para cambiar la contraseña del usuario conectado."""
     contenido = (
         '<p class="subtitulo">'
-        "Elegí una contraseña nueva de al menos 12 caracteres."
+        "Elegí una contraseña nueva de al menos 11 caracteres."
         "</p>"
         "<fieldset>"
         "<legend>Cambiar contraseña</legend>"
@@ -1325,11 +1325,11 @@ def vista_cambiar_clave(
         '<label for="clave-actual">Contraseña actual'
         '<input id="clave-actual" type="password" name="actual" required autocomplete="current-password">'
         "</label>"
-        '<label for="clave-nueva">Nueva contraseña (mínimo 12 caracteres)'
-        '<input id="clave-nueva" type="password" name="nueva" required minlength="12" autocomplete="new-password">'
+        '<label for="clave-nueva">Nueva contraseña (mínimo 11 caracteres)'
+        '<input id="clave-nueva" type="password" name="nueva" required minlength="11" autocomplete="new-password">'
         "</label>"
         '<label for="clave-repetir">Repetir nueva contraseña'
-        '<input id="clave-repetir" type="password" name="repetir" required minlength="12" autocomplete="new-password">'
+        '<input id="clave-repetir" type="password" name="repetir" required minlength="11" autocomplete="new-password">'
         "</label>"
         '<div class="acciones-formulario">'
         '<button type="submit">Guardar nueva contraseña</button>'

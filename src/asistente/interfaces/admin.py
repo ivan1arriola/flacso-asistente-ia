@@ -18,7 +18,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from asistente.application.comentarios import RESPUESTAS_PERMITIDAS, validar_disparador
 from asistente.config import Settings
 from asistente.domain.comentarios import Disparador, resolver
-from asistente.infrastructure.meta.admin_usuarios import AdminUsuarioStore, hash_clave, verificar_clave
+from asistente.infrastructure.meta.admin_usuarios import MIN_CLAVE, AdminUsuarioStore, hash_clave, verificar_clave
 from asistente.infrastructure.meta.comentarios import ComentarioStore, DisparadorStore
 from asistente.infrastructure.meta.store import MetaEventStore
 from asistente.infrastructure.wordpress.api import WordPressApi
@@ -207,14 +207,14 @@ def crear_router(settings: Settings) -> APIRouter:
     async def clave_get(request: Request):
         s = await exigir(request)
         html = _vista("vista_cambiar_clave", type("SesionVista", (), s)())
-        return HTMLResponse(html) if html else _pagina("Cambiar clave", f"<form method='post'><input type='hidden' name='csrf' value='{escape(s['csrf'])}'><label>Clave actual<input type='password' name='actual' required></label><label>Nueva clave<input type='password' name='nueva' minlength='12' required></label><label>Repetir<input type='password' name='repetir' required></label><button>Guardar</button></form>")
+        return HTMLResponse(html) if html else _pagina("Cambiar clave", f"<form method='post'><input type='hidden' name='csrf' value='{escape(s['csrf'])}'><label>Clave actual<input type='password' name='actual' required></label><label>Nueva clave<input type='password' name='nueva' minlength='11' required></label><label>Repetir<input type='password' name='repetir' required></label><button>Guardar</button></form>")
 
     @router.post("/admin/clave")
     async def clave_post(request: Request):
         s, d = await formulario(request); usuarios, _ = persistente(request)
         cuenta = await usuarios.obtener(s['usuario'])
-        if not verificar_clave(d.get('actual',''), cuenta['hash_clave']) or len(d.get('nueva','')) < 12 or d.get('nueva') != d.get('repetir') or (token and hmac.compare_digest(d.get('nueva','').encode(), token.encode())):
-            html = _vista("vista_cambiar_clave", type("SesionVista", (), s)(), "La clave debe tener 12 caracteres y coincidir.")
+        if not verificar_clave(d.get('actual',''), cuenta['hash_clave']) or len(d.get('nueva','')) < MIN_CLAVE or d.get('nueva') != d.get('repetir') or (token and hmac.compare_digest(d.get('nueva','').encode(), token.encode())):
+            html = _vista("vista_cambiar_clave", type("SesionVista", (), s)(), f"La clave debe tener al menos {MIN_CLAVE} caracteres y coincidir.")
             return HTMLResponse(html or "Clave inválida.", status_code=400)
         await usuarios.cambiar_clave(s['usuario'], d['nueva'])
         return cookie(s['usuario'], s['rol'])
@@ -295,7 +295,7 @@ def crear_router(settings: Settings) -> APIRouter:
     async def usuarios_crear(request: Request):
         _,d=await formulario(request,'admin'); users,_=persistente(request)
         nombre = d.get('usuario','').strip()
-        if len(d.get('clave',''))<12 or (token and hmac.compare_digest(d.get('clave','').encode(), token.encode())) or d.get('rol') not in ('admin','editor') or not re.fullmatch(r'[A-Za-z0-9_.@-]{1,64}', nombre): return HTMLResponse('Datos inválidos.',status_code=400)
+        if len(d.get('clave',''))<MIN_CLAVE or (token and hmac.compare_digest(d.get('clave','').encode(), token.encode())) or d.get('rol') not in ('admin','editor') or not re.fullmatch(r'[A-Za-z0-9_.@-]{1,64}', nombre): return HTMLResponse('Datos inválidos.',status_code=400)
         await users.crear(nombre,d['clave'],d['rol']); log.info('alta usuario')
         return RedirectResponse('/admin/usuarios',status_code=303)
 
@@ -311,7 +311,7 @@ def crear_router(settings: Settings) -> APIRouter:
     @router.post("/admin/usuarios/reiniciar")
     async def usuarios_reiniciar(request: Request):
         _,d=await formulario(request,'admin'); users,_=persistente(request)
-        if len(d.get('clave',''))<12: raise HTTPException(400)
+        if len(d.get('clave',''))<MIN_CLAVE: raise HTTPException(400)
         await users.cambiar_clave(d.get('usuario',''),d['clave']); return RedirectResponse('/admin/usuarios',status_code=303)
 
     @router.get('/admin/api/programas')

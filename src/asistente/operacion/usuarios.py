@@ -7,7 +7,7 @@ import hmac
 import re
 
 from asistente.config import get_settings
-from asistente.infrastructure.meta.admin_usuarios import AdminUsuarioStore
+from asistente.infrastructure.meta.admin_usuarios import MIN_CLAVE, AdminUsuarioStore
 
 
 def main():
@@ -30,10 +30,10 @@ def main():
         store = AdminUsuarioStore(settings.database_url)
         try:
             if args.accion == "crear":
-                clave = getpass.getpass("Clave (mínimo 12 caracteres): ")
+                clave = getpass.getpass(f"Clave (mínimo {MIN_CLAVE} caracteres): ")
                 confirmar = getpass.getpass("Repetir clave: ")
-                if len(clave) < 12 or clave != confirmar or (settings.admin_token.get_secret_value() and hmac.compare_digest(clave.encode(), settings.admin_token.get_secret_value().encode())):
-                    parser.error("Las claves deben coincidir y tener al menos 12 caracteres.")
+                if len(clave) < MIN_CLAVE or clave != confirmar or (settings.admin_token.get_secret_value() and hmac.compare_digest(clave.encode(), settings.admin_token.get_secret_value().encode())):
+                    parser.error(f"Las claves deben coincidir y tener al menos {MIN_CLAVE} caracteres.")
                 if not await store.crear(args.usuario, clave, args.rol):
                     parser.error("Ese usuario ya existe.")
                 print("Usuario creado.")
