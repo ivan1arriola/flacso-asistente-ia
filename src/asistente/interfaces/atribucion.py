@@ -1,8 +1,9 @@
 """Atribución de los enlaces de carta: la decide el adaptador del medio, no el núcleo.
 
 El núcleo entrega la carta sin parámetros de campaña; cada interfaz decora su respuesta con
-`atribuir_respuesta` antes de presentarla. Convención UTM del asistente: fuente = origen,
-medio = dm, campaña = asistente_ia (confirmarla con quien lee las métricas).
+`atribuir_respuesta` antes de presentarla. La atribución va **solo en el botón «Ver carta»**: el texto del
+chat muestra el enlace limpio. Convención UTM del asistente: fuente = origen, medio = dm,
+campaña = asistente_ia (confirmarla con quien lee las métricas).
 """
 
 from dataclasses import replace
@@ -29,14 +30,9 @@ def carta_con_utm(url_carta: str, origen: str) -> str:
 
 
 def atribuir_respuesta(respuesta: Respuesta, origen: str) -> Respuesta:
-    """Atribuye solo los enlaces de carta (en el texto y en `Opcion.url`); no toca otros."""
-    texto = respuesta.texto
-    for url in {o.url for o in respuesta.opciones if o.url and _es_carta(o.url)}:
-        texto = texto.replace(url, carta_con_utm(url, origen))
-    opciones = tuple(
-        _atribuir_opcion(o, origen) for o in respuesta.opciones
-    )
-    return replace(respuesta, texto=texto, opciones=opciones)
+    """Atribuye solo los botones de carta (`Opcion.url`); el texto y los demás enlaces quedan como están."""
+    opciones = tuple(_atribuir_opcion(o, origen) for o in respuesta.opciones)
+    return replace(respuesta, opciones=opciones)
 
 
 def _atribuir_opcion(opcion: Opcion, origen: str) -> Opcion:

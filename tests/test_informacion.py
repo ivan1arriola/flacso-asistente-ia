@@ -327,14 +327,15 @@ CARTA_BASE = "https://flacso.edu.uy/formacion/maestrias/genero/carta"
 CARTA = CARTA_BASE + "?utm_source=consola&utm_medium=dm&utm_campaign=asistente_ia&utm_content=carta"
 
 
-async def test_oferta_abierta_muestra_la_carta_ademas_del_correo_y_la_consola_la_atribuye():
+async def test_oferta_abierta_muestra_la_carta_limpia_en_el_texto_y_con_utm_en_el_boton():
     agente, store, _, _ = await _hasta_confirmar(foco=OFERTA_ABIERTA, llm_extra=(interpretar("confirmar"),))
     nucleo = await agente.responder(mensaje("sí"))
     assert nucleo.texto == f"{REGISTRADA}\n\nCarta del programa: {CARTA_BASE}"  # el núcleo no atribuye
     assert [(o.titulo, o.url) for o in nucleo.opciones] == [("Ver carta", CARTA_BASE)]
     r = atribuir_respuesta(nucleo, "consola")
-    assert r.texto == f"{REGISTRADA}\n\nCarta del programa: {CARTA}"
-    assert [(o.titulo, o.url) for o in r.opciones] == [("Ver carta", CARTA)]
+    assert r.texto == f"{REGISTRADA}\n\nCarta del programa: {CARTA_BASE}"  # el texto muestra el enlace limpio
+    assert [(o.titulo, o.url) for o in r.opciones] == [("Ver carta", CARTA)]  # el UTM va solo en el botón
+    assert "utm_" not in r.texto
     assert "utm_source" not in " ".join(m.text for m in (await sesion_de(store)).history)
 
 

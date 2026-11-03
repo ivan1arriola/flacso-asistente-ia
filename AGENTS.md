@@ -138,10 +138,10 @@ por defecto).
   redacción se hace en `vistas.py` o `proceso_informacion.py` y en su test.
 - **Carta con UTM:** al registrar la consulta de precios, si el programa es una **oferta** con
   inscripción **abierta**, el chat muestra además el enlace a su carta (`<url>/carta`, como arma el
-  plugin) con `utm_source=<canal>&utm_medium=dm&utm_campaign=asistente_ia&utm_content=carta`
-  (`carta_con_utm`, en `interfaces/atribucion.py`). El núcleo entrega la carta sin UTM (`enlace_de_carta`)
-  al final del texto y como botón «Ver carta»; cada interfaz la atribuye con `atribuir_respuesta(respuesta,
-  origen)`; el modelo no escribe la URL. El núcleo recibe `IncomingMessage(conversation_id, user_id, text)`
+  plugin), limpio en el texto y con `utm_source=<canal>&utm_medium=dm&utm_campaign=asistente_ia&utm_content=carta`
+  **solo en el botón «Ver carta»** (`carta_con_utm`, en `interfaces/atribucion.py`). El núcleo entrega la carta
+  sin UTM (`enlace_de_carta`) al final del texto y como botón; cada interfaz atribuye el botón con
+  `atribuir_respuesta(respuesta, origen)`; el modelo no escribe la URL. El núcleo recibe `IncomingMessage(conversation_id, user_id, text)`
   con una clave opaca; el `eventId` usa `conversation_id` (con `consola:local` es idéntico al formato anterior). Seminarios y ofertas cerradas no la llevan. La
   convención UTM es del asistente (el plugin no define una): confirmarla con quien lee las métricas.
 - **Confirmación segura y conciliación:** `ProcesoInformacionFlow` solo registra si la persona confirma **sin

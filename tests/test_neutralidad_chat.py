@@ -118,7 +118,7 @@ def test_solo_las_ofertas_abiertas_tienen_carta():
     assert enlace_de_carta(cerrada) == "" and enlace_de_carta(seminario) == ""
 
 
-def test_atribuir_respuesta_solo_toca_los_enlaces_de_carta():
+def test_atribuir_respuesta_solo_toca_los_botones_de_carta():
     otro = "https://flacso.edu.uy/evento/1/"
     respuesta = Respuesta(
         f"Carta del programa: {CARTA}\nEvento: {otro}",
@@ -127,7 +127,7 @@ def test_atribuir_respuesta_solo_toca_los_enlaces_de_carta():
     atribuida = atribuir_respuesta(respuesta, "instagram")
     esperada = carta_con_utm(CARTA, "instagram")
     assert esperada.startswith(CARTA + "?utm_source=instagram&utm_medium=dm&utm_campaign=asistente_ia")
-    assert atribuida.texto == f"Carta del programa: {esperada}\nEvento: {otro}"
+    assert atribuida.texto == respuesta.texto and "utm_" not in atribuida.texto  # el texto queda limpio
     assert atribuida.opciones[0].url == esperada
     assert atribuida.opciones[1:] == respuesta.opciones[1:]
     assert respuesta.opciones[0].url == CARTA  # el original no se muta

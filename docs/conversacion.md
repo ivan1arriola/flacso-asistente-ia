@@ -193,15 +193,16 @@ definido).
 ### La carta con UTM
 
 Después de registrar (o simular), si el programa es una **oferta académica con inscripción
-abierta**, el chat muestra además el enlace a su carta, como texto y como botón «Ver carta»:
+abierta**, el chat muestra además el enlace a su carta (limpio en el texto) y un botón «Ver carta» con la atribución:
 
 ```text
 <url-del-programa>/carta?utm_source=<canal>&utm_medium=dm&utm_campaign=asistente_ia&utm_content=carta
 ```
 
 - El núcleo entrega la carta sin UTM; el adaptador agrega la atribución con `carta_con_utm`
-  (`interfaces/atribucion.py`) al final del
-  texto fijo. La ruta `/carta` es la que usa el plugin. Conserva los parámetros que la URL tuviera.
+  (`interfaces/atribucion.py`) **solo al botón «Ver carta»**: el texto del chat muestra el enlace limpio.
+  Quien toca el enlace del texto en vez del botón (p. ej. en Instagram web, que no dibuja los botones) no queda
+  atribuido. La ruta `/carta` es la que usa el plugin. Conserva los parámetros que la URL tuviera.
 - No se muestra en seminarios, en ofertas cerradas ni si el registro falló.
 - **Convención UTM propia del asistente**: fuente = canal (`instagram`, `messenger`, `consola`),
   medio = `dm`, campaña = `asistente_ia`, contenido = `carta`. El plugin no define una; conviene
