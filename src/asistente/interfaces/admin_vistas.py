@@ -62,6 +62,7 @@ def css() -> str:
   --surface: #ffffff;
   --surface-alt: #eef2f6;
   --border: #d0d7de;
+  --border-subtle: #e2e8f0;
   --text: #1b2430;
   --text-muted: #52606d;
   --primary: #163a5f;
@@ -81,34 +82,38 @@ def css() -> str:
   --danger-hover: #7d1212;
   --focus: #1d5b96;
   --shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
-  --radius: 6px;
+  --radius: 8px;
+  --radius-lg: 12px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0f1720;
-    --surface: #18222f;
-    --surface-alt: #1f2d3d;
-    --border: #314256;
-    --text: #e6edf3;
-    --text-muted: #9fb0c2;
-    --primary: #4c8eda;
-    --primary-hover: #69a3e6;
-    --primary-contrast: #0b1219;
-    --accent: #6cb0ff;
-    --ok-bg: #132e1e;
-    --ok-border: #2ea043;
-    --ok-text: #7ee787;
-    --error-bg: #36181a;
-    --error-border: #f85149;
-    --error-text: #ffa198;
-    --warn-bg: #332711;
-    --warn-border: #d29922;
-    --warn-text: #f2cc60;
-    --danger: #e5534b;
-    --danger-hover: #f47067;
-    --focus: #6cb0ff;
-    --shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+    --bg: #070d18;
+    --surface: #0e1828;
+    --surface-alt: #132238;
+    --border: rgba(255, 255, 255, 0.09);
+    --border-subtle: rgba(255, 255, 255, 0.05);
+    --text: #f1f5f9;
+    --text-muted: #94a3b8;
+    --primary: #2563eb;
+    --primary-hover: #1d4ed8;
+    --primary-contrast: #ffffff;
+    --accent: #3b82f6;
+    --ok-bg: #0f2d1e;
+    --ok-border: #15803d;
+    --ok-text: #86efac;
+    --error-bg: #2a1114;
+    --error-border: #991b1b;
+    --error-text: #fca5a5;
+    --warn-bg: #271f0c;
+    --warn-border: #854d0e;
+    --warn-text: #fef08a;
+    --danger: #ef4444;
+    --danger-hover: #dc2626;
+    --focus: #3b82f6;
+    --shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+    --radius: 8px;
+    --radius-lg: 12px;
   }
 }
 
@@ -159,6 +164,9 @@ a:hover {
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   box-shadow: var(--shadow);
+  position: sticky;
+  top: 0;
+  z-index: 50;
 }
 
 .encabezado-interior {
@@ -174,77 +182,122 @@ a:hover {
 
 .marca {
   display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.marca-escudo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--primary);
+  flex-shrink: 0;
+}
+
+.marca-textos {
+  display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .marca-institucion {
-  font-size: 0.78rem;
+  font-size: 0.72rem;
   font-weight: 700;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--text-muted);
+  line-height: 1.1;
 }
 
 .marca-titulo {
-  font-size: 1.15rem;
+  font-size: 1.12rem;
   font-weight: 700;
   color: var(--text);
   text-decoration: none;
+  line-height: 1.2;
 }
 
 .navegacion {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 .nav-enlace {
-  display: inline-block;
-  padding: 6px 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
   border-radius: var(--radius);
   text-decoration: none;
-  color: var(--text);
+  color: var(--text-muted);
   font-weight: 500;
+  font-size: 0.88rem;
   border: 1px solid transparent;
+  transition: all 0.15s ease;
 }
 
 .nav-enlace:hover {
   background: var(--surface-alt);
+  color: var(--text);
+}
+
+.nav-enlace svg {
+  opacity: 0.75;
+}
+
+.nav-enlace:hover svg {
+  opacity: 1;
 }
 
 .nav-enlace-activo {
-  background: var(--primary);
-  color: var(--primary-contrast);
+  background: #1e3a5f;
+  color: #60a5fa;
+  border-color: rgba(96, 165, 250, 0.25);
+  font-weight: 600;
 }
 
-.nav-enlace-activo:hover {
-  background: var(--primary-hover);
-  color: var(--primary-contrast);
+.nav-enlace-activo svg {
+  opacity: 1;
 }
 
 .barra-usuario {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  font-size: 0.92rem;
+  gap: 12px;
+  font-size: 0.86rem;
+  color: var(--text-muted);
 }
 
 .insignia-usuario {
-  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.insignia-usuario strong {
+  color: var(--text);
 }
 
 .insignia-rol {
   display: inline-block;
-  padding: 2px 8px;
+  padding: 1px 8px;
   border-radius: 999px;
-  font-size: 0.78rem;
+  font-size: 0.72rem;
   font-weight: 600;
   background: var(--surface-alt);
   border: 1px solid var(--border);
   color: var(--text);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.btn-salir {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .contenedor {
@@ -580,27 +633,248 @@ code {
   }
 }
 
-.campos-config {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 4px 20px;
+.encabezado-seccion-pagina {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 0 0 24px;
 }
 
-.campo-config {
-  padding: 8px 0;
+.icono-titulo-pagina {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background: rgba(59, 130, 246, 0.12);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.22);
+  flex-shrink: 0;
 }
 
-.campo-config code {
-  font-size: 0.8rem;
+.icono-titulo-pagina svg {
+  width: 26px;
+  height: 26px;
+}
+
+.textos-titulo-pagina {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.textos-titulo-pagina h1 {
+  margin: 0;
+  font-size: 1.55rem;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.2;
+}
+
+.textos-titulo-pagina .subtitulo {
+  margin: 0;
+  font-size: 0.92rem;
   color: var(--text-muted);
 }
 
-label.casilla {
+.panel-config, fieldset {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 22px 24px;
+  margin: 0 0 22px;
+  box-shadow: var(--shadow);
+}
+
+fieldset.panel-config > legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
+.seccion-cabecera {
   display: flex;
   align-items: center;
+  gap: 14px;
+  margin-bottom: 20px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.seccion-icono {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: rgba(59, 130, 246, 0.12);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.2);
+  flex-shrink: 0;
+}
+
+.seccion-icono svg {
+  width: 20px;
+  height: 20px;
+}
+
+.seccion-textos {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.seccion-titulo {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.25;
+}
+
+.seccion-subtitulo {
+  margin: 0;
+  font-size: 0.83rem;
+  color: var(--text-muted);
+  line-height: 1.3;
+}
+
+.canal-en-proceso {
+  opacity: 0.95;
+}
+
+.caja-en-proceso {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px dashed rgba(56, 189, 248, 0.35);
+  border-radius: 8px;
+  padding: 14px 18px;
+}
+
+.badge-proceso {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: #0284c7;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.texto-en-proceso {
+  color: var(--text-muted);
+  font-size: 0.88rem;
+}
+
+.campos-config {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px 20px;
+}
+
+@media (max-width: 960px) {
+  .campos-config {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .campos-config {
+    grid-template-columns: 1fr;
+  }
+}
+
+.campo-config {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0;
+}
+
+.campo-config label {
+  margin: 0;
+  cursor: pointer;
+}
+
+.campo-etiqueta-fila {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
+}
+
+.etiqueta-nombre {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.campo-config .ayuda-campo {
+  display: block;
+  margin-top: 1px;
+}
+
+.campo-config .ayuda-campo code {
+  font-size: 0.76rem;
+  color: #64748b;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.campo-config input[type="text"],
+.campo-config input[type="password"],
+.campo-config select {
+  width: 100%;
+  padding: 8px 12px;
+  font-size: 0.9rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.campo-config input:focus,
+.campo-config select:focus {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.25);
+  outline: none;
+}
+
+.campo-opciones {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+label.casilla {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
   font-weight: 400;
-  margin-top: 6px;
+  color: var(--text-muted);
+  cursor: pointer;
+  margin-top: 3px;
+}
+
+label.casilla input[type="checkbox"] {
+  accent-color: #3b82f6;
+  cursor: pointer;
+}
+
+label.casilla.casilla-peligro {
+  color: #f87171;
+  font-weight: 500;
+  margin-top: 5px;
 }
 
 .visualmente-oculto {
@@ -612,80 +886,103 @@ label.casilla {
   white-space: nowrap;
 }
 
-.chat-ventana {
-  display: flex;
-  flex-direction: column;
+.btn-guardar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   gap: 8px;
-  min-height: 280px;
-  max-height: 60vh;
-  overflow-y: auto;
-  padding: 12px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 0.95rem;
+  font-weight: 600;
+  padding: 10px 22px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35);
+  transition: all 0.15s ease;
 }
 
-.chat-burbuja {
-  max-width: 85%;
-  padding: 8px 12px;
-  border-radius: 14px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.btn-guardar:hover {
+  background: #1d4ed8;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.45);
+  transform: translateY(-1px);
 }
 
-.chat-burbuja-persona {
-  align-self: flex-end;
-  background: var(--primary);
-  color: var(--primary-contrast);
-}
-
-.chat-burbuja-bot {
-  align-self: flex-start;
-  background: var(--surface);
-  border: 1px solid var(--border);
-}
-
-.chat-opciones {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-self: flex-start;
-}
-
-.chat-nota {
-  align-self: center;
-  font-size: 0.85rem;
-  color: var(--text-muted);
-}
-
-.chat-envio {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 10px;
-}
-
-.chat-envio input[type="text"] {
-  flex: 1;
-  min-width: 200px;
-}
-
-.selector-publicacion {
-  margin-top: 12px;
-}
-
-.canal-en-proceso {
-  opacity: 0.75;
-  border-style: dashed;
+.btn-guardar:active {
+  transform: translateY(0);
 }
 
 .alerta-envios {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   background: var(--error-bg);
-  border-left: 4px solid var(--error-border);
+  border: 1px solid var(--error-border);
   color: var(--error-text);
-  padding: 10px 14px;
-  border-radius: var(--radius);
-  margin: 0 0 16px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  margin: 0 0 18px;
+  box-shadow: var(--shadow);
+}
+
+.alerta-envios .alerta-icono {
+  display: flex;
+  align-items: center;
+  color: #f87171;
+  flex-shrink: 0;
+}
+
+.alerta-envios .alerta-contenido {
+  flex: 1;
+  font-size: 0.92rem;
+}
+
+.btn-cerrar-alerta {
+  background: none;
+  border: none;
+  color: inherit;
+  font-size: 1.4rem;
+  line-height: 1;
+  padding: 0 4px;
+  cursor: pointer;
+  opacity: 0.65;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-cerrar-alerta:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.aviso-info {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  color: var(--warn-text);
+  padding: 14px 16px;
+  border-radius: 10px;
+  margin: 0 0 22px;
+  box-shadow: var(--shadow);
+}
+
+.aviso-info .alerta-icono {
+  display: flex;
+  align-items: center;
+  color: #facc15;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.aviso-info .alerta-contenido {
+  flex: 1;
+  font-size: 0.88rem;
+  line-height: 1.45;
 }
 """
 
@@ -705,6 +1002,16 @@ def js() -> str:
     var mensaje = (boton && boton.getAttribute("data-confirmar")) || form.getAttribute("data-confirmar");
     if (mensaje && !window.confirm(mensaje)) {
       ev.preventDefault();
+    }
+  });
+
+  document.addEventListener("click", function (ev) {
+    var btn = ev.target.closest(".btn-cerrar-alerta");
+    if (btn) {
+      var alerta = btn.closest(".alerta, .alerta-envios, .aviso-info");
+      if (alerta) {
+        alerta.remove();
+      }
     }
   });
 
@@ -1033,12 +1340,143 @@ def js() -> str:
 """
 
 
+def _svg_escudo_flacso() -> str:
+    return (
+        '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+        'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>'
+        '</svg>'
+    )
+
+
+def _svg_usuario() -> str:
+    return (
+        '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+        'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>'
+        '</svg>'
+    )
+
+
+def _svg_clave() -> str:
+    return (
+        '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+        'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>'
+        '</svg>'
+    )
+
+
+def _svg_salir() -> str:
+    return (
+        '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+        'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>'
+        '</svg>'
+    )
+
+
+def _svg_icono_nav(clave: str, tamano: int = 16) -> str:
+    t = str(tamano)
+    base = f'<svg width="{t}" height="{t}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    if clave == "palabras":
+        return base + '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>'
+    if clave == "chat":
+        return base + '<path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4c0-1.1.9-2 2-2h8a2 2 0 0 1 2 2v5Z"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/></svg>'
+    if clave == "estado":
+        return base + '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>'
+    if clave == "configuracion":
+        return (
+            base
+            + '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>'
+            + '</svg>'
+        )
+    if clave == "usuarios":
+        return base + '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>'
+    if clave == "clave":
+        return _svg_clave()
+    return base + '<circle cx="12" cy="12" r="9"/></svg>'
+
+
+def _svg_icono_seccion(grupo: str) -> str:
+    base = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    if grupo == "Gemini":
+        return base + '<path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/><path d="M5 3v4"/><path d="M3 5h4"/></svg>'
+    if grupo == "Meta: datos comunes":
+        return base + '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>'
+    if grupo == "Instagram":
+        return base + '<rect width="20" height="20" x="2" y="2" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>'
+    if grupo in ("Facebook (Messenger)", "Messenger"):
+        return base + '<path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"/></svg>'
+    if grupo == "WhatsApp":
+        return base + '<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>'
+    if grupo == "Envíos y límites":
+        return base + '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>'
+    if grupo == "Límites y retención":
+        return base + '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>'
+    if grupo == "Registro de consultas":
+        return base + '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/></svg>'
+    if grupo == "Solo por SSH":
+        return base + '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>'
+    if grupo in ("Últimos cambios", "Historial"):
+        return base + '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><polyline points="12 7 12 12 15 15"/></svg>'
+    return base + '<circle cx="12" cy="12" r="9"/></svg>'
+
+
+def _svg_alerta_peligro() -> str:
+    return (
+        '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+        'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        '<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>'
+        '</svg>'
+    )
+
+
+def _svg_info() -> str:
+    return (
+        '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+        'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>'
+        '</svg>'
+    )
+
+
+def _svg_ok() -> str:
+    return (
+        '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+        'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>'
+        '</svg>'
+    )
+
+
+def _svg_guardar() -> str:
+    return (
+        '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+        'stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        '<polyline points="20 6 9 17 4 12"/>'
+        '</svg>'
+    )
+
+
 def _alertas(aviso: str = "", error: str = "") -> str:
     partes: list[str] = []
     if aviso:
-        partes.append(f'<p class="alerta ok" role="status">{_esc(aviso)}</p>')
+        partes.append(
+            '<div class="alerta ok" role="status">'
+            f'<span class="alerta-icono">{_svg_ok()}</span>'
+            f'<span class="alerta-contenido">{_esc(aviso)}</span>'
+            '<button type="button" class="btn-cerrar-alerta" aria-label="Cerrar aviso">&times;</button>'
+            '</div>'
+        )
     if error:
-        partes.append(f'<p class="alerta error" role="alert">{_esc(error)}</p>')
+        partes.append(
+            '<div class="alerta error" role="alert">'
+            f'<span class="alerta-icono">{_svg_alerta_peligro()}</span>'
+            f'<span class="alerta-contenido">{_esc(error)}</span>'
+            '<button type="button" class="btn-cerrar-alerta" aria-label="Cerrar aviso">&times;</button>'
+            '</div>'
+        )
     return "".join(partes)
 
 
@@ -1066,6 +1504,7 @@ def _marco(
     contenido: str,
     aviso: str = "",
     error: str = "",
+    subtitulo: str = "",
 ) -> str:
     items_nav = [
         ("palabras", "/admin/palabras", "Palabras clave"),
@@ -1080,7 +1519,8 @@ def _marco(
     for clave, ruta, etiqueta in items_nav:
         clase = "nav-enlace nav-enlace-activo" if clave == seccion_activa else "nav-enlace"
         aria = ' aria-current="page"' if clave == seccion_activa else ""
-        enlaces_nav.append(f'<a href="{ruta}" class="{clase}"{aria}>{_esc(etiqueta)}</a>')
+        icono = _svg_icono_nav(clave, 16)
+        enlaces_nav.append(f'<a href="{ruta}" class="{clase}"{aria}>{icono}<span>{_esc(etiqueta)}</span></a>')
 
     clase_clave = "nav-enlace nav-enlace-activo" if seccion_activa == "clave" else "nav-enlace"
     aria_clave = ' aria-current="page"' if seccion_activa == "clave" else ""
@@ -1090,25 +1530,34 @@ def _marco(
         '<header class="encabezado">'
         '<div class="encabezado-interior">'
         '<div class="marca">'
+        f'<span class="marca-escudo">{_svg_escudo_flacso()}</span>'
+        '<div class="marca-textos">'
         '<span class="marca-institucion">FLACSO Uruguay</span>'
         '<a href="/admin/palabras" class="marca-titulo">Panel del Asistente IA</a>'
+        "</div>"
         "</div>"
         '<nav class="navegacion" aria-label="Navegación principal">'
         + " ".join(enlaces_nav)
         + "</nav>"
         '<div class="barra-usuario">'
-        f'<span class="insignia-usuario">Conectado como <strong>{_esc(sesion.usuario)}</strong></span>'
+        f'<span class="insignia-usuario">{_svg_usuario()}<span>Conectado como <strong>{_esc(sesion.usuario)}</strong></span></span>'
         f'<span class="insignia-rol">{_esc(sesion.rol)}</span>'
-        f'<a href="/admin/clave" class="{clase_clave}"{aria_clave}>Cambiar clave</a>'
+        f'<a href="/admin/clave" class="{clase_clave}"{aria_clave}>{_svg_clave()}<span>Cambiar clave</span></a>'
         '<form method="post" action="/admin/salir" class="form-inline">'
         f'<input type="hidden" name="csrf" value="{_esc(sesion.csrf)}">'
-        '<button type="submit" class="btn-secundario btn-chico">Salir</button>'
+        f'<button type="submit" class="btn-secundario btn-chico btn-salir" title="Cerrar sesión">{_svg_salir()}<span>Salir</span></button>'
         "</form>"
         "</div>"
         "</div>"
         "</header>"
         '<main id="contenido-principal" class="contenedor">'
+        '<div class="encabezado-seccion-pagina">'
+        f'<div class="icono-titulo-pagina">{_svg_icono_nav(seccion_activa, 26)}</div>'
+        '<div class="textos-titulo-pagina">'
         f"<h1>{_esc(titulo)}</h1>"
+        + (f'<p class="subtitulo">{_esc(subtitulo)}</p>' if subtitulo else "")
+        + "</div>"
+        "</div>"
         + _alertas(aviso=aviso, error=error)
         + contenido
         + "</main>"
@@ -1526,6 +1975,20 @@ _ETIQUETAS_CONFIG = {
 }
 
 
+_SUBTITULOS_CONFIG = {
+    "Gemini": "Configuración del modelo de IA principal.",
+    "Meta: datos comunes": "Parámetros compartidos de la API de Meta (Instagram, Facebook o Messenger).",
+    "Instagram": "Configuración del canal de Instagram.",
+    "Facebook (Messenger)": "Configuración del canal de Facebook Messenger.",
+    "WhatsApp": "Configuración del canal de WhatsApp.",
+    "Envíos y límites": "Reglas generales de envíos y control de uso.",
+    "Límites y retención": "Ventanas, cuotas y tiempos de retención del asistente.",
+    "Registro de consultas": "Integración para registrar consultas hacia WordPress.",
+    "Solo por SSH": "Si se rompen, el servicio o el panel dejan de funcionar: se cambian en el .env del servidor.",
+    "Últimos cambios": "Se registra quién cambió qué variable, nunca el valor.",
+}
+
+
 def _control_config(c: CampoConfig) -> str:
     nombre = f"v__{c.variable}"
     ident = f"cfg-{c.variable}"
@@ -1554,13 +2017,17 @@ def _campo_config(c: CampoConfig) -> str:
     restaurar = (f'<label class="casilla"><input type="checkbox" name="restaurar__{_esc(c.variable)}" value="si">'
                  "Volver al valor del .env</label>") if c.origen == "panel" else ""
     confirmar = (
-        '<label class="casilla"><input type="checkbox" name="confirmo_envios" value="si">'
+        '<label class="casilla casilla-peligro"><input type="checkbox" name="confirmo_envios" value="si">'
         "Confirmo que quiero activar los envíos reales: el bot va a mandar mensajes de verdad y registrar "
         "consultas que disparan correos.</label>"
     ) if c.variable == "meta_send_enabled" and c.valor != "true" else ""
     return (
         '<div class="campo-config">'
-        f'<label for="cfg-{_esc(c.variable)}">{_esc(etiqueta)} {origen}'
+        f'<label for="cfg-{_esc(c.variable)}">'
+        '<div class="campo-etiqueta-fila">'
+        f'<span class="etiqueta-nombre">{_esc(etiqueta)}</span>'
+        f'{origen}'
+        '</div>'
         f'<span class="ayuda-campo"><code>{_esc(c.variable.upper())}</code></span></label>'
         f"{_control_config(c)}{confirmar}{restaurar}"
         "</div>"
@@ -1580,41 +2047,87 @@ def vista_configuracion(
     envios = any(c.variable == "meta_send_enabled" and c.valor == "true" for c in campos)
     partes = []
     if envios:
-        partes.append('<p class="alerta-envios" role="status"><strong>Envíos reales activados:</strong> '
-                      "el bot manda mensajes y registra consultas de verdad.</p>")
+        partes.append(
+            '<div class="alerta-envios" role="status">'
+            f'<span class="alerta-icono">{_svg_alerta_peligro()}</span>'
+            '<div class="alerta-contenido">'
+            "<strong>Envíos reales activados:</strong> el bot manda mensajes y registra consultas de verdad."
+            '</div>'
+            '<button type="button" class="btn-cerrar-alerta" aria-label="Cerrar aviso">&times;</button>'
+            '</div>'
+        )
     if editable:
         partes.append(
-            '<p class="aviso-info">Los cambios se aplican al guardar, sin reiniciar el servicio. Antes se valida '
-            "todo y, si cambia Gemini, se lo prueba. Lo que se fija acá tiene prioridad sobre el <code>.env</code> "
-            "y sobre <code>asistente-config</code>. Los secretos nunca se muestran. Aplicar detiene un momento la "
-            "atención de mensajes: un mensaje que se estaba procesando queda en revisión.</p>"
+            '<div class="aviso-info" role="status">'
+            f'<span class="alerta-icono">{_svg_info()}</span>'
+            '<div class="alerta-contenido">'
+            "Los cambios se aplican al guardar, sin reiniciar el servicio. Antes se valida todo y, si cambia Gemini, "
+            "se lo prueba. Lo que se fija acá tiene prioridad sobre el <code>.env</code> y sobre <code>asistente-config</code>. "
+            "Los secretos nunca se muestran. Aplicar detiene un momento la atención de mensajes: un mensaje que se estaba "
+            "procesando queda en revisión."
+            '</div>'
+            '<button type="button" class="btn-cerrar-alerta" aria-label="Cerrar aviso">&times;</button>'
+            '</div>'
         )
         grupos: dict[str, list[CampoConfig]] = {}
         for c in campos:
             grupos.setdefault(c.grupo, []).append(c)
         # WhatsApp todavía no existe en el código: solo se anuncia, sin campos ni variables.
         whatsapp = (
-            '<fieldset class="canal-en-proceso" aria-disabled="true"><legend>WhatsApp</legend>'
-            '<p class="texto-suave"><span class="estado-tag">En proceso</span> Todavía no está disponible: '
-            "cuando esté listo, sus credenciales se van a cargar acá.</p></fieldset>"
+            '<fieldset class="panel-config canal-en-proceso" aria-disabled="true">'
+            '<legend>WhatsApp</legend>'
+            '<div class="seccion-cabecera">'
+            f'<div class="seccion-icono">{_svg_icono_seccion("WhatsApp")}</div>'
+            '<div class="seccion-textos">'
+            '<h2 class="seccion-titulo">WhatsApp</h2>'
+            f'<p class="seccion-subtitulo">{_esc(_SUBTITULOS_CONFIG["WhatsApp"])}</p>'
+            '</div>'
+            '</div>'
+            '<div class="caja-en-proceso">'
+            '<span class="badge-proceso">En proceso</span>'
+            '<span class="texto-en-proceso">Todavía no está disponible; cuando esté listo, las credenciales se van a cargar acá.</span>'
+            '</div>'
+            '</fieldset>'
         )
-        bloques = "".join(
-            f"<fieldset><legend>{_esc(grupo)}</legend>"
-            f'<div class="campos-config">{"".join(_campo_config(c) for c in lista)}</div></fieldset>'
-            + (whatsapp if grupo == "Facebook (Messenger)" else "")
-            for grupo, lista in grupos.items()
-        )
+        bloques = []
+        for grupo, lista in grupos.items():
+            cabecera = (
+                '<div class="seccion-cabecera">'
+                f'<div class="seccion-icono">{_svg_icono_seccion(grupo)}</div>'
+                '<div class="seccion-textos">'
+                f'<h2 class="seccion-titulo">{_esc(grupo)}</h2>'
+                f'<p class="seccion-subtitulo">{_esc(_SUBTITULOS_CONFIG.get(grupo, ""))}</p>'
+                '</div>'
+                '</div>'
+            )
+            bloques.append(
+                f'<fieldset class="panel-config">'
+                f'<legend>{_esc(grupo)}</legend>'
+                f'{cabecera}'
+                f'<div class="campos-config">{"".join(_campo_config(c) for c in lista)}</div>'
+                f'</fieldset>'
+            )
+            if grupo == "Facebook (Messenger)":
+                bloques.append(whatsapp)
+
         partes.append(
             '<form method="post" action="/admin/configuracion">'
             f'<input type="hidden" name="csrf" value="{_esc(sesion.csrf)}">'
-            f"{bloques}"
-            '<div class="acciones-formulario"><button type="submit">Aplicar cambios</button></div>'
+            f'{"".join(bloques)}'
+            '<div class="acciones-formulario">'
+            f'<button type="submit" class="btn-guardar">{_svg_guardar()}<span>Aplicar cambios</span></button>'
+            '</div>'
             "</form>"
         )
     else:
         motivo = ("Solo un usuario con rol admin puede cambiar la configuración." if sesion.rol != "admin"
                   else "Cambiar la configuración requiere una base de datos persistente.")
-        partes.append(f'<p class="aviso-info">{_esc(motivo)} Los secretos nunca se muestran.</p>')
+        partes.append(
+            '<div class="aviso-info" role="status">'
+            f'<span class="alerta-icono">{_svg_info()}</span>'
+            f'<div class="alerta-contenido">{_esc(motivo)} Los secretos nunca se muestran.</div>'
+            '</div>'
+        )
         filas = "".join(
             "<tr>"
             f'<td data-label="Variable"><code>{_esc(c.variable)}</code></td>'
@@ -1624,7 +2137,15 @@ def vista_configuracion(
             for c in campos
         )
         partes.append(
-            '<section class="panel"><h2>Configuración editable</h2><table class="tabla-responsiva">'
+            '<section class="panel-config">'
+            '<div class="seccion-cabecera">'
+            f'<div class="seccion-icono">{_svg_icono_seccion("Configuración editable")}</div>'
+            '<div class="seccion-textos">'
+            '<h2 class="seccion-titulo">Configuración editable</h2>'
+            '<p class="seccion-subtitulo">Parámetros actuales del asistente.</p>'
+            '</div>'
+            '</div>'
+            '<table class="tabla-responsiva">'
             "<thead><tr><th>Variable</th><th>Valor</th><th>Origen</th></tr></thead>"
             f"<tbody>{filas}</tbody></table></section>"
         )
@@ -1638,9 +2159,14 @@ def vista_configuracion(
         for variable, valor, nota in fijas
     )
     partes.append(
-        '<section class="panel"><h2>Solo por SSH</h2>'
-        '<p class="texto-suave">Si se rompen, el servicio o el panel dejan de funcionar: se cambian en el '
-        "<code>.env</code> del servidor.</p>"
+        '<section class="panel-config">'
+        '<div class="seccion-cabecera">'
+        f'<div class="seccion-icono">{_svg_icono_seccion("Solo por SSH")}</div>'
+        '<div class="seccion-textos">'
+        '<h2 class="seccion-titulo">Solo por SSH</h2>'
+        f'<p class="seccion-subtitulo">{_esc(_SUBTITULOS_CONFIG["Solo por SSH"])}</p>'
+        '</div>'
+        '</div>'
         '<table class="tabla-responsiva"><thead><tr><th>Variable</th><th>Valor</th><th>Nota</th></tr></thead>'
         f"<tbody>{filas_fijas}</tbody></table></section>"
     )
@@ -1656,12 +2182,26 @@ def vista_configuracion(
             for h in historial
         )
         partes.append(
-            '<section class="panel"><h2>Últimos cambios</h2>'
-            '<p class="texto-suave">Se registra quién cambió qué variable, nunca el valor.</p>'
+            '<section class="panel-config">'
+            '<div class="seccion-cabecera">'
+            f'<div class="seccion-icono">{_svg_icono_seccion("Últimos cambios")}</div>'
+            '<div class="seccion-textos">'
+            '<h2 class="seccion-titulo">Últimos cambios</h2>'
+            f'<p class="seccion-subtitulo">{_esc(_SUBTITULOS_CONFIG["Últimos cambios"])}</p>'
+            '</div>'
+            '</div>'
             '<table class="tabla-responsiva"><thead><tr><th>Fecha (UTC)</th><th>Usuario</th><th>Variable</th>'
             f"<th>Acción</th></tr></thead><tbody>{filas_historial}</tbody></table></section>"
         )
-    return _marco(sesion, "configuracion", "Configuración del servicio", "".join(partes), aviso=aviso, error=error)
+    return _marco(
+        sesion,
+        "configuracion",
+        "Configuración del servicio",
+        "".join(partes),
+        aviso=aviso,
+        error=error,
+        subtitulo="Ajustá los parámetros del Asistente IA, sus canales y sus límites de uso.",
+    )
 
 
 def vista_usuarios(
