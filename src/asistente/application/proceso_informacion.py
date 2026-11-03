@@ -75,7 +75,11 @@ class _Interpretacion(BaseModel):
     nombre: str = ""
     apellido: str = ""
     correo: str = ""
-    pais: str = ""
+    pais: str = Field(
+        default="",
+        description="País de residencia: solo el país. Si nombró una ciudad, el país al que pertenece "
+        "(Montevideo → Uruguay). Vacío si no lo dijo.",
+    )
     profesion: str = ""
     # Solo estas opciones (las del formulario web); vacío si no lo dijo.
     nivel_academico: Literal["", *NIVELES] = ""

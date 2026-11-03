@@ -23,6 +23,29 @@ PAISES = (
 )
 
 
+# La gente contesta con su ciudad («Montevideo»): se traduce al país. Solo nombres que no son ambiguos
+# entre países de la lista (por eso no figuran «La Paz» ni «San José»).
+CIUDADES = {
+    "Uruguay": (
+        "montevideo", "canelones", "maldonado", "punta del este", "salto", "paysandu", "rivera", "colonia",
+        "colonia del sacramento", "tacuarembo", "rocha", "melo", "artigas", "durazno", "florida", "minas",
+        "mercedes", "fray bentos", "treinta y tres", "trinidad", "dolores", "las piedras", "pando",
+        "ciudad de la costa", "san carlos", "young", "carmelo", "nueva helvecia",
+    ),
+    "Argentina": ("buenos aires", "caba", "cordoba", "rosario", "mendoza", "la plata", "tucuman",
+                  "mar del plata", "salta", "santa fe", "neuquen", "bariloche", "ushuaia"),
+    "Chile": ("santiago", "santiago de chile", "valparaiso", "vina del mar", "concepcion", "temuco"),
+    "Perú": ("lima", "cusco", "arequipa", "trujillo"),
+    "Colombia": ("bogota", "medellin", "cali", "barranquilla", "cartagena"),
+    "Ecuador": ("quito", "guayaquil", "cuenca"),
+    "Paraguay": ("asuncion", "ciudad del este", "encarnacion"),
+    "Venezuela": ("caracas", "maracaibo", "valencia", "barquisimeto"),
+    "Brasil": ("sao paulo", "rio de janeiro", "brasilia", "porto alegre", "curitiba"),
+    "México": ("ciudad de mexico", "cdmx", "guadalajara", "monterrey", "puebla"),
+    "Bolivia": ("santa cruz de la sierra", "cochabamba", "sucre", "el alto"),
+}
+
+
 class NivelAcademico(StrEnum):
     """Mismas opciones (y mismo texto) que el campo «Nivel académico» del formulario web."""
 
@@ -146,9 +169,15 @@ def _pais(valor: str) -> str | None:
     limpio = _texto(valor, 2, 100)
     if limpio is None:
         return None
-    for conocido in PAISES:
-        if _sin_acentos(conocido) == _sin_acentos(limpio):
-            return conocido
+    # «Montevideo, Uruguay»: vale lo último; «Montevideo» solo: se traduce a su país.
+    for candidato in (limpio, limpio.rsplit(",", 1)[-1].strip()):
+        buscado = _sin_acentos(candidato)
+        for conocido in PAISES:
+            if _sin_acentos(conocido) == buscado:
+                return conocido
+        for pais, ciudades in CIUDADES.items():
+            if buscado in ciudades:
+                return pais
     return limpio
 
 

@@ -652,3 +652,14 @@ def test_el_simulador_no_acumula_consultas_sin_limite():
         asyncio.run(simulador.registrar(consulta))
     assert len(simulador.simuladas) == 50
 
+
+
+@pytest.mark.parametrize("escrito,esperado", [
+    ("Montevideo", "Uruguay"), (" montevideo ", "Uruguay"), ("Punta del Este", "Uruguay"),
+    ("Montevideo, Uruguay", "Uruguay"), ("Buenos Aires, Argentina", "Argentina"), ("Bogotá", "Colombia"),
+    ("Asunción", "Paraguay"), ("São Paulo", "Brasil"), ("chile", "Chile"), ("Perú", "Perú"),
+    ("España", "España"), ("Madrid", "Madrid"), ("La Paz", "La Paz"),  # fuera de la lista o ambiguo: queda como lo escribió
+])
+def test_una_ciudad_en_el_pais_se_traduce_a_su_pais(escrito, esperado):
+    datos, rechazados = aplicar(DatosContacto(), {**DATOS, "pais": escrito})
+    assert not rechazados and datos.pais == esperado
