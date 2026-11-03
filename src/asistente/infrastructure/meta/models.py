@@ -43,6 +43,17 @@ class EventoMeta:
 
 
 @dataclass(frozen=True)
+class PublicacionMeta:
+    """Una publicación de la cuenta, tal como la devuelve Instagram (para elegirla en el panel)."""
+
+    id: str
+    titulo: str  # el epígrafe; puede venir vacío
+    permalink: str
+    tipo: str  # IMAGE, VIDEO, CAROUSEL_ALBUM…; vacío si la API no lo informa
+    fecha: str  # ISO 8601 tal cual llega
+
+
+@dataclass(frozen=True)
 class ResultadoEnvio:
     """Resultado del intento de envío a través de la API Graph."""
 

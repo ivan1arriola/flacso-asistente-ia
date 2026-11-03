@@ -166,6 +166,12 @@ por `;`, y el privado las lista numeradas («Responda con el número»); una cat
 `proximas_convocatorias` con el tipo. Quien vuelve a comentar la misma publicación no recibe otro privado, y los correos o
 teléfonos que la gente escribe en el comentario se enmascaran antes de guardarse.
 
+**Elegir la publicación sin pegar IDs:** en el formulario de palabras clave, el buscador de «Publicación» consulta a Instagram
+(`GET /{cuenta}/media`, las 150 más recientes, con caché de 5 minutos) y se busca por epígrafe o por el código del enlace. También se
+puede pegar el enlace (`instagram.com/p/…`) o el código: el panel lo traduce al ID numérico que usa Meta en los webhooks. Hace falta
+el token de acceso de Instagram con el permiso `instagram_business_basic`. Si Meta rechaza un campo se reintenta con menos; los
+campos y la paginación de esa lectura **no se verificaron contra la referencia de Meta** (no se pudo leer): probar con la cuenta real.
+
 **Panel web:** `https://ia.flacso.edu.uy/admin/palabras`. Se activa con `ADMIN_TOKEN` (mínimo 32 caracteres,
 `openssl rand -hex 32`) y `META_COMENTARIOS_ENABLED=true`; sin eso responde 404. Permite agregar, activar/desactivar y quitar
 palabras clave y probar un comentario sin enviar nada. Entra con esa clave (cookie firmada de 8 h, HttpOnly, Secure, SameSite

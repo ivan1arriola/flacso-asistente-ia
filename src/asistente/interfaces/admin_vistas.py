@@ -670,6 +670,10 @@ label.casilla {
   min-width: 200px;
 }
 
+.selector-publicacion {
+  margin-top: 12px;
+}
+
 .canal-en-proceso {
   opacity: 0.75;
   border-style: dashed;
@@ -886,6 +890,52 @@ def js() -> str:
   } else {
     inicializarPalabras();
   }
+  // Elegir publicación: busca entre las de la cuenta (la API de Instagram) en vez de pegar un ID.
+  var buscarPub = document.getElementById("buscar-publicacion");
+  if (buscarPub) {
+    var listaPub = document.getElementById("lista-publicaciones");
+    var campoPub = document.getElementById("campo-publicacion");
+    var elegidaPub = document.getElementById("publicacion-elegida");
+    var errorPub = document.getElementById("publicacion-error");
+    var esperaPub = null;
+    var pedirPub = function () {
+      window.fetch("/admin/api/publicaciones?q=" + encodeURIComponent(buscarPub.value), { credentials: "same-origin" })
+        .then(function (r) { return r.json(); })
+        .then(function (datos) {
+          listaPub.innerHTML = "";
+          errorPub.hidden = !datos.error;
+          errorPub.textContent = datos.error || "";
+          var items = datos.publicaciones || [];
+          listaPub.hidden = !items.length;
+          items.forEach(function (p) {
+            var li = document.createElement("li");
+            li.className = "sugerencia-item";
+            li.setAttribute("role", "option");
+            li.tabIndex = 0;
+            var resumen = p.titulo || "(sin epígrafe)";
+            if (resumen.length > 90) { resumen = resumen.slice(0, 90) + "…"; }
+            li.textContent = (p.fecha ? p.fecha + " · " : "") + resumen;
+            var elegir = function () {
+              campoPub.value = p.id;
+              elegidaPub.hidden = false;
+              elegidaPub.textContent = "Elegida: " + (p.fecha ? p.fecha + " · " : "") + resumen + " (ID " + p.id + ")";
+              listaPub.hidden = true;
+              buscarPub.value = "";
+            };
+            li.addEventListener("click", elegir);
+            li.addEventListener("keydown", function (ev) { if (ev.key === "Enter") { elegir(); } });
+            listaPub.appendChild(li);
+          });
+        })
+        .catch(function () { errorPub.hidden = false; errorPub.textContent = "No se pudo consultar Instagram."; });
+    };
+    buscarPub.addEventListener("focus", pedirPub);
+    buscarPub.addEventListener("input", function () {
+      window.clearTimeout(esperaPub);
+      esperaPub = window.setTimeout(pedirPub, 250);
+    });
+  }
+
   // Probar chat: manda el mensaje al bot en modo prueba y dibuja la respuesta.
   var chat = document.getElementById("chat-ventana");
   if (chat) {
@@ -1106,7 +1156,16 @@ def _objetivo_y_tipo(d: Disparador) -> tuple[str, str]:
     return str(objetivo), str(tipo)
 
 
-def _fila_disparador(d: Disparador, csrf: str) -> str:
+def _celda_publicacion(publicacion: str, nombres: dict[str, str]) -> str:
+    if not publicacion:
+        return "todas"
+    nombre = nombres.get(publicacion)
+    if nombre:
+        return f"{_esc(nombre)}<br><small class=\"texto-suave\">ID {_esc(publicacion)}</small>"
+    return _esc(publicacion)
+
+
+def _fila_disparador(d: Disparador, csrf: str, nombres: dict[str, str] | None = None) -> str:
     destino = ", ".join(f"{k}: {v}" for k, v in d.parametros.items()) or "—"
     palabras_txt = ", ".join(d.palabras)
     objetivo, tipo = _objetivo_y_tipo(d)
@@ -1119,7 +1178,7 @@ def _fila_disparador(d: Disparador, csrf: str) -> str:
         f'<td data-label="Id"><code>{_esc(d.id)}</code></td>'
         f'<td data-label="Palabras">{_esc(palabras_txt or "(por defecto)")}</td>'
         f'<td data-label="Responde"><strong>{_esc(d.respuesta)}</strong><br><small class="texto-suave">{_esc(destino)}</small></td>'
-        f'<td data-label="Publicación">{_esc(d.publicacion or "todas")}</td>'
+        f'<td data-label="Publicación">{_celda_publicacion(d.publicacion, nombres or {})}</td>'
         f'<td data-label="Activa"><span class="{estado_clase}">{estado_txt}</span></td>'
         '<td data-label="Acciones">'
         '<button type="button" class="btn-secundario btn-chico" '
@@ -1150,9 +1209,10 @@ def vista_palabras(
     resultado: str = "",
     aviso: str = "",
     error: str = "",
+    nombres_publicaciones: dict[str, str] | None = None,
 ) -> str:
     """Pantalla de gestión de palabras clave de comentarios públicos."""
-    filas = "".join(_fila_disparador(d, sesion.csrf) for d in disparadores)
+    filas = "".join(_fila_disparador(d, sesion.csrf, nombres_publicaciones) for d in disparadores)
     if not filas:
         filas = '<tr><td colspan="6" data-label="Estado">Todavía no hay palabras clave configuradas.</td></tr>'
 
@@ -1215,7 +1275,19 @@ def vista_palabras(
         '<label for="campo-tipo">Tipo de propuesta'
         f'<select id="campo-tipo" name="tipo">{opciones_tipo}</select>'
         "</label>"
-        '<label for="campo-publicacion">ID de la publicación (opcional)'
+        '<div class="selector-publicacion">'
+        '<label for="buscar-publicacion">Publicación (opcional)'
+        '<span class="ayuda-campo">Buscá por epígrafe entre las publicaciones de la cuenta de Instagram. '
+        "Vacío = vale para todas.</span>"
+        '<input id="buscar-publicacion" type="search" autocomplete="off" placeholder="Escribí parte del epígrafe">'
+        "</label>"
+        '<p id="publicacion-elegida" class="texto-suave" hidden></p>'
+        '<p id="publicacion-error" class="alerta error" role="alert" hidden></p>'
+        '<ul id="lista-publicaciones" class="sugerencias" role="listbox" hidden></ul>'
+        "</div>"
+        '<label for="campo-publicacion">ID o enlace de la publicación'
+        '<span class="ayuda-campo">Se completa solo al elegir una; también podés pegar el enlace '
+        "(instagram.com/p/…) o el ID numérico.</span>"
         '<span class="ayuda-campo">Vacío = vale para todas las publicaciones.</span>'
         '<input id="campo-publicacion" type="text" name="publicacion">'
         "</label>"

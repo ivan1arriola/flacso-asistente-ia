@@ -3,7 +3,7 @@
 from typing import Any
 import httpx
 
-from asistente.infrastructure.meta.models import MetaCuenta, ResultadoEnvio
+from asistente.infrastructure.meta.models import MetaCuenta, PublicacionMeta, ResultadoEnvio
 from asistente.interfaces.presentacion import (
     Mensaje,
     MensajeBotones,
@@ -44,6 +44,69 @@ class MetaClient:
     async def responder_publico(self, comentario_id: str, texto: str) -> ResultadoEnvio:
         """Respuesta visible debajo del comentario."""
         return await self._post(f"{self._base()}/{comentario_id}/replies", {"message": texto}, "id")
+
+    # Si Meta rechaza algún campo (400), se reintenta con menos: lo mínimo es el ID y el enlace.
+    _CAMPOS_PUBLICACION = (
+        ("id", "caption", "permalink", "timestamp", "media_type"),
+        ("id", "caption", "permalink", "timestamp"),
+        ("id", "permalink"),
+    )
+
+    async def listar_publicaciones(
+        self, paginas: int = 3, por_pagina: int = 50
+    ) -> tuple[list[PublicacionMeta], str]:
+        """Las publicaciones más recientes de la cuenta. Devuelve (lista, código de error o vacío)."""
+        codigo = ""
+        for campos in self._CAMPOS_PUBLICACION:
+            lista, codigo = await self._publicaciones(campos, paginas, por_pagina)
+            if lista is not None:
+                return lista, ""
+            if not codigo.startswith("http_400"):
+                break
+        return [], codigo
+
+    async def _publicaciones(
+        self, campos: tuple[str, ...], paginas: int, por_pagina: int
+    ) -> tuple[list[PublicacionMeta] | None, str]:
+        url = f"{self._base()}/{self.cuenta.account_id}/media"
+        headers = {"Authorization": f"Bearer {self.cuenta.access_token}"}
+        encontradas: list[PublicacionMeta] = []
+        despues = ""
+        for _ in range(paginas):
+            params = {"fields": ",".join(campos), "limit": por_pagina}
+            if despues:
+                params["after"] = despues
+            try:
+                respuesta = await self._http.get(url, params=params, headers=headers, follow_redirects=False)
+            except httpx.TimeoutException:
+                return None, "timeout"
+            except Exception:
+                return None, "error_transporte"
+            if not respuesta.is_success:
+                codigo = f"http_{respuesta.status_code}"
+                try:
+                    interno = respuesta.json().get("error", {}).get("code")
+                    if isinstance(interno, int) and not isinstance(interno, bool):
+                        codigo += f":{interno}"
+                except Exception:
+                    pass
+                return None, codigo
+            try:
+                datos = respuesta.json()
+                for item in datos.get("data") or []:
+                    if isinstance(item, dict) and str(item.get("id") or "").strip():
+                        encontradas.append(PublicacionMeta(
+                            id=str(item["id"]), titulo=str(item.get("caption") or ""),
+                            permalink=str(item.get("permalink") or ""), tipo=str(item.get("media_type") or ""),
+                            fecha=str(item.get("timestamp") or ""),
+                        ))
+                paginacion = datos.get("paging") or {}
+                despues = str((paginacion.get("cursors") or {}).get("after") or "")
+                if not despues or not paginacion.get("next"):
+                    break
+            except Exception:
+                return None, "respuesta_invalida"
+        return encontradas, ""
 
     def _base(self) -> str:
         host = "graph.instagram.com" if self.cuenta.channel == "instagram" else "graph.facebook.com"

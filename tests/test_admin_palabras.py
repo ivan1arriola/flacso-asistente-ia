@@ -180,7 +180,7 @@ async def test_el_panel_guarda_una_lista_de_propuestas_separada_por_punto_y_coma
     csrf, _ = await login(http)
     r = await http.post("/admin/palabras/guardar", data={
         "csrf": csrf, "id": "inau", "palabras": "", "respuesta": "elegir_programa",
-        "objetivo": "Maestría A; Diploma B ;; Seminario C", "publicacion": "P1",
+        "objetivo": "Maestría A; Diploma B ;; Seminario C", "publicacion": "17900000000000001",
     })
     assert r.status_code == 303 and "Guardada" in r.headers["location"]
     store = DisparadorStore(url)
@@ -189,7 +189,7 @@ async def test_el_panel_guarda_una_lista_de_propuestas_separada_por_punto_y_coma
     pagina = (await http.get("/admin/palabras")).text
     assert "Maestría A; Diploma B; Seminario C" in pagina
     una = await http.post("/admin/palabras/guardar", data={
-        "csrf": csrf, "id": "x", "palabras": "", "respuesta": "elegir_programa", "objetivo": "Solo una", "publicacion": "P1",
+        "csrf": csrf, "id": "x", "palabras": "", "respuesta": "elegir_programa", "objetivo": "Solo una", "publicacion": "17900000000000001",
     })
     assert "error=Los+par" in una.headers["location"]
     await store.close()

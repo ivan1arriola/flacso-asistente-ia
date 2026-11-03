@@ -39,6 +39,14 @@ _TIPOS = ("cualquiera", "maestria", "diploma", "diplomado", "especializacion", "
 _fallos: dict[str, tuple[int, float]] = {}
 
 
+def _codigo_de_publicacion(texto: str) -> str:
+    """El código corto de una publicación a partir de su enlace («…/p/DbrFaraFCeJ/») o escrito tal cual."""
+    enlace = re.search(r"instagram\.com/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)", texto)
+    if enlace:
+        return enlace.group(1)
+    return texto if re.fullmatch(r"[A-Za-z0-9_-]{5,}", texto) else ""
+
+
 async def _leer_form(request: Request) -> dict[str, str]:
     cuerpo = await request.body()
     if len(cuerpo) > 64 * 1024:
@@ -222,14 +230,64 @@ def crear_router(settings: Settings) -> APIRouter:
         await usuarios.cambiar_clave(s['usuario'], d['nueva'])
         return cookie(s['usuario'], s['rol'])
 
+    async def publicaciones(request: Request, espera: float = 20) -> tuple[list, str]:
+        """Publicaciones de la cuenta de Instagram, con caché de 5 minutos. Devuelve (lista, motivo del error)."""
+        from asistente.infrastructure.meta.client import MetaClient
+        from asistente.infrastructure.meta.models import MetaCuenta
+
+        actual = vigente(request)
+        cuenta_id = actual.meta_instagram_account_id
+        acceso = actual.meta_instagram_access_token.get_secret_value()
+        if not (cuenta_id and acceso and actual.meta_graph_api_version):
+            return [], ("Para elegir una publicación, cargá en Configuración el ID de la cuenta, el token de "
+                        "acceso y la versión de Graph de Instagram.")
+        huella = (cuenta_id, acceso, actual.meta_graph_api_version)
+        guardada = getattr(request.app.state, "admin_publicaciones", None)
+        if guardada and guardada[0] == huella and time.monotonic() - guardada[1] < 300:
+            return guardada[2], ""
+        cliente = MetaClient(MetaCuenta("instagram", cuenta_id, acceso, "", "", actual.meta_graph_api_version))
+        try:
+            lista, codigo = await asyncio.wait_for(cliente.listar_publicaciones(), timeout=espera)
+        except Exception:
+            lista, codigo = [], "timeout"
+        finally:
+            await cliente.close()
+        if codigo:
+            return [], f"Instagram no devolvió las publicaciones ({codigo}). Revisá el token y los permisos, o escribí el ID a mano."
+        request.app.state.admin_publicaciones = (huella, time.monotonic(), lista)
+        return lista, ""
+
+    def nombre_corto(p) -> str:
+        titulo = " ".join(p.titulo.split())
+        return (titulo[:70] + "…") if len(titulo) > 70 else (titulo or "(sin epígrafe)")
+
+    @router.get("/admin/api/publicaciones")
+    async def api_publicaciones(request: Request, q: str = ""):
+        await exigir(request)
+        lista, motivo = await publicaciones(request)
+        if motivo:
+            return JSONResponse({"error": motivo, "publicaciones": []})
+        aguja = q.casefold().strip()
+        elegidas = [p for p in lista if not aguja or aguja in p.titulo.casefold()
+                    or aguja in p.permalink.casefold() or aguja in p.id][:15]
+        return JSONResponse({"publicaciones": [
+            {"id": p.id, "titulo": " ".join(p.titulo.split())[:160], "fecha": p.fecha[:10], "enlace": p.permalink, "tipo": p.tipo}
+            for p in elegidas
+        ]})
+
     @router.get("/admin/palabras")
     async def palabras(request: Request, probar: str = "", publicacion: str = "", aviso: str = "", error: str = ""):
         s = await exigir(request); _, store = persistente(request); filas = await store.listar()
+        nombres: dict[str, str] = {}
+        if any(f.publicacion for f in filas):
+            lista, _ = await publicaciones(request, espera=6)
+            nombres = {p.id: f"{nombre_corto(p)} ({p.fecha[:10]})" for p in lista}
         result = ""
         if probar:
             d = resolver(probar, publicacion, filas)
             result = d.accion + (f" → {d.disparador.id}" if d.disparador else "")
-        vista = _vista("vista_palabras", type("SesionVista", (), s)(), filas, probar, publicacion, result, aviso, error)
+        vista = _vista("vista_palabras", type("SesionVista", (), s)(), filas, probar, publicacion, result, aviso, error,
+                       nombres_publicaciones=nombres)
         if vista is not None: return HTMLResponse(vista)
         csrf = escape(s['csrf'])
         tabla = "".join(f"<tr><td>{escape(d.id)}</td><td>{escape(', '.join(d.palabras))}</td><td>{escape(d.respuesta)}</td><td>{escape(d.publicacion)}</td><td>{'Sí' if d.activo else 'No'}</td></tr>" for d in filas)
@@ -244,7 +302,15 @@ def crear_router(settings: Settings) -> APIRouter:
             parametros['programas']=[x.strip() for x in d.get('objetivo','').split(';') if x.strip()]
         elif clave and d.get('objetivo','').strip(): parametros[clave]=d['objetivo'].strip()
         if respuesta in _CON_TIPO and d.get('tipo','cualquiera')!='cualquiera': parametros['tipo']=d['tipo']
-        item=Disparador(d.get('id','').strip(), tuple(x.strip() for x in d.get('palabras','').split(',') if x.strip()), respuesta, parametros, d.get('publicacion','').strip())
+        publicacion = d.get('publicacion','').strip()
+        if publicacion and not publicacion.isdigit():  # un enlace o el código de la URL: se busca entre las de la cuenta
+            codigo = _codigo_de_publicacion(publicacion)
+            lista, _ = await publicaciones(request)
+            hallada = next((p for p in lista if codigo and f"/{codigo}/" in p.permalink), None)
+            if hallada is None:
+                return volver(error='No encontré esa publicación entre las de la cuenta: elegila de la lista o escribí su ID numérico.')
+            publicacion = hallada.id
+        item=Disparador(d.get('id','').strip(), tuple(x.strip() for x in d.get('palabras','').split(',') if x.strip()), respuesta, parametros, publicacion)
         if motivo:=validar_disparador(item): return volver(error=motivo)
         await store.guardar(item); return volver(aviso='Guardada.')
 
