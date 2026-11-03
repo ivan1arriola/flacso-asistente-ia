@@ -203,7 +203,7 @@ class Moderacion:
 
         aviso = await self._armar_aviso(comentario, veredicto, cliente)
         if not await self._store.crear(comentario.comentario_id, comentario.publicacion_id, comentario.texto,
-                                       veredicto.categoria, veredicto.motivo, aviso):
+                                       veredicto.categoria, veredicto.motivo, aviso, ",".join(veredicto.fuentes)):
             return True
         mensaje_id, motivo = await self._telegram.enviar_con_botones(aviso, _botones_decision(comentario.comentario_id))
         if mensaje_id is None:
@@ -223,8 +223,10 @@ class Moderacion:
         except Exception:
             pass
         lineas = ["⚠️ Comentario sospechoso en Instagram", "",
-                  f"Motivo (IA): {NOMBRES_CATEGORIA.get(veredicto.categoria, veredicto.categoria)}"
+                  f"Motivo: {NOMBRES_CATEGORIA.get(veredicto.categoria, veredicto.categoria)}"
                   f" · confianza {veredicto.confianza}"]
+        if veredicto.fuentes:
+            lineas.append(f"Detectado por: {' + '.join(veredicto.fuentes)}")
         if veredicto.motivo:
             lineas.append(f"Detalle: {veredicto.motivo}")
         if usuario:

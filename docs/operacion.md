@@ -193,16 +193,28 @@ solo texto, dentro de los 7 días (`META_COMENTARIOS_VENTANA_HORAS=144` deja un 
 
 ## Moderación de comentarios (Telegram)
 
-El sistema **detecta comentarios sospechosos** (insulto, odio, amenaza, spam o estafa) con una llamada a Gemini y los manda a un chat
-de Telegram **con tres botones**: 🙈 Ocultar · 🗑 Eliminar · ✅ Falsa alarma. **Nunca actúa por su cuenta**: decide una persona.
+El sistema **detecta comentarios sospechosos** (insulto, odio, amenaza, spam o estafa) con **dos capas independientes** (reglas propias
+y la IA de Gemini) y los manda a un chat de Telegram **con tres botones**: 🙈 Ocultar · 🗑 Eliminar · ✅ Falsa alarma. **Nunca actúa por su cuenta**: decide una persona.
 
 - **Ocultar** usa `POST /{comentario}?hide=true`: no borra, el comentario solo lo ve quien lo escribió. El mensaje queda con un botón
   «👁 Mostrar de nuevo» (`hide=false`).
 - **Eliminar** (`DELETE /{comentario}`) es definitivo: el primer toque pide una segunda confirmación.
 - **Falsa alarma** no toca Instagram y devuelve el comentario al flujo normal (p. ej. un pedido de información que la IA marcó de más).
 - Un comentario oculto no recibe respuesta (Instagram no permite responder a uno oculto).
-- Se marca solo lo hostil con confianza alta o media; lo dudoso no se marca. Si Gemini o Telegram fallan, el comentario sigue su curso
-  normal. Los pedidos simples («info», «me interesa») y los que solo traen emojis no gastan una llamada a la IA.
+- Se marca solo lo hostil con confianza alta o media; lo dudoso no se marca. Si Telegram falla, el comentario sigue su curso normal.
+  Los pedidos simples («info», «me interesa») y los que solo traen emojis no gastan una llamada a la IA.
+
+**Capas de detección** (se marca si **cualquiera** lo detecta; el aviso dice cuál: «reglas», «IA» o ambas, y si coinciden sube la confianza)
+- **Reglas propias** (`domain/reglas_moderacion.py`, sin dependencias ni IA): un puntaje con señales explicables. Insultos por intensidad,
+  odio, amenazas, spam (enlaces ajenos, «ganá dinero», bitcoin, muchas menciones) y, solo sumando, mayúsculas, signos repetidos y que el insulto
+  apunte a alguien. Entiende `p3lotudo` y `pelotudooo`, busca por palabra completa (`computadora` no dispara nada) y no marca críticas
+  («pésimo servicio»), muletillas («puta madre») ni correos. 4 puntos = media, 8 = alta; una amenaza explícita es alta. **Siguen funcionando si
+  Gemini cae o no está configurado.** Si las reglas ya son contundentes no se gasta una llamada a la IA.
+- **IA (Gemini)**: entiende contexto, ironía y lo que las reglas no ven. Es opcional.
+- **Listas editables** (Configuración, bloque de Instagram): «palabras extra a marcar» y «palabras que nunca se marcan», separadas por coma.
+  Una palabra permitida también sirve para permitir un dominio (por ejemplo `instagram.com`; el de `flacso.edu.uy` ya está permitido).
+- **Cómo afinar**: la pantalla Moderación muestra, por capa, cuántos avisos fueron aciertos (ocultar o eliminar) y cuántos falsas alarmas
+  (falsa alarma o volver a mostrar). Si una capa marca de más, se agrega la palabra a «permitidas»; si se escapan hostiles, a «extra».
 - Funciona solo con envíos reales activos (en ensayo no se piden decisiones que ejecutarían acciones reales).
 - Lo marcado se ve también en el panel, **Moderación**, con las mismas acciones (por si Telegram falla). Quién decidió queda registrado.
 
@@ -212,15 +224,15 @@ de Telegram **con tres botones**: 🙈 Ocultar · 🗑 Eliminar · ✅ Falsa ala
 2. Obtené el **ID del chat** (p. ej. escribile al bot y mirá `https://api.telegram.org/bot<TOKEN>/getUpdates`; los grupos llevan `-`).
 3. En el panel, Configuración → **Telegram**: token, ID del chat, y la **dirección pública** del servicio (`https://ia.flacso.edu.uy`).
    Opcional: IDs de usuarios autorizados a decidir (vacío = cualquiera del chat). Aplicá y usá **«Enviar mensaje de prueba»**.
-4. En el bloque de **Instagram** activá «Moderar comentarios» (requiere comentarios activos, la clave de Gemini y lo anterior).
+4. En el bloque de **Instagram** activá «Moderar comentarios» (requiere comentarios activos y lo anterior; la clave de Gemini es opcional).
 
 **Seguridad**: las pulsaciones llegan a `POST /telegram/webhook`, que exige el secreto que Telegram devuelve en cada llamada (derivado del
 token, no se configura). Solo cuentan las del chat configurado. Cada comentario se decide una sola vez aunque haya varias pulsaciones.
 El token no se registra en logs (el registro de URLs de `httpx` se silencia). El texto del comentario se guarda con correos y teléfonos
 enmascarados.
 
-**No verificado con cuentas reales**: cómo clasifica Gemini los comentarios de FLACSO (conviene mirar los primeros avisos antes de
-confiar en él), ni que Meta acepte ocultar/eliminar en todas las publicaciones (no funciona en transmisiones en vivo).
+**No verificado con cuentas reales**: cómo clasifican las reglas y Gemini los comentarios de FLACSO (la lista inicial es un punto de partida y se
+completa mirando los primeros avisos), ni que Meta acepte ocultar/eliminar en todas las publicaciones (no funciona en transmisiones en vivo).
 
 ## Modo prueba
 

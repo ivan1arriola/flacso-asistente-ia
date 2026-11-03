@@ -1928,7 +1928,31 @@ def _form_moderacion(sesion: SesionVista, comentario_id: str, accion: str, texto
     )
 
 
-def vista_moderacion(sesion: SesionVista, items: list[dict], activa: bool, aviso: str = "", error: str = "") -> str:
+def _tabla_estadisticas(estadisticas: dict) -> str:
+    if not estadisticas:
+        return ""
+    filas = []
+    for fuente, c in sorted(estadisticas.items()):
+        decididos = c["aciertos"] + c["falsas"]
+        precision = f"{round(100 * c['aciertos'] / decididos)} %" if decididos else "—"
+        filas.append(
+            "<tr>"
+            f'<td data-label="Capa"><strong>{_esc(fuente)}</strong></td>'
+            f'<td data-label="Aciertos">{c["aciertos"]}</td><td data-label="Falsas alarmas">{c["falsas"]}</td>'
+            f'<td data-label="Pendientes">{c["pendientes"]}</td><td data-label="Precisión">{precision}</td></tr>'
+        )
+    return (
+        '<section class="panel"><h2>Cómo acierta cada capa</h2>'
+        '<p class="texto-suave">Según lo que decidieron las personas: acierto = se ocultó o eliminó; falsa alarma = '
+        "se descartó o se volvió a mostrar. Sirve para afinar la lista de palabras.</p>"
+        '<table class="tabla-responsiva"><thead><tr><th>Capa</th><th>Aciertos</th><th>Falsas alarmas</th>'
+        "<th>Pendientes</th><th>Precisión</th></tr></thead>"
+        f"<tbody>{''.join(filas)}</tbody></table></section>"
+    )
+
+
+def vista_moderacion(sesion: SesionVista, items: list[dict], activa: bool, aviso: str = "", error: str = "",
+                     estadisticas: dict | None = None) -> str:
     """Comentarios sospechosos: lo que espera una decisión y lo ya resuelto. Mismas acciones que en Telegram."""
     nota = (
         "La moderación está <strong>activa</strong>: los comentarios sospechosos llegan a Telegram con botones "
@@ -1962,7 +1986,8 @@ def vista_moderacion(sesion: SesionVista, items: list[dict], activa: bool, aviso
         filas.append(
             "<tr>"
             f'<td data-label="Fecha">{_esc(str(i["creado"])[:16])}</td>'
-            f'<td data-label="Motivo">{_esc(_ETIQUETAS_MODERACION.get(i["categoria"], i["categoria"]))}{detalle}</td>'
+            f'<td data-label="Motivo">{_esc(_ETIQUETAS_MODERACION.get(i["categoria"], i["categoria"]))}{detalle}'
+            f'<br><small class="texto-suave">Detectado por: {_esc(i.get("fuentes", "").replace(",", " + ") or "—")}</small></td>'
             f'<td data-label="Comentario">{_esc(" ".join(str(i["texto"]).split())[:300])}</td>'
             f'<td data-label="Publicación"><code>{_esc(i["publicacion_id"])}</code></td>'
             f'<td data-label="Estado"><span class="estado-tag {clase}">{rotulo}</span></td>'
@@ -1979,6 +2004,7 @@ def vista_moderacion(sesion: SesionVista, items: list[dict], activa: bool, aviso
         '<table class="tabla-responsiva"><thead><tr><th>Fecha (UTC)</th><th>Motivo</th><th>Comentario</th>'
         "<th>Publicación</th><th>Estado</th><th>Acciones</th></tr></thead>"
         f"<tbody>{''.join(filas)}</tbody></table></section>"
+        + _tabla_estadisticas(estadisticas or {})
     )
     return _marco(sesion, "moderacion", "Moderación de comentarios", contenido, aviso=aviso, error=error)
 
@@ -2057,6 +2083,8 @@ _ETIQUETAS_CONFIG = {
     "meta_processing_timeout_seconds": "Tiempo máximo por mensaje (segundos)",
     "flacso_inquiries_token": "Token del puente de consultas (WordPress)",
     "meta_moderacion_enabled": "Moderar comentarios (avisar por Telegram con botones)",
+    "moderacion_palabras_extra": "Moderación: palabras extra a marcar (coma)",
+    "moderacion_palabras_permitidas": "Moderación: palabras que nunca se marcan (coma)",
     "telegram_bot_token": "Token del bot de Telegram",
     "telegram_chat_id": "ID del chat o grupo de Telegram",
     "telegram_usuarios_autorizados": "Usuarios de Telegram autorizados a decidir (IDs, coma; vacío = todo el chat)",

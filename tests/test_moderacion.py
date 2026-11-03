@@ -74,7 +74,7 @@ class LLMFalso:
 async def test_el_clasificador_devuelve_el_veredicto_estructurado():
     llm = LLMFalso({"hostil": True, "categoria": "odio", "confianza": "alta", "motivo": "  Humilla.  "})
     v = await ClasificadorModeracion(llm).evaluar("texto hostil de ejemplo largo")
-    assert v == Veredicto(True, "odio", "alta", "Humilla.")
+    assert v == Veredicto(True, "odio", "alta", "Humilla.", ("IA",))  # la IA firma su opinión
     mensajes, sistema, herramientas, obligar = llm.llamadas[0]
     assert obligar and [h.name for h in herramientas] == ["evaluar_comentario"]
     assert "texto hostil de ejemplo largo" in mensajes[0].text and "---" in mensajes[0].text
@@ -705,12 +705,12 @@ def _config(**cambios):
     return Settings(**{**base, **cambios})
 
 
-def test_moderar_exige_comentarios_gemini_telegram_y_direccion_publica():
+def test_moderar_exige_comentarios_telegram_y_direccion_publica():
     assert _config().problemas_moderacion() == []
     assert any("Telegram" in p for p in _config(telegram_bot_token="").problemas_moderacion())
     assert any("Telegram" in p for p in _config(telegram_chat_id="  ").problemas_moderacion())
     assert any("comentarios" in p for p in _config(meta_comentarios_enabled=False).problemas_moderacion())
-    assert any("Gemini" in p for p in _config(gemini_api_key="").problemas_moderacion())
+    assert _config(gemini_api_key="").problemas_moderacion() == []  # la IA es opcional: las reglas moderan igual
     assert any("https" in p for p in _config(public_base_url="").problemas_moderacion())
     assert any("https" in p for p in _config(public_base_url="http://ia.ejemplo.uy").problemas_moderacion())
     assert _config(meta_moderacion_enabled=False, telegram_bot_token="", public_base_url="").problemas_moderacion() == []

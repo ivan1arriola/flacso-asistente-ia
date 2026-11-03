@@ -106,13 +106,16 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
         runtime.comentarios = ComentarioStore(settings.database_url, settings.meta_max_pending_events)
         moderacion = None
         if settings.meta_moderacion_enabled:
-            from asistente.application.moderacion import ClasificadorModeracion
+            from asistente.application.moderacion import ClasificadorMixto, ClasificadorModeracion
             from asistente.container import build_llm
             from asistente.infrastructure.meta.moderacion import ModeracionStore
             from asistente.infrastructure.telegram.client import TelegramClient
             from asistente.interfaces.meta.moderacion import DecisionesModeracion, Moderacion
 
-            llm = build_llm(settings)
+            # La IA es una capa más: sin clave de Gemini las reglas propias moderan igual.
+            llm = build_llm(settings) if settings.gemini_api_key.get_secret_value() else None
+            extra = tuple(p.strip() for p in settings.moderacion_palabras_extra.split(",") if p.strip())
+            permitidas = tuple(p.strip() for p in settings.moderacion_palabras_permitidas.split(",") if p.strip())
             telegram = TelegramClient(settings.telegram_bot_token.get_secret_value(), settings.telegram_chat_id)
             almacen = ModeracionStore(settings.database_url)
             autorizados = frozenset(u.strip() for u in settings.telegram_usuarios_autorizados.split(",") if u.strip())
@@ -120,8 +123,9 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
                 almacen, runtime.comentarios, clientes["instagram"], telegram, autorizados
             )
             runtime.webhook_telegram = f"{settings.public_base_url.rstrip('/')}/telegram/webhook"
-            runtime.recursos_extra = (llm, telegram, almacen)
-            moderacion = Moderacion(ClasificadorModeracion(llm), telegram, almacen)
+            runtime.recursos_extra = tuple(r for r in (llm, telegram, almacen) if r is not None)
+            clasificador = ClasificadorMixto(ClasificadorModeracion(llm) if llm else None, extra, permitidas)
+            moderacion = Moderacion(clasificador, telegram, almacen)
         runtime.consumidor_comentarios = ConsumidorComentarios(
             AtenderComentario(app.agent, runtime.disparadores), runtime.comentarios, clientes,
             enviar=settings.meta_send_enabled, ventana_horas=settings.meta_comentarios_ventana_horas,

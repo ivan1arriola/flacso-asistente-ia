@@ -455,7 +455,8 @@ def crear_router(settings: Settings) -> APIRouter:
         s = await exigir(request)
         avisos, _ = almacenes_moderacion(request)
         vista = _vista("vista_moderacion", type("SesionVista", (), s)(), await avisos.listar(),
-                       vigente(request).meta_moderacion_enabled, aviso, error)
+                       vigente(request).meta_moderacion_enabled, aviso, error,
+                       estadisticas=await avisos.estadisticas())
         return HTMLResponse(vista or "Moderación no disponible.")
 
     @router.post("/admin/moderacion/accion")

@@ -19,6 +19,7 @@ avisos = Table(
     Column("categoria", String(20), nullable=False),
     Column("motivo", Text, nullable=False, default=""),
     Column("aviso", Text, nullable=False, default=""),  # el mensaje enviado, para editarlo al decidir
+    Column("fuentes", String(60), nullable=False, default=""),  # capas que lo detectaron, separadas por coma
     Column("estado", String(20), nullable=False, index=True),
     Column("mensaje_id", BigInteger),
     Column("creado", DateTime(timezone=True), nullable=False),
@@ -43,7 +44,7 @@ class ModeracionStore:
                 self._ready = True
 
     async def crear(self, comentario_id: str, publicacion_id: str, texto: str, categoria: str, motivo: str,
-                    aviso: str) -> bool:
+                    aviso: str, fuentes: str = "") -> bool:
         """False si ya había un aviso para ese comentario."""
         await self.inicializar()
         async with self._lock, self._engine.begin() as conn:
@@ -52,7 +53,7 @@ class ModeracionStore:
                 return False
             await conn.execute(avisos.insert().values(
                 comentario_id=comentario_id, publicacion_id=publicacion_id, texto=texto, categoria=categoria,
-                motivo=motivo, aviso=aviso, estado="pendiente", creado=datetime.now(UTC), decidido_por="",
+                motivo=motivo, aviso=aviso, fuentes=fuentes, estado="pendiente", creado=datetime.now(UTC), decidido_por="",
             ))
             return True
 
@@ -88,6 +89,23 @@ class ModeracionStore:
         async with self._engine.connect() as conn:
             filas = await conn.execute(select(avisos).order_by(avisos.c.creado.desc()).limit(limite))
             return [dict(f) for f in filas.mappings()]
+
+    async def estadisticas(self) -> dict[str, dict[str, int]]:
+        """Qué tan bien acierta cada capa según lo que decidieron las personas.
+
+        Acierto = se ocultó o eliminó; falsa alarma = se descartó o se volvió a mostrar; el resto, pendiente.
+        """
+        resultado: dict[str, dict[str, int]] = {}
+        for fila in await self.listar(2000):
+            for fuente in (f for f in fila["fuentes"].split(",") if f):
+                cuentas = resultado.setdefault(fuente, {"aciertos": 0, "falsas": 0, "pendientes": 0})
+                if fila["estado"] in ("oculto", "eliminado"):
+                    cuentas["aciertos"] += 1
+                elif fila["estado"] in ("falsa_alarma", "mostrado"):
+                    cuentas["falsas"] += 1
+                else:
+                    cuentas["pendientes"] += 1
+        return resultado
 
     async def close(self) -> None:
         await self._engine.dispose()

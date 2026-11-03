@@ -11,7 +11,8 @@ from pydantic import BaseModel, Field, ValidationError
 from asistente.application.llm import Message, ToolSpec
 from asistente.application.ports import LLMClient
 from asistente.domain.comentarios import vale_la_pena_moderar
-from asistente.domain.moderacion import Veredicto
+from asistente.domain.moderacion import Veredicto, combinar
+from asistente.domain.reglas_moderacion import evaluar_reglas
 
 MAX_TEXTO = 600
 
@@ -62,5 +63,34 @@ class ClasificadorModeracion:
                     e = _Evaluacion.model_validate(dict(llamada.args))
                 except ValidationError:
                     break
-                return Veredicto(e.hostil, e.categoria, e.confianza, e.motivo.strip()[:300])
+                return Veredicto(e.hostil, e.categoria, e.confianza, e.motivo.strip()[:300], ("IA",))
         raise ValueError("El modelo no devolvió un veredicto válido.")
+
+
+class ClasificadorMixto:
+    """Reglas propias + IA. Se marca si cualquiera lo detecta, y si una falla la otra sigue sirviendo."""
+
+    def __init__(self, ia: ClasificadorModeracion | None = None, extra: tuple[str, ...] = (),
+                 permitidas: tuple[str, ...] = ()) -> None:
+        self._ia = ia
+        self._extra = extra
+        self._permitidas = permitidas
+
+    async def evaluar(self, texto: str) -> Veredicto | None:
+        """None = nada que evaluar. Lanza solo si no hubo ninguna opinión y la IA falló."""
+        reglas = evaluar_reglas(texto, self._extra, self._permitidas)
+        if reglas is not None and reglas.hostil and reglas.confianza == "alta":
+            return reglas  # contundente: no hace falta gastar una llamada a la IA
+        opiniones = [reglas] if reglas is not None else []
+        error: Exception | None = None
+        if self._ia is not None:
+            try:
+                opinion_ia = await self._ia.evaluar(texto)
+            except Exception as exc:
+                error = exc
+            else:
+                if opinion_ia is not None:
+                    opiniones.append(opinion_ia)
+        if not opiniones and error is not None:
+            raise error
+        return combinar(opiniones)

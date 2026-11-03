@@ -62,6 +62,9 @@ class Settings(BaseSettings):
     # Detecta comentarios sospechosos y los manda por Telegram con botones (ocultar / eliminar / falsa alarma).
     # Nunca actúa por su cuenta. Requiere Telegram y la dirección pública del servicio.
     meta_moderacion_enabled: bool = False
+    # Reglas propias: palabras extra a marcar y palabras que nunca se marcan (separadas por coma).
+    moderacion_palabras_extra: str = ''
+    moderacion_palabras_permitidas: str = ''
     telegram_bot_token: SecretStr = SecretStr('')
     telegram_chat_id: str = ''
     # Opcional: IDs de Telegram (separados por coma) que pueden pulsar los botones. Vacío = cualquiera del chat.
@@ -90,8 +93,6 @@ class Settings(BaseSettings):
         problemas = []
         if not self.meta_comentarios_enabled:
             problemas.append("Para moderar hay que activar «Atender comentarios de Instagram».")
-        if not self.gemini_api_key.get_secret_value():
-            problemas.append("Para moderar hace falta la clave de Gemini.")
         if not (self.telegram_bot_token.get_secret_value() and self.telegram_chat_id.strip()):
             problemas.append("Para moderar hay que configurar Telegram (token del bot y chat): ahí llegan los avisos con botones.")
         if not self.public_base_url.strip().lower().startswith("https://"):
@@ -135,6 +136,8 @@ EDITABLES: dict[str, Editable] = {
     "meta_instagram_enabled": Editable(_INSTAGRAM, "bool"),
     "meta_comentarios_enabled": Editable(_INSTAGRAM, "bool"),
     "meta_moderacion_enabled": Editable(_INSTAGRAM, "bool"),
+    "moderacion_palabras_extra": Editable(_INSTAGRAM, "texto"),
+    "moderacion_palabras_permitidas": Editable(_INSTAGRAM, "texto"),
     "meta_instagram_account_id": Editable(_INSTAGRAM, "texto"),
     "meta_instagram_access_token": Editable(_INSTAGRAM, "secreto"),
     "meta_instagram_app_secret": Editable(_INSTAGRAM, "secreto"),
