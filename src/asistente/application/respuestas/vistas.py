@@ -172,7 +172,7 @@ def _convocatoria(f: FichaPrograma) -> str:
     c = f.convocatoria
     if c is None:
         return ""
-    nombre = f"Cohorte {c.numero}" if isinstance(c, Cohorte) else c.nombre
+    nombre = c.nombre  # Cohorte.nombre ya numera en romanos
     partes = [nombre]
     if c.fecha_inicio:
         partes.append(f"inicio el {fecha(c.fecha_inicio)}")
@@ -263,10 +263,15 @@ def opciones_de_ficha(f: FichaPrograma) -> tuple[Opcion, ...]:
 
 # --- Comentarios públicos: el mensaje privado y la respuesta en el comentario ---
 
-TEXTO_COMENTARIO_APERTURA = "Hola, vimos su comentario en nuestra publicación. Esto es lo que encontramos:"
+TEXTO_COMENTARIO_SALUDO = "Hola, vimos su comentario en nuestra publicación."
+TEXTO_COMENTARIO_APERTURA = f"{TEXTO_COMENTARIO_SALUDO} Esto es lo que encontramos:"
 TEXTO_COMENTARIO_ACLARAR = (
     "Hola, vimos su comentario en nuestra publicación. ¿Sobre qué le gustaría consultar?"
 )
+TEXTO_ELEGIR_PROGRAMA = (
+    "Esa publicación presenta estas propuestas. ¿Sobre cuál le gustaría recibir información?"
+)
+TEXTO_RESPONDER_CON_NUMERO = "Responda con el número de la opción."
 TEXTO_COMENTARIO_PUBLICO = "Le enviamos un mensaje privado con la información."
 # Queda en el historial de la conversación en lugar del comentario de la persona.
 TEXTO_COMENTARIO_ORIGEN = "(comentario en una publicación)"

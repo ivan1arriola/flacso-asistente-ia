@@ -7,13 +7,30 @@ from datetime import UTC, datetime, timedelta
 from asistente.application.comentarios import AtenderComentario, Comentario
 from asistente.infrastructure.atribucion import contexto_origen
 from asistente.infrastructure.meta.comentarios import ComentarioStore
+from asistente.application.formato import dividir_mensajes
+from asistente.application.respuesta import Respuesta
+from asistente.application.respuestas import vistas
 from asistente.interfaces.atribucion import atribuir_respuesta
-from asistente.interfaces.presentacion import MensajeTexto, PresentadorTexto
 
 log = logging.getLogger(__name__)
 
-# Un comentario admite un solo mensaje privado: texto plano, con las opciones escritas debajo.
-_PRESENTADOR = PresentadorTexto(max_caracteres=1000)
+MAX_PRIVADO = 1000
+
+
+def texto_privado(respuesta: Respuesta) -> str:
+    """Un comentario admite un solo mensaje privado: texto plano con las opciones numeradas debajo.
+
+    La persona contesta con el número («2») y se resuelve con las opciones guardadas en su sesión.
+    """
+    acciones = [o for o in respuesta.opciones if not o.es_enlace]
+    lineas = [f"{i}. {o.titulo}" + (f" ({o.detalle})" if o.detalle else "") for i, o in enumerate(acciones, 1)]
+    lineas += [f"{o.titulo}: {o.url}" for o in respuesta.opciones if o.es_enlace]
+    texto = respuesta.texto
+    if lineas:
+        texto += "\n\n" + "\n".join(lineas)
+        if acciones:
+            texto += "\n\n" + vistas.TEXTO_RESPONDER_CON_NUMERO
+    return dividir_mensajes(texto, MAX_PRIVADO)[0]
 
 
 class ConsumidorComentarios:
@@ -56,6 +73,10 @@ class ConsumidorComentarios:
         if not self._vigente(comentario):
             await self.store.marcar(comentario.comentario_id, "expired", "outside_window")
             return True
+        # Una persona que vuelve a comentar la misma publicación ya recibió su mensaje privado.
+        if await self.store.ya_atendido(comentario.user_id, comentario.publicacion_id, comentario.comentario_id):
+            await self.store.marcar(comentario.comentario_id, "ignored", "repeat_commenter")
+            return True
         try:
             with contexto_origen(comentario.channel):
                 atencion = await asyncio.wait_for(self.atender.ejecutar(Comentario(
@@ -67,7 +88,7 @@ class ConsumidorComentarios:
                 await self.store.marcar(comentario.comentario_id, "ignored", "")
                 return True
             privado = atribuir_respuesta(atencion.privado, comentario.channel)
-            texto = next(m.texto for m in _PRESENTADOR.presentar(privado) if isinstance(m, MensajeTexto))
+            texto = texto_privado(privado)
             await self.store.preparar(comentario.comentario_id, texto, atencion.publico)
         except Exception as exc:
             log.warning("Comentario requiere revisión (%s)", type(exc).__name__)

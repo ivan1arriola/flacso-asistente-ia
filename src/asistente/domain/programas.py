@@ -50,6 +50,21 @@ class ResumenPrograma:
     alias: tuple[str, ...] = ()
 
 
+_ROMANOS = ((1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"),
+            (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I"))
+
+
+def a_romano(numero: int) -> str:
+    """6 → «VI». Fuera de 1–3999 no hay romano válido: se deja el número tal cual."""
+    if not 1 <= numero <= 3999:
+        return str(numero)
+    texto = ""
+    for valor, letras in _ROMANOS:
+        veces, numero = divmod(numero, valor)
+        texto += letras * veces
+    return texto
+
+
 @dataclass(frozen=True)
 class Cohorte:
     """Una edición concreta de una oferta académica."""
@@ -63,6 +78,11 @@ class Cohorte:
     publicada: bool
     preinscripcion_abierta: bool
     preinscripcion_url: str
+
+    @property
+    def nombre(self) -> str:
+        """Las cohortes se numeran en romanos: «Cohorte VI»."""
+        return f"Cohorte {a_romano(self.numero)}"
 
 
 @dataclass(frozen=True)

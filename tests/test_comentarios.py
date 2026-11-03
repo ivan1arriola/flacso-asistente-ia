@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from asistente.application.comentarios import AtenderComentario, validar_disparador
+from asistente.application.comentarios import AtenderComentario, Comentario, validar_disparador
 from asistente.domain.comentarios import Disparador, normalizar, resolver
 from asistente.infrastructure.meta.comentarios import (
     ComentarioMeta, ComentarioStore, DisparadorStore, normalizar_comentarios,
@@ -237,7 +237,8 @@ async def test_pedido_generico_sin_programa_pregunta_con_el_menu(tmp_path):
         await store.guardar([_comentario(texto="info")])
         await _correr(consumidor)
         privado = cliente.enviados[0][2]
-        assert "¿Sobre qué le gustaría consultar?" in privado and "- Ver posgrados" in privado
+        assert "¿Sobre qué le gustaría consultar?" in privado and "1. Ver posgrados" in privado
+        assert privado.endswith("Responda con el número de la opción.")
         assert (await sesiones.load("instagram:ig1:u1")).opciones  # «2» o un botón se entienden después
     finally:
         await store.close()
@@ -375,3 +376,125 @@ async def test_el_webhook_firmado_guarda_el_comentario_antes_de_responder(tmp_pa
     finally:
         await store.close()
         await comentarios.close()
+
+
+# --- Publicación que presenta varias propuestas (caso real: convenio con INAU) ----------------------
+
+PROPUESTAS = ["Infancias y Adolescencias desde los derechos humanos", "Salud Mental, Subjetividad y Trabajo",
+              "Herramientas de IA para la Enseñanza", "Género, interseccionalidad y derechos humanos"]
+LISTA_INAU = Disparador("inau", (), "elegir_programa", {"programas": PROPUESTAS}, publicacion="P1")
+# Comentarios reales de esa publicación (el correo ya llega enmascarado: ver normalizar_comentarios).
+COMENTARIOS_INAU = ["Me interesa", "Información", "Más información (correo)", "Me interesa la info. Gracias!",
+                    "Más información", "Info. Muchas gracias", "Info, por favor."]
+
+
+@pytest.mark.parametrize("texto", COMENTARIOS_INAU)
+def test_los_pedidos_de_info_de_esa_publicacion_usan_su_lista_de_propuestas(texto):
+    assert resolver(texto, "P1", [LISTA_INAU]).disparador is LISTA_INAU
+
+
+def test_en_otra_publicacion_ese_mismo_pedido_solo_pregunta():
+    assert resolver("Me interesa", "P2", [LISTA_INAU]).accion == "aclarar"
+
+
+def test_validacion_de_la_lista_de_propuestas():
+    assert validar_disparador(LISTA_INAU) is None
+    una = Disparador("x", (), "elegir_programa", {"programas": ["Solo una"]}, publicacion="P1")
+    assert "parámetros" in validar_disparador(una)
+    assert "parámetros" in validar_disparador(Disparador("x", (), "elegir_programa", {}, publicacion="P1"))
+
+
+def _programas_inau():
+    tipos = ["diploma", "diplomado", "seminario", "especializacion"]
+    return RepoProgramas([resumen(i + 1, n, t) for i, (n, t) in enumerate(zip(PROPUESTAS, tipos))])
+
+
+async def test_la_lista_se_manda_numerada_y_el_numero_se_entiende_despues(tmp_path):
+    from asistente.application.seleccion import resolver_opcion
+
+    agente, sesiones, _ = armar(ScriptLLM(), programas=_programas_inau())
+    store = ComentarioStore(f"sqlite+aiosqlite:///{tmp_path / 'l.db'}")
+    cliente = ClienteFalso()
+    consumidor = ConsumidorComentarios(AtenderComentario(agente, RepoFijo(LISTA_INAU)), store,
+                                       {"instagram": cliente}, enviar=True)
+    try:
+        await store.guardar([_comentario(texto="Me interesa")])
+        await _correr(consumidor)
+        privado = cliente.enviados[0][2]
+        assert privado.startswith("Hola, vimos su comentario en nuestra publicación. Esa publicación presenta")
+        assert "Esto es lo que encontramos" not in privado
+        for numero, nombre in enumerate(PROPUESTAS, 1):
+            assert f"{numero}. {nombre}" in privado
+        assert privado.endswith("Responda con el número de la opción.") and len(privado) <= 1000
+        sesion = await sesiones.load("instagram:ig1:u1")
+        assert resolver_opcion("2", sesion.opciones).titulo == PROPUESTAS[1]
+        assert resolver_opcion("la tercera", sesion.opciones).titulo == PROPUESTAS[2]
+    finally:
+        await store.close()
+
+
+async def test_la_lista_omite_lo_que_no_esta_en_el_sitio_y_sin_nada_cae_al_menu(tmp_path):
+    agente, _, _ = armar(ScriptLLM(), programas=_programas_inau())
+    atender = AtenderComentario(agente, RepoFijo(Disparador(
+        "x", (), "elegir_programa", {"programas": [PROPUESTAS[0], "No existe", "Tampoco"]}, publicacion="P1")))
+    parcial = await atender.ejecutar(Comentario("c1", "P1", "instagram:ig1:u1", "u1", "Info"))
+    assert [o.titulo for o in parcial.privado.opciones] == [PROPUESTAS[0]]
+    vacia = AtenderComentario(agente, RepoFijo(Disparador(
+        "y", (), "elegir_programa", {"programas": ["No existe", "Tampoco"]}, publicacion="P1")))
+    r = await vacia.ejecutar(Comentario("c2", "P1", "instagram:ig1:u2", "u2", "Info"))
+    assert "¿Sobre qué le gustaría consultar?" in r.privado.texto
+
+
+def test_el_modelo_no_ve_ni_puede_elegir_la_lista_de_propuestas():
+    agente, _, _ = armar(ScriptLLM())
+    catalogo = agente._catalogo
+    assert "elegir_programa" not in [spec.name for spec in catalogo.specs()]
+    assert not catalogo.contiene("elegir_programa")
+
+
+async def test_quien_vuelve_a_comentar_la_misma_publicacion_no_recibe_otro_privado(tmp_path):
+    cliente = ClienteFalso()
+    consumidor, store, _ = await _armar(tmp_path, cliente, POR_DEFECTO)
+    try:
+        await store.guardar([_comentario("c1", "Me interesa")])
+        await _correr(consumidor)
+        await store.guardar([_comentario("c2", "Más información")])
+        await _correr(consumidor)
+        assert len(cliente.enviados) == 2  # el privado y la pública del primero; nada del segundo
+        assert await store.estado("c2") == "ignored"
+        otra = ComentarioMeta("c3", "instagram", "ig1", "u1", "P2", "Más información", datetime.now(UTC))
+        await store.guardar([otra])
+        await _correr(consumidor)
+        assert len(cliente.enviados) == 4  # otra publicación: sí se atiende
+    finally:
+        await store.close()
+
+
+def test_el_correo_y_el_telefono_del_comentario_no_se_guardan():
+    [c] = normalizar_comentarios(_payload(text="Más información paulacurras28@gmail.com o 099123456"), CUENTA)
+    assert "@" not in c.texto and "099123456" not in c.texto and "(correo)" in c.texto
+    assert resolver(c.texto, "P1", [POR_DEFECTO]).accion == "responder"  # sigue siendo un pedido
+
+
+# Comentarios reales de otras publicaciones de FLACSO (reportados el 02/11/2026).
+@pytest.mark.parametrize("texto", [
+    "Me pasas información trabajo en inau", "Agradezco más información por favor.", "Info. Gracias",
+    "Hola, me podrán informar? Me interesa sobre la imagen número 7. Gracias", "Quiero recibir información, por favor",
+    "Información 💗", "Información!", "Informes", "Me escribís por privado?", "Pasame el link por DM",
+])
+def test_pedidos_reales_de_informacion_se_reconocen(texto):
+    assert resolver(texto, "P9", []).accion == "aclarar"  # sin programa asociado: pregunta, no ignora
+
+
+@pytest.mark.parametrize("texto", ["👏👏", "Felicitaciones", "Muy buena propuesta, gracias!", "@amiga mirá esto"])
+def test_los_comentarios_sociales_reales_siguen_sin_abrir_nada(texto):
+    assert resolver(texto, "P9", []).accion == "ignorar"
+
+
+SEMINARIOS = Disparador("seminarios-nov", (), "proximas_convocatorias", {"tipo": "seminario"}, publicacion="P7")
+
+
+def test_una_publicacion_de_categoria_usa_las_proximas_convocatorias_de_ese_tipo():
+    assert validar_disparador(SEMINARIOS) is None
+    d = resolver("Hola, me podrán informar? Me interesa sobre la imagen número 7. Gracias", "P7", [SEMINARIOS])
+    assert d.disparador is SEMINARIOS

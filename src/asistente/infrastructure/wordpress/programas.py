@@ -132,7 +132,7 @@ class WordPressProgramasRepository:
             resultado.append(
                 Convocatoria(
                     Categoria.OFERTA, texto.entero(d.get("oferta_academica_id")) or 0,
-                    f"Cohorte {c.numero}", c.fecha_inicio, c.fecha_fin, c.estado, c.modalidad,
+                    c.nombre, c.fecha_inicio, c.fecha_fin, c.estado, c.modalidad,
                     c.publicada, c.preinscripcion_abierta, c.preinscripcion_url,
                 )
             )

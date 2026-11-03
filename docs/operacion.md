@@ -160,6 +160,12 @@ respuesta del catálogo (ficha, lista, eventos…) y, **solo si el privado sali�
 comentario. Decide el código, no la IA. Sin palabra clave, un pedido genérico («info», «costos») usa el
 programa asociado a la publicación o pregunta sobre qué quiere consultar; felicitaciones y debates no abren nada.
 
+**Tres tipos de publicación** (programa por defecto de la publicación, con palabras clave vacías y su ID):
+una propuesta → `ficha_programa`; varias propuestas (p. ej. un convenio) → `elegir_programa`, con los títulos separados
+por `;`, y el privado las lista numeradas («Responda con el número»); una categoría («Seminarios de noviembre») →
+`proximas_convocatorias` con el tipo. Quien vuelve a comentar la misma publicación no recibe otro privado, y los correos o
+teléfonos que la gente escribe en el comentario se enmascaran antes de guardarse.
+
 **Panel web:** `https://ia.flacso.edu.uy/admin/palabras`. Se activa con `ADMIN_TOKEN` (mínimo 32 caracteres,
 `openssl rand -hex 32`) y `META_COMENTARIOS_ENABLED=true`; sin eso responde 404. Permite agregar, activar/desactivar y quitar
 palabras clave y probar un comentario sin enviar nada. Entra con esa clave (cookie firmada de 8 h, HttpOnly, Secure, SameSite

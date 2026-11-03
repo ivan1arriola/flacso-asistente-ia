@@ -20,6 +20,8 @@ PEDIDOS_GENERICOS = (
     "costo", "costos", "precio", "precios", "valor", "arancel", "aranceles", "cuanto sale",
     "cuanto cuesta", "requisitos", "inscripcion", "inscripciones", "como me inscribo",
     "me interesa", "interesado", "interesada",
+    "informes", "informar", "informarme", "mas datos", "quiero saber",
+    "por privado", "mensaje privado", "mensaje directo", "dm", "md",
 )
 
 

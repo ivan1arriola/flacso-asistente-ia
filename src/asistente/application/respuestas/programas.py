@@ -116,6 +116,39 @@ class PlantillaProximasConvocatorias(Plantilla):
         )
 
 
+class PlantillaElegirPrograma(Plantilla):
+    """La publicación presenta varias propuestas: se ofrecen para que la persona elija una."""
+
+    name = "elegir_programa"
+    description = "Solo para comentarios: lista las propuestas de una publicación."
+    para_ia = False
+
+    class Params(BaseModel):
+        programas: list[str] = Field(min_length=2, max_length=10, description="Títulos de las propuestas.")
+
+    def __init__(self, resolver: ResolverPrograma) -> None:
+        self._resolver = resolver
+
+    async def ejecutar(self, params: Params, ctx: Contexto) -> Salida:
+        elegidos: list[ResumenPrograma] = []
+        for nombre in params.programas:
+            resolucion = await self._resolver.ejecutar(nombre, None)
+            if resolucion.estado == "unico":
+                candidato = resolucion.programas[0]
+            else:  # varios tipos o varios resultados: solo vale el título exacto
+                candidato = next(
+                    (p for p in resolucion.programas if p.nombre.casefold() == nombre.strip().casefold()), None
+                )
+            if candidato is not None and all(candidato.id != e.id or candidato.categoria != e.categoria for e in elegidos):
+                elegidos.append(candidato)
+        if not elegidos:
+            return Salida(vistas.TEXTO_COMENTARIO_ACLARAR, vistas.MENU_INICIAL)
+        opciones = tuple(
+            Opcion(p.nombre, vistas.ver_info(p.nombre), detalle=vistas.singular(p.tipo)) for p in elegidos
+        )
+        return Salida(vistas.TEXTO_ELEGIR_PROGRAMA, opciones, (BusquedaRealizada(len(opciones)),))
+
+
 Aspecto = Literal[
     "general", "requisitos", "modalidad", "fechas", "inscripcion", "duracion", "reconocimiento"
 ]

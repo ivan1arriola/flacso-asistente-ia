@@ -240,7 +240,9 @@ def crear_router(settings: Settings) -> APIRouter:
     async def guardar(request: Request):
         s, d = await formulario(request); _, store = persistente(request)
         respuesta=d.get('respuesta',''); parametros={}; clave=_PARAMETRO.get(respuesta)
-        if clave and d.get('objetivo','').strip(): parametros[clave]=d['objetivo'].strip()
+        if respuesta=='elegir_programa':
+            parametros['programas']=[x.strip() for x in d.get('objetivo','').split(';') if x.strip()]
+        elif clave and d.get('objetivo','').strip(): parametros[clave]=d['objetivo'].strip()
         if respuesta in _CON_TIPO and d.get('tipo','cualquiera')!='cualquiera': parametros['tipo']=d['tipo']
         item=Disparador(d.get('id','').strip(), tuple(x.strip() for x in d.get('palabras','').split(',') if x.strip()), respuesta, parametros, d.get('publicacion','').strip())
         if motivo:=validar_disparador(item): return volver(error=motivo)

@@ -78,6 +78,6 @@ async def test_el_repositorio_une_ediciones_y_cohortes():
     r = await WordPressProgramasRepository(Api()).convocatorias()  # type: ignore[arg-type]
     assert [(c.categoria, c.programa_id, c.nombre) for c in r] == [
         (Categoria.SEMINARIO, 1, "Edición 2026"),
-        (Categoria.OFERTA, 7, "Cohorte 3"),
+        (Categoria.OFERTA, 7, "Cohorte III"),
     ]
     assert r[0].preinscripcion_abierta and not r[1].preinscripcion_abierta

@@ -22,6 +22,7 @@ from asistente.application.respuestas.institucional import (
 )
 from asistente.application.respuestas.programas import (
     PlantillaBuscarProgramas,
+    PlantillaElegirPrograma,
     PlantillaFichaPrograma,
     PlantillaProximasConvocatorias,
 )
@@ -34,6 +35,7 @@ _PERMITIDAS = {
     for p in (
         PlantillaFichaPrograma, PlantillaBuscarProgramas, PlantillaProximasConvocatorias,
         PlantillaEventos, PlantillaPreguntasFrecuentes, PlantillaConvenios, PlantillaContacto,
+        PlantillaElegirPrograma,
     )
 }
 RESPUESTAS_PERMITIDAS = tuple(_PERMITIDAS)
@@ -98,7 +100,10 @@ class AtenderComentario:
         else:
             d = decision.disparador
             interna = await self._agent.abrir(mensaje, d.respuesta, dict(d.parametros))
-            respuesta = Respuesta(
-                f"{vistas.TEXTO_COMENTARIO_APERTURA}\n\n{interna.texto}", interna.opciones
-            )
+            # La lista de propuestas ya es una pregunta: no lleva «Esto es lo que encontramos».
+            if d.respuesta == "elegir_programa":
+                texto = f"{vistas.TEXTO_COMENTARIO_SALUDO} {interna.texto}"
+            else:
+                texto = f"{vistas.TEXTO_COMENTARIO_APERTURA}\n\n{interna.texto}"
+            respuesta = Respuesta(texto, interna.opciones)
         return Atencion(respuesta, vistas.TEXTO_COMENTARIO_PUBLICO)

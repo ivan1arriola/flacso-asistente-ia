@@ -16,7 +16,7 @@ def _parametros(pares: list[str]) -> dict:
         clave, separador, valor = par.partition("=")
         if not separador or not clave:
             raise SystemExit(f"Parámetro inválido «{par}»: usar clave=valor.")
-        datos[clave] = valor
+        datos[clave] = [x.strip() for x in valor.split(";") if x.strip()] if clave == "programas" else valor
     return datos
 
 

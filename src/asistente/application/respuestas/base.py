@@ -53,6 +53,8 @@ class Plantilla(ABC):
     name: ClassVar[str]
     description: ClassVar[str]
     Params: ClassVar[type[BaseModel]]
+    # False = solo la dispara el código (p. ej. desde un comentario); el modelo no la ve ni puede elegirla.
+    para_ia: ClassVar[bool] = True
 
     @classmethod
     def spec(cls) -> ToolSpec:
@@ -82,10 +84,11 @@ class Catalogo:
         self._fallo = fallo
 
     def specs(self) -> list[ToolSpec]:
-        return [p.spec() for p in self._plantillas.values()]
+        return [p.spec() for p in self._plantillas.values() if p.para_ia]
 
     def contiene(self, nombre: str) -> bool:
-        return nombre in self._plantillas
+        plantilla = self._plantillas.get(nombre)
+        return plantilla is not None and plantilla.para_ia
 
     async def ejecutar(self, nombre: str, args: dict[str, Any], ctx: Contexto) -> Salida:
         plantilla = self._plantillas.get(nombre)

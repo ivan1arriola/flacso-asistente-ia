@@ -2,6 +2,8 @@
 
 from datetime import date
 
+import pytest
+
 from helpers import (
     CORREO,
     RepoEventos,
@@ -160,7 +162,7 @@ async def test_la_ficha_general_resume_el_programa_y_ofrece_enlaces_y_pedir_info
     assert r.texto == (
         "Maestría en Género\nMaestría\n\nPresentación del programa.\n\n"
         "Duración: 24 meses · Carga horaria: 600 horas · Créditos: 60\n\nModalidad: Virtual\n\n"
-        "Cohorte 3, inicio el 07/04/2027\n\nLa preinscripción está abierta."
+        "Cohorte III, inicio el 07/04/2027\n\nLa preinscripción está abierta."
     )
     assert [(o.titulo, o.es_enlace) for o in r.opciones] == [
         ("Ver programa", True), ("Preinscribirme", True), ("Pedir información", False),
@@ -279,3 +281,35 @@ async def test_fuera_de_alcance_explica_que_se_puede_consultar():
     r, _ = await _responder(elegir("fuera_de_alcance"))
     assert r.texto.startswith("Solo podemos ayudarle con consultas sobre FLACSO Uruguay")
     assert r.opciones
+
+
+# --- Las cohortes se numeran en romanos -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("numero,romano", [
+    (1, "I"), (4, "IV"), (6, "VI"), (9, "IX"), (14, "XIV"), (19, "XIX"), (40, "XL"), (49, "XLIX"),
+    (90, "XC"), (1994, "MCMXCIV"), (3999, "MMMCMXCIX"),
+])
+def test_los_numeros_de_cohorte_van_en_romanos(numero, romano):
+    from asistente.domain.programas import a_romano
+
+    assert a_romano(numero) == romano
+
+
+@pytest.mark.parametrize("numero", [0, -2, 4000])
+def test_un_numero_sin_romano_valido_se_deja_como_esta(numero):
+    from asistente.domain.programas import a_romano
+
+    assert a_romano(numero) == str(numero)
+
+
+async def test_la_ficha_dice_cohorte_en_romano():
+    from helpers import cohorte
+
+    repo = RepoProgramas(
+        [resumen(7, "Maestría en Género", "maestria", "https://flacso.edu.uy/m/")],
+        ofertas=[oferta(7, "Maestría en Género", "maestria", True, url="https://flacso.edu.uy/m/",
+                        cohortes=(cohorte(numero=6),))],
+    )
+    r, _ = await _responder(elegir("ficha_programa", programa="Maestría en Género"), repo)
+    assert "Cohorte VI, inicio el 07/04/2027" in r.texto and "Cohorte 6" not in r.texto

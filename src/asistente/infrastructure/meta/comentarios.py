@@ -12,6 +12,7 @@ from typing import Any
 from sqlalchemy import Boolean, Column, DateTime, Integer, JSON, MetaData, String, Table, Text, func, select
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from asistente.application.formato import enmascarar_datos_personales
 from asistente.domain.comentarios import Disparador
 from asistente.infrastructure.meta.models import MetaCuenta
 from asistente.infrastructure.meta.store import ColaLlena
@@ -73,6 +74,8 @@ def _comentario(cambio: Any, entry: dict, cuenta: MetaCuenta) -> ComentarioMeta 
         ocurrio = datetime.fromtimestamp(int(entry["time"]), tz=UTC)
     except (KeyError, TypeError, ValueError, OverflowError, OSError):
         ocurrio = datetime.now(UTC)
+    # La gente pone su correo o teléfono en el comentario: no se guarda.
+    texto = enmascarar_datos_personales(texto)
     return ComentarioMeta(comentario_id, cuenta.channel, cuenta.account_id, autor, media, texto, ocurrio)
 
 
@@ -172,6 +175,16 @@ class ComentarioStore:
                 comentarios.c.comentario_id == row["comentario_id"]
             ).values(status="processing"))
             return _comentario_de(row)
+
+    async def ya_atendido(self, user_id: str, publicacion_id: str, excepto: str) -> bool:
+        """¿Esta persona ya tiene un mensaje privado armado o enviado por esta publicación?"""
+        await self.inicializar()
+        async with self._engine.connect() as conn:
+            return bool(await conn.scalar(select(func.count()).select_from(comentarios).where(
+                comentarios.c.user_id == user_id, comentarios.c.publicacion_id == publicacion_id,
+                comentarios.c.comentario_id != excepto,
+                comentarios.c.status.in_(["prepared", "done", "simulated", "review"]),
+            )))
 
     async def preparar(self, comentario_id: str, privado: str, publico: str) -> None:
         async with self._lock, self._engine.begin() as conn:

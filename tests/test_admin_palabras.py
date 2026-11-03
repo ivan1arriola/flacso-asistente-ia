@@ -173,3 +173,23 @@ async def test_la_clave_minima_es_de_11_caracteres(panel):
         store = AdminUsuarioStore(url)
         assert (await store.obtener(nombre) is not None) is creado, (nombre, r.status_code)
         await store.close()
+
+
+async def test_el_panel_guarda_una_lista_de_propuestas_separada_por_punto_y_coma(panel):
+    http, url = panel
+    csrf, _ = await login(http)
+    r = await http.post("/admin/palabras/guardar", data={
+        "csrf": csrf, "id": "inau", "palabras": "", "respuesta": "elegir_programa",
+        "objetivo": "Maestría A; Diploma B ;; Seminario C", "publicacion": "P1",
+    })
+    assert r.status_code == 303 and "Guardada" in r.headers["location"]
+    store = DisparadorStore(url)
+    [d] = await store.listar()
+    assert d.respuesta == "elegir_programa" and d.parametros == {"programas": ["Maestría A", "Diploma B", "Seminario C"]}
+    pagina = (await http.get("/admin/palabras")).text
+    assert "Maestría A; Diploma B; Seminario C" in pagina
+    una = await http.post("/admin/palabras/guardar", data={
+        "csrf": csrf, "id": "x", "palabras": "", "respuesta": "elegir_programa", "objetivo": "Solo una", "publicacion": "P1",
+    })
+    assert "error=Los+par" in una.headers["location"]
+    await store.close()

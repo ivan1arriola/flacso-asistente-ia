@@ -23,6 +23,7 @@ from asistente.application.respuestas.institucional import (
 )
 from asistente.application.respuestas.programas import (
     PlantillaBuscarProgramas,
+    PlantillaElegirPrograma,
     PlantillaFichaPrograma,
     PlantillaProximasConvocatorias,
 )
@@ -158,6 +159,7 @@ def ensamblar_catalogo(
             PlantillaBuscarProgramas(buscar),
             PlantillaProximasConvocatorias(BuscarConvocatorias(programas, hoy)),
             PlantillaFichaPrograma(resolver, obtener, correo),
+            PlantillaElegirPrograma(resolver),
             PlantillaPedirInformacion(flujo),
             PlantillaEventos(ListarEventos(eventos, ahora)),
             PlantillaPreguntasFrecuentes(BuscarPreguntasFrecuentes(institucional), correo),

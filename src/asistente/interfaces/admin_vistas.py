@@ -23,6 +23,7 @@ _ETIQUETAS_RESPUESTA = {
     "preguntas_frecuentes": "Preguntas frecuentes (preguntas_frecuentes)",
     "convenios": "Convenios y descuentos (convenios)",
     "contacto": "Datos de contacto (contacto)",
+    "elegir_programa": "Lista de propuestas de la publicación (elegir_programa)",
 }
 
 _ETIQUETAS_ESTADO = {
@@ -1099,7 +1100,7 @@ def _objetivo_y_tipo(d: Disparador) -> tuple[str, str]:
         parametros.get("programa")
         or parametros.get("consulta")
         or parametros.get("institucion")
-        or ""
+        or "; ".join(parametros.get("programas") or [])
     )
     tipo = parametros.get("tipo", "cualquiera") or "cualquiera"
     return str(objetivo), str(tipo)
@@ -1204,7 +1205,7 @@ def vista_palabras(
         f'<select id="campo-respuesta" name="respuesta">{opciones_respuesta}</select>'
         "</label>"
         '<label for="campo-objetivo">Programa o tema'
-        '<span class="ayuda-campo">Escribí al menos 2 letras para autocompletar con el catálogo de WordPress.</span>'
+        '<span class="ayuda-campo">Escribí al menos 2 letras para autocompletar con el catálogo de WordPress. Para «lista de propuestas» escribí los títulos separados por punto y coma (;).</span>'
         '<div class="contenedor-autocompletado">'
         '<input id="campo-objetivo" type="text" name="objetivo" list="sugerencias-programas" autocomplete="off">'
         '<datalist id="sugerencias-programas"></datalist>'
