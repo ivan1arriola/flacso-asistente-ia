@@ -191,6 +191,37 @@ asistente-palabras listar | probar "Género!" --publicacion 123 | quitar genero
 solo texto, dentro de los 7 días (`META_COMENTARIOS_VENTANA_HORAS=144` deja un día de margen).
 **Sigue sin verificar** que `from.id` del comentario coincida con el remitente del DM posterior: probarlo con una cuenta de prueba.
 
+## Moderación de comentarios (Telegram)
+
+El sistema **detecta comentarios sospechosos** (insulto, odio, amenaza, spam o estafa) con una llamada a Gemini y los manda a un chat
+de Telegram **con tres botones**: 🙈 Ocultar · 🗑 Eliminar · ✅ Falsa alarma. **Nunca actúa por su cuenta**: decide una persona.
+
+- **Ocultar** usa `POST /{comentario}?hide=true`: no borra, el comentario solo lo ve quien lo escribió. El mensaje queda con un botón
+  «👁 Mostrar de nuevo» (`hide=false`).
+- **Eliminar** (`DELETE /{comentario}`) es definitivo: el primer toque pide una segunda confirmación.
+- **Falsa alarma** no toca Instagram y devuelve el comentario al flujo normal (p. ej. un pedido de información que la IA marcó de más).
+- Un comentario oculto no recibe respuesta (Instagram no permite responder a uno oculto).
+- Se marca solo lo hostil con confianza alta o media; lo dudoso no se marca. Si Gemini o Telegram fallan, el comentario sigue su curso
+  normal. Los pedidos simples («info», «me interesa») y los que solo traen emojis no gastan una llamada a la IA.
+- Funciona solo con envíos reales activos (en ensayo no se piden decisiones que ejecutarían acciones reales).
+- Lo marcado se ve también en el panel, **Moderación**, con las mismas acciones (por si Telegram falla). Quién decidió queda registrado.
+
+**Puesta en marcha**
+1. En Telegram, hablá con `@BotFather` → `/newbot` → guardá el **token**. Agregá el bot al chat o grupo donde se avisará
+   (en un chat privado, escribile primero al bot).
+2. Obtené el **ID del chat** (p. ej. escribile al bot y mirá `https://api.telegram.org/bot<TOKEN>/getUpdates`; los grupos llevan `-`).
+3. En el panel, Configuración → **Telegram**: token, ID del chat, y la **dirección pública** del servicio (`https://ia.flacso.edu.uy`).
+   Opcional: IDs de usuarios autorizados a decidir (vacío = cualquiera del chat). Aplicá y usá **«Enviar mensaje de prueba»**.
+4. En el bloque de **Instagram** activá «Moderar comentarios» (requiere comentarios activos, la clave de Gemini y lo anterior).
+
+**Seguridad**: las pulsaciones llegan a `POST /telegram/webhook`, que exige el secreto que Telegram devuelve en cada llamada (derivado del
+token, no se configura). Solo cuentan las del chat configurado. Cada comentario se decide una sola vez aunque haya varias pulsaciones.
+El token no se registra en logs (el registro de URLs de `httpx` se silencia). El texto del comentario se guarda con correos y teléfonos
+enmascarados.
+
+**No verificado con cuentas reales**: cómo clasifica Gemini los comentarios de FLACSO (conviene mirar los primeros avisos antes de
+confiar en él), ni que Meta acepte ocultar/eliminar en todas las publicaciones (no funciona en transmisiones en vivo).
+
 ## Modo prueba
 
 Sin `FLACSO_INQUIRIES_TOKEN`, el proceso de pedir más información **no registra ninguna consulta ni

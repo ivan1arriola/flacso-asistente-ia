@@ -36,8 +36,9 @@ def texto_privado(respuesta: Respuesta) -> str:
 class ConsumidorComentarios:
     def __init__(self, atender: AtenderComentario, store: ComentarioStore, clientes: dict, *,
                  enviar: bool = False, ahora=lambda: datetime.now(UTC), pausa: float = 0.25,
-                 procesamiento_timeout: float = 180, ventana_horas: float = 24):
+                 procesamiento_timeout: float = 180, ventana_horas: float = 24, moderacion=None):
         self.atender, self.store, self.clientes = atender, store, clientes
+        self.moderacion = moderacion  # opcional: oculta lo hostil antes de atender
         self.enviar, self.ahora, self.pausa = enviar, ahora, pausa
         self.procesamiento_timeout = procesamiento_timeout
         self.ventana = timedelta(hours=ventana_horas)
@@ -72,6 +73,10 @@ class ConsumidorComentarios:
             return False
         if not self._vigente(comentario):
             await self.store.marcar(comentario.comentario_id, "expired", "outside_window")
+            return True
+        if self.moderacion is not None and self.enviar and await self.moderacion.revisar(
+            comentario, self.store, self.clientes.get(comentario.channel)
+        ):
             return True
         # Una persona que vuelve a comentar la misma publicación ya recibió su mensaje privado.
         if await self.store.ya_atendido(comentario.user_id, comentario.publicacion_id, comentario.comentario_id):

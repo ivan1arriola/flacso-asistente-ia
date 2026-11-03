@@ -1410,7 +1410,7 @@ def _svg_icono_seccion(grupo: str) -> str:
         return base + '<path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"/></svg>'
     if grupo == "WhatsApp":
         return base + '<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>'
-    if grupo == "Envíos y límites":
+    if grupo in ("Envíos y límites", "Telegram"):
         return base + '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>'
     if grupo == "Límites y retención":
         return base + '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>'
@@ -1510,6 +1510,7 @@ def _marco(
         ("palabras", "/admin/palabras", "Palabras clave"),
         ("chat", "/admin/chat", "Probar chat"),
         ("estado", "/admin/estado", "Estado"),
+        ("moderacion", "/admin/moderacion", "Moderación"),
         ("configuracion", "/admin/configuracion", "Configuración"),
     ]
     if sesion.rol == "admin":
@@ -1899,6 +1900,89 @@ def vista_estado(
     return _marco(sesion, "estado", "Estado operativo", contenido, aviso=aviso, error=error)
 
 
+_ETIQUETAS_MODERACION = {
+    "insulto": "Insulto o ataque personal",
+    "odio": "Odio o discriminación",
+    "amenaza": "Amenaza",
+    "spam": "Spam o posible estafa",
+}
+_ESTADOS_MODERACION = {
+    "pendiente": ("Esperando decisión", "estado-inactivo"),
+    "procesando": ("En proceso", "estado-inactivo"),
+    "oculto": ("Oculto", "estado-inactivo"),
+    "eliminado": ("Eliminado", "estado-inactivo"),
+    "falsa_alarma": ("Falsa alarma", "estado-activo"),
+    "mostrado": ("Mostrado de nuevo", "estado-activo"),
+}
+
+
+def _form_moderacion(sesion: SesionVista, comentario_id: str, accion: str, texto: str, clase: str,
+                     confirmar: str = "", extra: str = "") -> str:
+    atributo = f' data-confirmar="{_esc(confirmar)}"' if confirmar else ""
+    return (
+        f'<form method="post" action="/admin/moderacion/accion" class="form-inline"{atributo}>'
+        f'<input type="hidden" name="csrf" value="{_esc(sesion.csrf)}">'
+        f'<input type="hidden" name="comentario_id" value="{_esc(comentario_id)}">'
+        f'<input type="hidden" name="accion" value="{accion}">{extra}'
+        f'<button type="submit" class="{clase} btn-chico">{texto}</button></form>'
+    )
+
+
+def vista_moderacion(sesion: SesionVista, items: list[dict], activa: bool, aviso: str = "", error: str = "") -> str:
+    """Comentarios sospechosos: lo que espera una decisión y lo ya resuelto. Mismas acciones que en Telegram."""
+    nota = (
+        "La moderación está <strong>activa</strong>: los comentarios sospechosos llegan a Telegram con botones "
+        "(ocultar, eliminar, falsa alarma). El sistema nunca actúa por su cuenta."
+        if activa else
+        "La moderación está <strong>apagada</strong>. Se activa en Configuración (bloque de Instagram) y requiere "
+        "Telegram y la dirección pública del servicio."
+    )
+    filas = []
+    for i in items:
+        estado = i["estado"]
+        rotulo, clase = _ESTADOS_MODERACION.get(estado, (estado, "estado-inactivo"))
+        cid = i["comentario_id"]
+        if estado == "pendiente":
+            acciones = (
+                _form_moderacion(sesion, cid, "ocultar", "Ocultar", "btn-secundario")
+                + _form_moderacion(
+                    sesion, cid, "eliminar", "Eliminar", "btn-peligro",
+                    confirmar="Eliminar es definitivo y no se puede deshacer. ¿Seguro?",
+                    extra='<label class="casilla"><input type="checkbox" name="confirmar" value="si" required> '
+                          "Confirmo</label>")
+                + _form_moderacion(sesion, cid, "falsa_alarma", "Falsa alarma", "btn-secundario")
+            )
+        elif estado == "oculto":
+            acciones = _form_moderacion(sesion, cid, "mostrar", "Mostrar de nuevo", "btn-secundario",
+                                        confirmar="¿Volver a mostrar este comentario en la publicación?")
+        else:
+            quien = f"por {_esc(i['decidido_por'])}" if i.get("decidido_por") else ""
+            acciones = f'<span class="texto-suave">{quien}</span>'
+        detalle = f'<br><small class="texto-suave">{_esc(i["motivo"])}</small>' if i.get("motivo") else ""
+        filas.append(
+            "<tr>"
+            f'<td data-label="Fecha">{_esc(str(i["creado"])[:16])}</td>'
+            f'<td data-label="Motivo">{_esc(_ETIQUETAS_MODERACION.get(i["categoria"], i["categoria"]))}{detalle}</td>'
+            f'<td data-label="Comentario">{_esc(" ".join(str(i["texto"]).split())[:300])}</td>'
+            f'<td data-label="Publicación"><code>{_esc(i["publicacion_id"])}</code></td>'
+            f'<td data-label="Estado"><span class="estado-tag {clase}">{rotulo}</span></td>'
+            f'<td data-label="Acciones">{acciones}</td>'
+            "</tr>"
+        )
+    if not filas:
+        filas.append('<tr><td colspan="6" data-label="Estado">Todavía no se marcó ningún comentario.</td></tr>')
+    contenido = (
+        f'<div class="aviso-info" role="status"><span class="alerta-icono">{_svg_info()}</span>'
+        f'<div class="alerta-contenido">{nota} Ocultar no borra: el comentario sigue existiendo y solo lo ve '
+        "quien lo escribió. Eliminar sí es definitivo.</div></div>"
+        '<section class="panel"><h2>Comentarios marcados</h2>'
+        '<table class="tabla-responsiva"><thead><tr><th>Fecha (UTC)</th><th>Motivo</th><th>Comentario</th>'
+        "<th>Publicación</th><th>Estado</th><th>Acciones</th></tr></thead>"
+        f"<tbody>{''.join(filas)}</tbody></table></section>"
+    )
+    return _marco(sesion, "moderacion", "Moderación de comentarios", contenido, aviso=aviso, error=error)
+
+
 def vista_chat(sesion: SesionVista, conversacion: str, listo: bool, motivo: str = "") -> str:
     """Chat de prueba: el bot real en modo prueba, sin Meta y sin registrar nada."""
     if not listo:
@@ -1972,6 +2056,11 @@ _ETIQUETAS_CONFIG = {
     "meta_max_pending_events": "Capacidad de la bandeja de entrada",
     "meta_processing_timeout_seconds": "Tiempo máximo por mensaje (segundos)",
     "flacso_inquiries_token": "Token del puente de consultas (WordPress)",
+    "meta_moderacion_enabled": "Moderar comentarios (avisar por Telegram con botones)",
+    "telegram_bot_token": "Token del bot de Telegram",
+    "telegram_chat_id": "ID del chat o grupo de Telegram",
+    "telegram_usuarios_autorizados": "Usuarios de Telegram autorizados a decidir (IDs, coma; vacío = todo el chat)",
+    "public_base_url": "Dirección pública del servicio (https://…), para los botones de Telegram",
 }
 
 
@@ -1981,6 +2070,7 @@ _SUBTITULOS_CONFIG = {
     "Instagram": "Configuración del canal de Instagram.",
     "Facebook (Messenger)": "Configuración del canal de Facebook Messenger.",
     "WhatsApp": "Configuración del canal de WhatsApp.",
+    "Telegram": "Avisos al equipo cuando se oculta un comentario hostil.",
     "Envíos y límites": "Reglas generales de envíos y control de uso.",
     "Límites y retención": "Ventanas, cuotas y tiempos de retención del asistente.",
     "Registro de consultas": "Integración para registrar consultas hacia WordPress.",
@@ -2100,11 +2190,22 @@ def vista_configuracion(
                 '</div>'
                 '</div>'
             )
+            extra = ""
+            if grupo == "Telegram":
+                # Botón del mismo formulario que envía a otra ruta: prueba con lo ya aplicado, sin guardar nada.
+                extra = (
+                    '<div class="acciones-formulario">'
+                    '<button type="submit" class="btn-secundario" formaction="/admin/configuracion/telegram-prueba" '
+                    'formnovalidate>Enviar mensaje de prueba</button>'
+                    '<span class="texto-suave">Usa el token y el chat ya aplicados (no guarda lo que hayas escrito).</span>'
+                    '</div>'
+                )
             bloques.append(
                 f'<fieldset class="panel-config">'
                 f'<legend>{_esc(grupo)}</legend>'
                 f'{cabecera}'
                 f'<div class="campos-config">{"".join(_campo_config(c) for c in lista)}</div>'
+                f'{extra}'
                 f'</fieldset>'
             )
             if grupo == "Facebook (Messenger)":

@@ -59,6 +59,15 @@ class Settings(BaseSettings):
     # Clave del panel /admin/palabras (mínimo 32 caracteres). Vacía = el panel no existe (404).
     admin_token: SecretStr = SecretStr('')
     meta_comentarios_ventana_horas: float = Field(default=144, gt=0)  # Meta admite 7 días; margen de 1
+    # Detecta comentarios sospechosos y los manda por Telegram con botones (ocultar / eliminar / falsa alarma).
+    # Nunca actúa por su cuenta. Requiere Telegram y la dirección pública del servicio.
+    meta_moderacion_enabled: bool = False
+    telegram_bot_token: SecretStr = SecretStr('')
+    telegram_chat_id: str = ''
+    # Opcional: IDs de Telegram (separados por coma) que pueden pulsar los botones. Vacío = cualquiera del chat.
+    telegram_usuarios_autorizados: str = ''
+    # Dirección pública del servicio, para los enlaces de las notificaciones (p. ej. https://ia.flacso.edu.uy).
+    public_base_url: str = ''
     meta_graph_api_version: str = ''  # Elegir la versión habilitada para la app en Meta.
     meta_verify_token: SecretStr = SecretStr('')
     meta_instagram_account_id: str = ''
@@ -73,6 +82,21 @@ class Settings(BaseSettings):
 
     # «produccion» hace que el arranque falle ante configuraciones de prueba (ver problemas_produccion).
     entorno: Literal["desarrollo", "produccion"] = "desarrollo"
+
+    def problemas_moderacion(self) -> list[str]:
+        """Lo que hace falta para ocultar comentarios con alguien enterado. Nunca incluye valores."""
+        if not self.meta_moderacion_enabled:
+            return []
+        problemas = []
+        if not self.meta_comentarios_enabled:
+            problemas.append("Para moderar hay que activar «Atender comentarios de Instagram».")
+        if not self.gemini_api_key.get_secret_value():
+            problemas.append("Para moderar hace falta la clave de Gemini.")
+        if not (self.telegram_bot_token.get_secret_value() and self.telegram_chat_id.strip()):
+            problemas.append("Para moderar hay que configurar Telegram (token del bot y chat): ahí llegan los avisos con botones.")
+        if not self.public_base_url.strip().lower().startswith("https://"):
+            problemas.append("Para recibir los botones de Telegram hace falta la dirección pública del servicio (https://…).")
+        return problemas
 
     def problemas_produccion(self) -> list[str]:
         """Condiciones de prueba que no deben llegar a producción. Nunca incluye valores."""
@@ -97,8 +121,8 @@ class Editable:
 
 # Lo único que el panel puede cambiar. Quedan fuera DATABASE_URL, ADMIN_TOKEN y ENTORNO (sin ellos el
 # panel deja de funcionar) y los datos institucionales (sitio, zona horaria, correo de inscripciones).
-_GEMINI, _META, _INSTAGRAM, _FACEBOOK, _INTERRUPTORES, _POLITICAS, _REGISTRO = (
-    "Gemini", "Meta: datos comunes", "Instagram", "Facebook (Messenger)", "Envíos y límites",
+_GEMINI, _META, _INSTAGRAM, _FACEBOOK, _TELEGRAM, _INTERRUPTORES, _POLITICAS, _REGISTRO = (
+    "Gemini", "Meta: datos comunes", "Instagram", "Facebook (Messenger)", "Telegram", "Envíos y límites",
     "Límites y retención", "Registro de consultas",
 )
 EDITABLES: dict[str, Editable] = {
@@ -110,6 +134,7 @@ EDITABLES: dict[str, Editable] = {
     "meta_verify_token": Editable(_META, "secreto"),
     "meta_instagram_enabled": Editable(_INSTAGRAM, "bool"),
     "meta_comentarios_enabled": Editable(_INSTAGRAM, "bool"),
+    "meta_moderacion_enabled": Editable(_INSTAGRAM, "bool"),
     "meta_instagram_account_id": Editable(_INSTAGRAM, "texto"),
     "meta_instagram_access_token": Editable(_INSTAGRAM, "secreto"),
     "meta_instagram_app_secret": Editable(_INSTAGRAM, "secreto"),
@@ -117,6 +142,10 @@ EDITABLES: dict[str, Editable] = {
     "meta_messenger_page_id": Editable(_FACEBOOK, "texto"),
     "meta_messenger_access_token": Editable(_FACEBOOK, "secreto"),
     "meta_messenger_app_secret": Editable(_FACEBOOK, "secreto"),
+    "telegram_bot_token": Editable(_TELEGRAM, "secreto"),
+    "telegram_chat_id": Editable(_TELEGRAM, "texto"),
+    "telegram_usuarios_autorizados": Editable(_TELEGRAM, "texto"),
+    "public_base_url": Editable(_TELEGRAM, "texto"),
     "meta_send_enabled": Editable(_INTERRUPTORES, "bool"),
     "rate_limit_enabled": Editable(_INTERRUPTORES, "bool"),
     "retention_expiration_enabled": Editable(_INTERRUPTORES, "bool"),

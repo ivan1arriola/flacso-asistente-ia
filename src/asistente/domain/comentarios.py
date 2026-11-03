@@ -43,6 +43,14 @@ def _contiene(tokens: list[str], frase: str) -> bool:
     return any(tokens[i : i + n] == buscada for i in range(len(tokens) - n + 1))
 
 
+def vale_la_pena_moderar(texto: str) -> bool:
+    """Falso si no hay nada que evaluar: solo emojis o signos, o un pedido simple («info», «me interesa»)."""
+    tokens = normalizar(texto).split()
+    if not tokens or not any(c.isalpha() for c in "".join(tokens)):
+        return False
+    return not (len(tokens) <= 4 and any(_contiene(tokens, p) for p in PEDIDOS_GENERICOS))
+
+
 @dataclass(frozen=True)
 class Disparador:
     """Palabras que, comentadas, activan una respuesta del catálogo.

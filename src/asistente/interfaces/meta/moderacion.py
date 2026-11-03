@@ -1,0 +1,234 @@
+"""Moderación con una persona al mando: se detecta, se avisa por Telegram y una persona decide.
+
+El sistema nunca oculta ni elimina por su cuenta. Un comentario sospechoso llega a Telegram con tres botones
+(ocultar, eliminar, falsa alarma); eliminar pide una segunda confirmación porque no se puede deshacer, y un
+comentario oculto puede volver a mostrarse. Si algo falla antes de avisar, el comentario sigue su curso normal:
+ocultar de más es peor que dejar pasar.
+"""
+
+import asyncio
+import logging
+from dataclasses import dataclass
+
+from asistente.application.moderacion import ClasificadorModeracion
+from asistente.domain.moderacion import NOMBRES_CATEGORIA, Veredicto, es_sospechoso
+
+log = logging.getLogger(__name__)
+
+PREFIJO = "m"
+_LINEA = {
+    "oculto": "🙈 Ocultado por {quien}",
+    "eliminado": "🗑 Eliminado por {quien}",
+    "falsa_alarma": "✅ Falsa alarma, marcado por {quien}. Sigue su curso normal.",
+    "mostrado": "👁 Vuelto a mostrar por {quien}",
+}
+
+
+def dato(accion: str, comentario_id: str) -> str:
+    """callback_data de un botón: «m:<acción>:<comentario>» (Telegram admite hasta 64 bytes)."""
+    return f"{PREFIJO}:{accion}:{comentario_id}"
+
+
+def _botones_decision(comentario_id: str) -> list[list[tuple[str, str]]]:
+    return [
+        [("🙈 Ocultar", dato("h", comentario_id)), ("🗑 Eliminar", dato("e", comentario_id))],
+        [("✅ Falsa alarma", dato("f", comentario_id))],
+    ]
+
+
+def _botones_confirmar(comentario_id: str) -> list[list[tuple[str, str]]]:
+    return [[("🗑 Sí, eliminar", dato("ec", comentario_id)), ("↩️ Cancelar", dato("x", comentario_id))]]
+
+
+@dataclass(frozen=True)
+class Resultado:
+    ok: bool
+    mensaje: str  # corto, sin valores sensibles; se muestra a quien decidió
+
+
+class DecisionesModeracion:
+    """Ejecuta lo que decide una persona, venga de un botón de Telegram o del panel."""
+
+    def __init__(self, store, comentarios, instagram, telegram=None, usuarios_autorizados: frozenset[str] = frozenset()):
+        self._store, self._comentarios, self._instagram = store, comentarios, instagram
+        self._telegram = telegram
+        self._autorizados = usuarios_autorizados
+
+    @property
+    def secreto(self) -> str:
+        return self._telegram.secreto if self._telegram else ""
+
+    async def registrar_webhook(self, url: str) -> None:
+        if self._telegram is None:
+            return
+        ok, motivo = await self._telegram.registrar_webhook(url)
+        if ok:
+            log.info("Webhook de Telegram registrado")
+        else:
+            log.warning("No se pudo registrar el webhook de Telegram (%s): los botones no van a responder", motivo)
+
+    # --- Decisiones --------------------------------------------------------------------------------
+
+    async def aplicar(self, comentario_id: str, accion: str, quien: str) -> Resultado:
+        """`accion`: ocultar, eliminar, falsa_alarma o mostrar."""
+        fila = await self._store.obtener(comentario_id)
+        if fila is None:
+            return Resultado(False, "No hay un aviso de moderación para ese comentario.")
+        if accion == "mostrar":
+            return await self._mostrar(fila, quien)
+        if not await self._store.transicion(comentario_id, "pendiente", "procesando"):
+            return Resultado(False, "Ese comentario ya fue resuelto o se está resolviendo.")
+
+        if accion == "falsa_alarma":
+            await self._store.transicion(comentario_id, "procesando", "falsa_alarma", quien)
+            await self._comentarios.marcar(comentario_id, "pending", "moderation_cleared")  # vuelve al flujo normal
+            await self._cerrar_aviso(fila, "falsa_alarma", quien)
+            return Resultado(True, "Marcado como falsa alarma.")
+
+        resultado, destino, nota = await self._actuar(accion, comentario_id)
+        if resultado.estado != "enviada":
+            await self._store.transicion(comentario_id, "procesando", "pendiente")  # se puede reintentar
+            return Resultado(False, f"Instagram no lo pudo {nota} ({resultado.codigo or resultado.estado}). Sigue pendiente.")
+        await self._store.transicion(comentario_id, "procesando", destino, quien)
+        await self._comentarios.marcar(comentario_id, "moderation", {"oculto": "hidden", "eliminado": "deleted"}[destino])
+        await self._cerrar_aviso(fila, destino, quien)
+        return Resultado(True, "Comentario oculto." if destino == "oculto" else "Comentario eliminado.")
+
+    async def _actuar(self, accion: str, comentario_id: str):
+        try:
+            if accion == "eliminar":
+                return await self._instagram.eliminar_comentario(comentario_id), "eliminado", "eliminar"
+            return await self._instagram.ocultar_comentario(comentario_id), "oculto", "ocultar"
+        except Exception:
+            from asistente.infrastructure.meta.models import ResultadoEnvio
+
+            return ResultadoEnvio("incierta", codigo="error_local"), "oculto", "procesar"
+
+    async def _mostrar(self, fila: dict, quien: str) -> Resultado:
+        if fila["estado"] != "oculto":
+            return Resultado(False, "Ese comentario no está oculto.")
+        try:
+            r = await self._instagram.ocultar_comentario(fila["comentario_id"], False)
+        except Exception:
+            return Resultado(False, "No se pudo consultar a Instagram.")
+        if r.estado != "enviada":
+            return Resultado(False, f"Instagram no lo volvió a mostrar ({r.codigo or r.estado}).")
+        await self._store.transicion(fila["comentario_id"], "oculto", "mostrado", quien)
+        await self._comentarios.marcar(fila["comentario_id"], "moderation", "shown")
+        await self._cerrar_aviso(fila, "mostrado", quien)
+        return Resultado(True, "El comentario se volvió a mostrar.")
+
+    async def _cerrar_aviso(self, fila: dict, estado: str, quien: str) -> None:
+        """Deja el mensaje de Telegram con lo decidido; si quedó oculto, con un botón para deshacerlo."""
+        if self._telegram is None or not fila.get("mensaje_id"):
+            return
+        texto = f"{fila['aviso']}\n\n{_LINEA[estado].format(quien=quien)}"
+        botones = [[("👁 Mostrar de nuevo", dato("m", fila["comentario_id"]))]] if estado == "oculto" else None
+        ok, motivo = await self._telegram.editar(fila["mensaje_id"], texto, botones)
+        if not ok:
+            log.warning("No se pudo actualizar el mensaje de Telegram (%s)", motivo)
+
+    # --- Pulsaciones de Telegram ---------------------------------------------------------------------
+
+    async def desde_telegram(self, actualizacion: dict) -> None:
+        """Procesa una pulsación. Solo cuenta si viene del chat configurado (y de un usuario autorizado)."""
+        if self._telegram is None:
+            return
+        pulsacion = actualizacion.get("callback_query")
+        if not isinstance(pulsacion, dict):
+            return
+        mensaje = pulsacion.get("message") or {}
+        if str((mensaje.get("chat") or {}).get("id", "")) != self._telegram.chat_id:
+            return  # otro chat: se ignora sin responder
+        usuario = pulsacion.get("from") or {}
+        usuario_id = str(usuario.get("id", ""))
+        quien = str(usuario.get("username") or usuario.get("first_name") or usuario_id)[:60]
+        pulsacion_id = str(pulsacion.get("id", ""))
+
+        async def responder(texto: str = "") -> None:
+            await self._telegram.responder_pulsacion(pulsacion_id, texto)
+
+        if self._autorizados and usuario_id not in self._autorizados:
+            await responder("No estás autorizado/a para decidir.")
+            return
+        partes = str(pulsacion.get("data", "")).split(":", 2)
+        if len(partes) != 3 or partes[0] != PREFIJO or not partes[2]:
+            await responder()
+            return
+        accion, comentario_id = partes[1], partes[2]
+
+        if accion in ("e", "x"):  # eliminar pide confirmación; cancelar vuelve a los tres botones
+            fila = await self._store.obtener(comentario_id)
+            if fila is None or fila["estado"] != "pendiente":
+                await responder("Ese comentario ya fue resuelto.")
+                return
+            if accion == "e":
+                await self._telegram.editar(
+                    fila["mensaje_id"], f"{fila['aviso']}\n\n⚠️ Eliminar es definitivo y no se puede deshacer. ¿Confirmás?",
+                    _botones_confirmar(comentario_id))
+            else:
+                await self._telegram.editar(fila["mensaje_id"], fila["aviso"], _botones_decision(comentario_id))
+            await responder()
+            return
+
+        traduccion = {"h": "ocultar", "ec": "eliminar", "f": "falsa_alarma", "m": "mostrar"}
+        if accion not in traduccion:
+            await responder()
+            return
+        resultado = await self.aplicar(comentario_id, traduccion[accion], quien)
+        await responder(resultado.mensaje)
+
+
+class Moderacion:
+    """Detecta comentarios sospechosos y los manda a Telegram para que una persona decida."""
+
+    def __init__(self, clasificador: ClasificadorModeracion, telegram, store, espera: float = 30) -> None:
+        self._clasificador = clasificador
+        self._telegram = telegram
+        self._store = store
+        self._espera = espera
+
+    async def revisar(self, comentario, comentarios, cliente) -> bool:
+        """True si el comentario queda a la espera de una decisión (no sigue el flujo normal)."""
+        previo = await self._store.obtener(comentario.comentario_id)
+        if previo is not None:
+            return previo["estado"] != "falsa_alarma"  # una falsa alarma vuelve al flujo normal, sin reevaluar
+        try:
+            veredicto = await asyncio.wait_for(self._clasificador.evaluar(comentario.texto), self._espera)
+        except Exception as exc:
+            log.warning("Moderación no disponible (%s): el comentario sigue su curso", type(exc).__name__)
+            return False
+        if veredicto is None or not es_sospechoso(veredicto):
+            return False
+
+        aviso = await self._armar_aviso(comentario, veredicto, cliente)
+        if not await self._store.crear(comentario.comentario_id, comentario.publicacion_id, comentario.texto,
+                                       veredicto.categoria, veredicto.motivo, aviso):
+            return True
+        mensaje_id, motivo = await self._telegram.enviar_con_botones(aviso, _botones_decision(comentario.comentario_id))
+        if mensaje_id is None:
+            # Nadie lo vio: no hay nada que decidir. Sigue su curso en vez de quedar esperando para siempre.
+            log.warning("No se pudo avisar por Telegram (%s): el comentario sigue su curso", motivo)
+            await self._store.olvidar(comentario.comentario_id)
+            return False
+        await self._store.fijar_mensaje(comentario.comentario_id, mensaje_id)
+        await comentarios.marcar(comentario.comentario_id, "moderation", "pending")
+        return True
+
+    @staticmethod
+    async def _armar_aviso(comentario, veredicto: Veredicto, cliente) -> str:
+        usuario, enlace = "", ""
+        try:
+            usuario, enlace = await cliente.detalle_comentario(comentario.comentario_id, comentario.publicacion_id)
+        except Exception:
+            pass
+        lineas = ["⚠️ Comentario sospechoso en Instagram", "",
+                  f"Motivo (IA): {NOMBRES_CATEGORIA.get(veredicto.categoria, veredicto.categoria)}"
+                  f" · confianza {veredicto.confianza}"]
+        if veredicto.motivo:
+            lineas.append(f"Detalle: {veredicto.motivo}")
+        if usuario:
+            lineas.append(f"Usuario: @{usuario}")
+        lineas.append(f"Publicación: {enlace or comentario.publicacion_id}")
+        lineas += ["", f"Comentario: «{comentario.texto.strip()[:500]}»", "", "¿Qué hacemos?"]
+        return "\n".join(lineas)

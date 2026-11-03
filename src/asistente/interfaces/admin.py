@@ -423,6 +423,98 @@ def crear_router(settings: Settings) -> APIRouter:
             request.app.state.admin_chat = (huella, app_prueba)
             return app_prueba, ""
 
+    def cliente_instagram(request: Request):
+        """(cliente de Instagram, motivo): armado con lo ya aplicado. Quien lo pide lo cierra."""
+        from asistente.infrastructure.meta.client import MetaClient
+        from asistente.infrastructure.meta.models import MetaCuenta
+
+        actual = vigente(request)
+        cuenta_id = actual.meta_instagram_account_id
+        acceso = actual.meta_instagram_access_token.get_secret_value()
+        if not (cuenta_id and acceso and actual.meta_graph_api_version):
+            return None, "Faltan el ID de la cuenta, el token de acceso o la versión de Graph de Instagram."
+        return MetaClient(MetaCuenta("instagram", cuenta_id, acceso, "", "", actual.meta_graph_api_version)), ""
+
+    def almacenes_moderacion(request: Request):
+        """(almacén de avisos, almacén de comentarios): los de la integración si existe; si no, propios."""
+        from asistente.infrastructure.meta.comentarios import ComentarioStore
+        from asistente.infrastructure.meta.moderacion import ModeracionStore
+
+        estado = request.app.state
+        if getattr(estado, "admin_moderacion", None) is None:
+            estado.admin_moderacion = ModeracionStore(settings.database_url)
+        _, comentarios = bandejas(request)
+        if comentarios is None:
+            if getattr(estado, "admin_comentarios", None) is None:
+                estado.admin_comentarios = ComentarioStore(settings.database_url)
+            comentarios = estado.admin_comentarios
+        return estado.admin_moderacion, comentarios
+
+    @router.get("/admin/moderacion")
+    async def moderacion(request: Request, aviso: str = "", error: str = ""):
+        s = await exigir(request)
+        avisos, _ = almacenes_moderacion(request)
+        vista = _vista("vista_moderacion", type("SesionVista", (), s)(), await avisos.listar(),
+                       vigente(request).meta_moderacion_enabled, aviso, error)
+        return HTMLResponse(vista or "Moderación no disponible.")
+
+    @router.post("/admin/moderacion/accion")
+    async def moderacion_accion(request: Request):
+        s, d = await formulario(request)
+        from asistente.infrastructure.telegram.client import TelegramClient
+        from asistente.interfaces.meta.moderacion import DecisionesModeracion
+
+        destino = RUTA + "/moderacion?"
+        accion, comentario_id = d.get("accion", ""), d.get("comentario_id", "")
+        if accion not in ("ocultar", "eliminar", "falsa_alarma", "mostrar") or not comentario_id:
+            return RedirectResponse(destino + urlencode({"error": "Acción inválida."}), status_code=303)
+        if accion == "eliminar" and d.get("confirmar") != "si":
+            return RedirectResponse(destino + urlencode({"error": "Para eliminar hay que confirmar."}), status_code=303)
+        avisos, comentarios = almacenes_moderacion(request)
+        instagram, motivo = cliente_instagram(request)
+        if instagram is None:
+            return RedirectResponse(destino + urlencode({"error": motivo}), status_code=303)
+        actual = vigente(request)
+        telegram = None
+        if actual.telegram_bot_token.get_secret_value() and actual.telegram_chat_id.strip():
+            telegram = TelegramClient(actual.telegram_bot_token.get_secret_value(), actual.telegram_chat_id)
+        try:
+            resultado = await DecisionesModeracion(avisos, comentarios, instagram, telegram).aplicar(
+                comentario_id, accion, f"panel:{s['usuario']}")
+        finally:
+            await instagram.close()
+            if telegram is not None:
+                await telegram.close()
+        log.info("Moderación (%s) por %s: %s", accion, s["usuario"], "ok" if resultado.ok else "sin cambios")
+        return RedirectResponse(
+            destino + urlencode({"aviso": resultado.mensaje} if resultado.ok else {"error": resultado.mensaje}),
+            status_code=303)
+
+    @router.post("/admin/configuracion/telegram-prueba")
+    async def telegram_prueba(request: Request):
+        s, _ = await formulario(request, "admin")
+        from asistente.infrastructure.telegram.client import TelegramClient
+
+        actual = vigente(request)
+        destino = RUTA + "/configuracion?"
+        token_bot, chat = actual.telegram_bot_token.get_secret_value(), actual.telegram_chat_id
+        if not (token_bot and chat.strip()):
+            return RedirectResponse(destino + urlencode({"error": "Primero aplicá el token del bot y el chat de Telegram."}),
+                                    status_code=303)
+        cliente = TelegramClient(token_bot, chat)
+        try:
+            enviado, motivo = await cliente.enviar(
+                f"✅ Prueba desde el panel del Asistente IA de FLACSO Uruguay (usuario {s['usuario']}). "
+                "Acá van a llegar los avisos de comentarios ocultos."
+            )
+        finally:
+            await cliente.close()
+        if enviado:
+            return RedirectResponse(destino + urlencode({"aviso": "Mensaje de prueba enviado por Telegram."}), status_code=303)
+        pista = " Revisá que el bot esté en el chat y que el ID sea correcto." if motivo.startswith("http_4") else ""
+        return RedirectResponse(destino + urlencode({"error": f"Telegram no aceptó el mensaje ({motivo}).{pista}"}),
+                                status_code=303)
+
     @router.get("/admin/chat")
     async def chat_get(request: Request):
         s = await exigir(request)

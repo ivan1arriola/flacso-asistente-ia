@@ -1,0 +1,93 @@
+"""Avisos de moderación y lo que se decidió con cada uno. Una fila por comentario sospechoso.
+
+Estados: pendiente (esperando a una persona) → procesando (alguien pulsó; evita decisiones dobles) →
+oculto / eliminado / falsa_alarma. Un comentario oculto puede pasar a mostrado.
+"""
+
+import asyncio
+from datetime import UTC, datetime
+
+from sqlalchemy import BigInteger, Column, DateTime, MetaData, String, Table, Text, delete, select
+from sqlalchemy.ext.asyncio import create_async_engine
+
+_metadata = MetaData()
+avisos = Table(
+    "meta_moderacion", _metadata,
+    Column("comentario_id", String(128), primary_key=True),
+    Column("publicacion_id", String(128), nullable=False),
+    Column("texto", Text, nullable=False),  # ya con correos y teléfonos enmascarados
+    Column("categoria", String(20), nullable=False),
+    Column("motivo", Text, nullable=False, default=""),
+    Column("aviso", Text, nullable=False, default=""),  # el mensaje enviado, para editarlo al decidir
+    Column("estado", String(20), nullable=False, index=True),
+    Column("mensaje_id", BigInteger),
+    Column("creado", DateTime(timezone=True), nullable=False),
+    Column("decidido_por", String(80), nullable=False, default=""),
+    Column("decidido_en", DateTime(timezone=True)),
+)
+
+
+class ModeracionStore:
+    def __init__(self, url: str) -> None:
+        if not url or ":memory:" in url and not url.startswith("sqlite"):
+            raise ValueError("Se requiere una base SQL para la moderación.")
+        self._engine = create_async_engine(url, pool_pre_ping=True)
+        self._ready = False
+        self._lock = asyncio.Lock()
+
+    async def inicializar(self) -> None:
+        async with self._lock:
+            if not self._ready:
+                async with self._engine.begin() as conn:
+                    await conn.run_sync(_metadata.create_all)
+                self._ready = True
+
+    async def crear(self, comentario_id: str, publicacion_id: str, texto: str, categoria: str, motivo: str,
+                    aviso: str) -> bool:
+        """False si ya había un aviso para ese comentario."""
+        await self.inicializar()
+        async with self._lock, self._engine.begin() as conn:
+            existe = await conn.scalar(select(avisos.c.comentario_id).where(avisos.c.comentario_id == comentario_id))
+            if existe:
+                return False
+            await conn.execute(avisos.insert().values(
+                comentario_id=comentario_id, publicacion_id=publicacion_id, texto=texto, categoria=categoria,
+                motivo=motivo, aviso=aviso, estado="pendiente", creado=datetime.now(UTC), decidido_por="",
+            ))
+            return True
+
+    async def fijar_mensaje(self, comentario_id: str, mensaje_id: int) -> None:
+        async with self._lock, self._engine.begin() as conn:
+            await conn.execute(avisos.update().where(avisos.c.comentario_id == comentario_id).values(mensaje_id=mensaje_id))
+
+    async def olvidar(self, comentario_id: str) -> None:
+        """Quita un aviso que no se pudo enviar: nadie lo vio, no hay nada que decidir."""
+        async with self._lock, self._engine.begin() as conn:
+            await conn.execute(delete(avisos).where(avisos.c.comentario_id == comentario_id))
+
+    async def obtener(self, comentario_id: str) -> dict | None:
+        await self.inicializar()
+        async with self._engine.connect() as conn:
+            fila = (await conn.execute(select(avisos).where(avisos.c.comentario_id == comentario_id))).mappings().first()
+            return dict(fila) if fila else None
+
+    async def transicion(self, comentario_id: str, desde: str, hacia: str, quien: str = "") -> bool:
+        """Cambia de estado solo si está en `desde` (atómico: dos pulsaciones no deciden dos veces)."""
+        await self.inicializar()
+        valores: dict = {"estado": hacia}
+        if hacia in ("oculto", "eliminado", "falsa_alarma", "mostrado"):
+            valores |= {"decidido_por": quien[:80], "decidido_en": datetime.now(UTC)}
+        async with self._lock, self._engine.begin() as conn:
+            r = await conn.execute(avisos.update().where(
+                avisos.c.comentario_id == comentario_id, avisos.c.estado == desde
+            ).values(valores))
+            return r.rowcount == 1
+
+    async def listar(self, limite: int = 50) -> list[dict]:
+        await self.inicializar()
+        async with self._engine.connect() as conn:
+            filas = await conn.execute(select(avisos).order_by(avisos.c.creado.desc()).limit(limite))
+            return [dict(f) for f in filas.mappings()]
+
+    async def close(self) -> None:
+        await self._engine.dispose()

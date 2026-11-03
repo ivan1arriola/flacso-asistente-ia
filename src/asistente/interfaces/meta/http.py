@@ -1,5 +1,6 @@
 """Entrada HTTP: autentica y persiste; el consumidor atiende el chat aparte."""
 
+import hmac
 import json
 import argparse
 import asyncio
@@ -48,7 +49,7 @@ def create_app(
             propio = getattr(app.state, 'admin_disparadores', None)
             if propio is not None:
                 await propio.close()
-            for nombre in ('admin_usuarios', 'admin_eventos', 'admin_comentarios'):
+            for nombre in ('admin_usuarios', 'admin_eventos', 'admin_comentarios', 'admin_moderacion'):
                 propio = getattr(app.state, nombre, None)
                 if propio is not None:
                     await propio.close()
@@ -110,6 +111,28 @@ def create_app(
         if tarea is None or tarea.done():
             raise HTTPException(503, 'Consumidor no disponible.')
         return {'status': 'ready', 'events': recuentos, 'requires_review': recuentos.get('review', 0) > 0}
+
+    @app.post('/telegram/webhook')
+    async def telegram_webhook(request: Request):
+        """Pulsaciones de los botones de moderación. Solo con el secreto que Telegram devuelve en cada llamada."""
+        activo = app.state.runtime
+        decisiones = getattr(activo, 'decisiones', None) if activo is not None else None
+        if decisiones is None or not decisiones.secreto:
+            raise HTTPException(404)
+        recibido = request.headers.get('x-telegram-bot-api-secret-token', '')
+        if not hmac.compare_digest(recibido.encode(), decisiones.secreto.encode()):
+            raise HTTPException(403, 'Secreto inválido.')
+        cuerpo = await request.body()
+        if len(cuerpo) > 65536:
+            raise HTTPException(413)
+        try:
+            actualizacion = json.loads(cuerpo)
+            if isinstance(actualizacion, dict):
+                await decisiones.desde_telegram(actualizacion)
+        except Exception as exc:
+            # Siempre 200: si no, Telegram reintenta la misma pulsación una y otra vez.
+            log.warning('Falló una pulsación de Telegram (%s)', type(exc).__name__)
+        return {'ok': True}
 
     @app.get('/meta/{canal}/webhook', response_class=PlainTextResponse)
     async def challenge(canal: str, request: Request):

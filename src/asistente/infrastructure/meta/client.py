@@ -45,6 +45,82 @@ class MetaClient:
         """Respuesta visible debajo del comentario."""
         return await self._post(f"{self._base()}/{comentario_id}/replies", {"message": texto}, "id")
 
+    async def ocultar_comentario(self, comentario_id: str, ocultar: bool = True) -> ResultadoEnvio:
+        """Oculta (o vuelve a mostrar) un comentario. No lo borra: lo ve solo quien lo escribió.
+
+        Meta no permite ocultar los comentarios de la propia cuenta ni los de transmisiones en vivo.
+        """
+        url = f"{self._base()}/{comentario_id}"
+        headers = {"Authorization": f"Bearer {self.cuenta.access_token}"}
+        try:
+            respuesta = await self._http.post(
+                url, params={"hide": "true" if ocultar else "false"}, headers=headers, follow_redirects=False
+            )
+        except httpx.TimeoutException:
+            return ResultadoEnvio(estado="incierta", codigo="timeout")
+        except Exception:
+            return ResultadoEnvio(estado="incierta", codigo="error_transporte")
+        if respuesta.is_success:
+            try:
+                if respuesta.json().get("success") is True:
+                    return ResultadoEnvio(estado="enviada")
+            except Exception:
+                pass
+            return ResultadoEnvio(estado="incierta", codigo="2xx_sin_success")
+        if 400 <= respuesta.status_code < 500:
+            codigo = f"http_{respuesta.status_code}"
+            try:
+                interno = respuesta.json().get("error", {}).get("code")
+                if isinstance(interno, int) and not isinstance(interno, bool):
+                    codigo += f":{interno}"
+            except Exception:
+                pass
+            return ResultadoEnvio(estado="rechazada", codigo=codigo)
+        return ResultadoEnvio(estado="incierta", codigo=f"http_{respuesta.status_code}")
+
+    async def eliminar_comentario(self, comentario_id: str) -> ResultadoEnvio:
+        """Elimina un comentario de forma definitiva. Solo se usa tras una decisión humana confirmada."""
+        headers = {"Authorization": f"Bearer {self.cuenta.access_token}"}
+        try:
+            respuesta = await self._http.delete(f"{self._base()}/{comentario_id}", headers=headers,
+                                                follow_redirects=False)
+        except httpx.TimeoutException:
+            return ResultadoEnvio(estado="incierta", codigo="timeout")
+        except Exception:
+            return ResultadoEnvio(estado="incierta", codigo="error_transporte")
+        if respuesta.is_success:
+            try:
+                if respuesta.json().get("success") is True:
+                    return ResultadoEnvio(estado="enviada")
+            except Exception:
+                pass
+            return ResultadoEnvio(estado="incierta", codigo="2xx_sin_success")
+        if 400 <= respuesta.status_code < 500:
+            codigo = f"http_{respuesta.status_code}"
+            try:
+                interno = respuesta.json().get("error", {}).get("code")
+                if isinstance(interno, int) and not isinstance(interno, bool):
+                    codigo += f":{interno}"
+            except Exception:
+                pass
+            return ResultadoEnvio(estado="rechazada", codigo=codigo)
+        return ResultadoEnvio(estado="incierta", codigo=f"http_{respuesta.status_code}")
+
+    async def detalle_comentario(self, comentario_id: str, publicacion_id: str) -> tuple[str, str]:
+        """(usuario, enlace de la publicación) para el aviso a quien modera. Mejor esfuerzo: vacío si falla."""
+        headers = {"Authorization": f"Bearer {self.cuenta.access_token}"}
+
+        async def pedir(ruta: str, campo: str) -> str:
+            try:
+                r = await self._http.get(f"{self._base()}/{ruta}", params={"fields": campo}, headers=headers,
+                                         follow_redirects=False)
+                valor = r.json().get(campo) if r.is_success else ""
+                return valor if isinstance(valor, str) else ""
+            except Exception:
+                return ""
+
+        return await pedir(comentario_id, "username"), await pedir(publicacion_id, "permalink")
+
     # Si Meta rechaza algún campo (400), se reintenta con menos: lo mínimo es el ID y el enlace.
     _CAMPOS_PUBLICACION = (
         ("id", "caption", "permalink", "timestamp", "media_type"),
