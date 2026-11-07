@@ -40,6 +40,9 @@ class WordPressRegistroConsultas:
             "educationLevel": datos.nivel_academico.value if datos.nivel_academico else "",
             "message": consulta.mensaje,
         }
+        if consulta.programa.categoria is Categoria.OFERTA:
+            # El resumen de confirmación de una oferta muestra el aviso de comunicaciones (AVISO_CONSENTIMIENTO).
+            payload["marketingConsentGranted"] = True
         try:
             response = await self._http.post(
                 _RUTA, json=payload, headers={"Authorization": f"Bearer {self._token}"}

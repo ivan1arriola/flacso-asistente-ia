@@ -51,7 +51,8 @@ RESUMEN = (
     "Por favor, verifique sus datos:\n- Nombre: Lucía\n- Apellido: Pérez\n"
     "- Correo electrónico: lucia@example.org\n- País de residencia: Chile\n- Profesión: Psicóloga\n"
     "- Nivel académico: Título universitario\n\n"
-    "¿Confirma el envío de más información de «Maestría en Género» a lucia@example.org?"
+    "¿Confirma el envío de más información de «Maestría en Género» a lucia@example.org?\n"
+    "Al confirmar, acepta recibir información de FLACSO Uruguay sobre este programa."
 )
 REGISTRADA = (
     "Su consulta por «Maestría en Género» quedó registrada. Le enviaremos más información "

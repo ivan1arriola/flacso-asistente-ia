@@ -270,8 +270,13 @@ por la cola transaccional de Mautic.
 | `country`, `profession`, `educationLevel` | El nivel debe ser uno de los cuatro del formulario web (`NivelAcademico`). Sin profesión se envía «No responde». |
 | `message` | Texto fijo con el nombre del programa. |
 
-**Qué no hace.** El puente fija `marketingConsentGranted = false`: registrar una consulta **no**
-da consentimiento comercial. Respuestas: `200` con `ok` (y `duplicate` si ya existía), `422` por
+**Consentimiento.** Para una **oferta**, el resumen que la persona confirma termina con «Al
+confirmar, acepta recibir información de FLACSO Uruguay sobre este programa.» y el asistente envía
+`marketingConsentGranted: true`; el plugin genera la evidencia (fecha, origen `asistente-ia-<canal>-<id>`,
+versión del texto `2026-11-07`) y la consulta entra a la campaña de la oferta. Si se cambia ese aviso
+(`AVISO_CONSENTIMIENTO`), hay que subir `ASSISTANT_CONSENT_TEXT_VERSION` en el plugin. Los
+**seminarios** no muestran el aviso, no envían el campo y el plugin lo fija en `false` (no tienen campaña).
+Respuestas: `200` con `ok` (y `duplicate` si ya existía), `422` por
 datos inválidos, `401` por token incorrecto, `503` si el servicio o la base no están disponibles.
 Un timeout (8 s) o un 5xx se informan a la persona como «no se pudo confirmar el registro» sin decir
 que no se envió, y marcan `registro_incierto=True`.

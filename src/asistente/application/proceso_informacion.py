@@ -32,7 +32,9 @@ from asistente.domain.consulta_informacion import (
     enlace_de_carta,
 )
 from asistente.domain.conversacion import ProgramaConsultado
-from asistente.domain.programas import Foco
+from asistente.domain.programas import Categoria, Foco
+
+AVISO_CONSENTIMIENTO = "Al confirmar, acepta recibir información de FLACSO Uruguay sobre este programa."
 
 _HERRAMIENTA = "actualizar_consulta"
 
@@ -266,6 +268,9 @@ class ProcesoInformacionFlow:
                 f"{aviso}Por favor, verifique sus datos:\n{resumen}\n\n"
                 f"¿Confirma el envío de más información de «{programa.nombre}» a {proceso.datos.correo}?"
             )
+            if programa.categoria is Categoria.OFERTA:
+                # Debe coincidir con el texto que el plugin guarda como evidencia (versión 2026-11-07).
+                texto += f"\n{AVISO_CONSENTIMIENTO}"
             return self._salida(
                 replace(proceso, etapa=EtapaInformacion.CONFIRMANDO),
                 texto,

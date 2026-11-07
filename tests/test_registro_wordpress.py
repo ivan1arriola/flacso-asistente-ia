@@ -39,11 +39,14 @@ async def test_envia_el_payload_del_puente_con_el_token():
     assert cuerpo["academic"] == {"kind": "offer", "id": 17} and cuerpo["channel"] == "instagram"
     assert cuerpo["country"] == "Chile" and cuerpo["profession"] == "Psicóloga"
     assert cuerpo["educationLevel"] == "Título universitario"  # el texto exacto que valida el plugin
+    assert cuerpo["marketingConsentGranted"] is True  # el resumen de una oferta muestra el aviso
 
 
-async def test_un_seminario_se_envia_como_seminar():
+async def test_un_seminario_se_envia_como_seminar_sin_consentimiento():
     def handler(request: httpx.Request) -> httpx.Response:
-        assert json.loads(request.content)["academic"]["kind"] == "seminar"
+        cuerpo = json.loads(request.content)
+        assert cuerpo["academic"]["kind"] == "seminar"
+        assert "marketingConsentGranted" not in cuerpo  # los seminarios no tienen aviso ni campaña
         return httpx.Response(200, json={"ok": True})
 
     await _registro(handler).registrar(_consulta(Categoria.SEMINARIO))
