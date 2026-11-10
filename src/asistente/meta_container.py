@@ -101,6 +101,21 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
     consumidor = ConsumidorMeta(app.agent, store, clientes, enviar=settings.meta_send_enabled,
                                procesamiento_timeout=settings.meta_processing_timeout_seconds)
     runtime = MetaRuntime(app, store, cuentas, clientes, consumidor)
+    # Avisos de salud de la IA (cae / se recupera). Sin Telegram configurado solo quedan en el log y en /estado-ia.
+    avisos = None
+    salud = getattr(app, 'salud', None)
+    if salud is not None and settings.telegram_bot_token.get_secret_value() and settings.telegram_chat_id.strip():
+        from asistente.infrastructure.telegram.client import TelegramClient
+
+        avisos = TelegramClient(settings.telegram_bot_token.get_secret_value(), settings.telegram_chat_id)
+
+        async def avisar(texto: str) -> None:
+            enviado, motivo = await avisos.enviar(texto)
+            if not enviado:
+                log.warning('No se pudo avisar por Telegram el estado de la IA (%s)', motivo)
+
+        salud.avisar = avisar
+        runtime.recursos_extra = (avisos,)
     if settings.meta_comentarios_enabled and 'instagram' in cuentas:
         runtime.disparadores = DisparadorStore(settings.database_url)
         runtime.comentarios = ComentarioStore(settings.database_url, settings.meta_max_pending_events)
@@ -116,14 +131,14 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
             llm = build_llm(settings) if settings.gemini_api_key.get_secret_value() else None
             extra = tuple(p.strip() for p in settings.moderacion_palabras_extra.split(",") if p.strip())
             permitidas = tuple(p.strip() for p in settings.moderacion_palabras_permitidas.split(",") if p.strip())
-            telegram = TelegramClient(settings.telegram_bot_token.get_secret_value(), settings.telegram_chat_id)
+            telegram = avisos or TelegramClient(settings.telegram_bot_token.get_secret_value(), settings.telegram_chat_id)
             almacen = ModeracionStore(settings.database_url)
             autorizados = frozenset(u.strip() for u in settings.telegram_usuarios_autorizados.split(",") if u.strip())
             runtime.decisiones = DecisionesModeracion(
                 almacen, runtime.comentarios, clientes["instagram"], telegram, autorizados
             )
             runtime.webhook_telegram = f"{settings.public_base_url.rstrip('/')}/telegram/webhook"
-            runtime.recursos_extra = tuple(r for r in (llm, telegram, almacen) if r is not None)
+            runtime.recursos_extra = tuple(dict.fromkeys(r for r in (*runtime.recursos_extra, llm, telegram, almacen) if r is not None))
             clasificador = ClasificadorMixto(ClasificadorModeracion(llm) if llm else None, extra, permitidas)
             moderacion = Moderacion(clasificador, telegram, almacen)
         runtime.consumidor_comentarios = ConsumidorComentarios(

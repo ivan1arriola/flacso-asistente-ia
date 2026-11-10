@@ -328,12 +328,18 @@ def crear_router(settings: Settings) -> APIRouter:
         ok = await store.quitar(d.get('id',''))
         return volver(aviso='Quitada.' if ok else '', error='' if ok else 'No existe.')
 
+    def estado_ia(request: Request):
+        """Estado de Gemini del servicio en ejecución, o None si no hay integración activa."""
+        activo = getattr(request.app.state, "runtime", None)
+        salud = getattr(getattr(activo, "aplicacion", None), "salud", None)
+        return salud.estado() if salud is not None else None
+
     @router.get("/admin/estado")
     async def estado(request: Request):
         s=await exigir(request); meta_store, comentario_store=bandejas(request)
         mensajes=await meta_store.recuentos(); rm=await meta_store.revisiones()
         comentarios=await comentario_store.recuentos() if comentario_store else {}; rc=await comentario_store.revisiones() if comentario_store else []
-        vista=_vista('vista_estado',type('SesionVista',(),s)(),comentarios,mensajes,rc,rm)
+        vista=_vista('vista_estado',type('SesionVista',(),s)(),comentarios,mensajes,rc,rm,ia=estado_ia(request))
         return HTMLResponse(vista) if vista else _pagina('Estado',escape(json.dumps({'comentarios':comentarios,'mensajes':mensajes,'revisiones_comentarios':rc,'revisiones_mensajes':rm},ensure_ascii=False)))
 
     @router.post("/admin/estado/cerrar")
@@ -367,7 +373,7 @@ def crear_router(settings: Settings) -> APIRouter:
         historial = await config.store.historial() if config else []
         editable = config is not None and s["rol"] == "admin"
         sesion_vista = type("SesionVista", (), s)()
-        return HTMLResponse(vista_configuracion(sesion_vista, campos, fijas, historial, editable, aviso, error))
+        return HTMLResponse(vista_configuracion(sesion_vista, campos, fijas, historial, editable, aviso, error, ia=estado_ia(request)))
 
     @router.post("/admin/configuracion")
     async def configuracion_post(request: Request):

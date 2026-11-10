@@ -330,10 +330,28 @@ registro de consultas, con un transporte HTTP simulado. Las pruebas verifican **
 Lo que las pruebas **no** cubren: conversaciones reales con Gemini, el sitio real y PostgreSQL
 real. Para eso, probar a mano por consola.
 
+## Aviso de que la IA dejó de responder
+
+El agente captura cualquier falla de Gemini y contesta con un texto de respaldo, así que `/health` y `/ready`
+siguen en verde aunque el bot no pueda responder (pasó el 08/11/2026 por un saldo pendiente en la cuenta de Google).
+`SaludIA` (`application/salud_ia.py`) registra cada llamada **real** al modelo —los saludos y respuestas sin IA no cuentan— y
+clasifica la falla: `facturacion`, `clave`, `modelo`, `cuota`, `no_disponible` o `desconocido`.
+
+| Canal | Qué hace |
+|---|---|
+| **Telegram** | Con `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID` (panel → Telegram) manda un aviso al caer, un recordatorio cada 6 h si sigue caído y otro al recuperarse. Facturación, clave y modelo avisan desde el primer fallo; el resto, tras 3 seguidos. El texto es fijo por tipo: nunca incluye el error crudo. |
+| **`/estado-ia`** | Público. 200 si Gemini responde o aún no hubo llamadas; **503 si falla**. No revela el motivo. Apuntar ahí un monitor externo (UptimeRobot, Better Stack) con aviso por correo: es el único canal que funciona aunque el servicio entero esté caído. |
+| **Panel** | Cartel rojo en «Estado» y «Configuración» con el motivo y desde cuándo falla. `/ready` suma el campo `ia` sin cambiar su código de respuesta. |
+
+El estado vive en memoria: al reiniciar o aplicar un cambio desde el panel vuelve a «sin datos» hasta la primera llamada.
+Solo se vigila el chat; la moderación usa su propio cliente de IA. No hay sonda activa: si nadie escribe, no se detecta la
+caída hasta el primer mensaje (una sonda gastaría tokens).
+
 ## Problemas frecuentes
 
 | Síntoma | Causa y solución |
 |---|---|
+| El bot contesta siempre «No pudimos completar su consulta» y `/health` está en verde | Gemini rechaza las llamadas. `/estado-ia` responde 503 y el panel muestra el motivo. `403 … outstanding balance` = saldo pendiente en https://aistudio.google.com/billing; `429` = cuota; `API key not valid` = clave. Ver «Aviso de que la IA dejó de responder». |
 | «No pude completar la consulta ahora…» | Falló el proveedor. En la consola se ve la causa en una línea. Un `429 RESOURCE_EXHAUSTED` es cuota: esperar, cambiar `GEMINI_MODEL`, configurar `GEMINI_FALLBACK_MODEL` o activar facturación. |
 | «[modo prueba…]» al iniciar | Falta `FLACSO_INQUIRIES_TOKEN`. Es lo esperado fuera de producción. |
 | Falla el arranque con «Nivel de razonamiento inválido» | `GEMINI_THINKING_LEVEL` debe ser `minimal`, `low`, `medium` o `high`. |

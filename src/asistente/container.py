@@ -39,6 +39,7 @@ from asistente.application.retencion import (
     PurgarSesionesVencidas,
     TareaPurgaPeriodica,
 )
+from asistente.application.salud_ia import LLMVigilado, SaludIA
 from asistente.application.selector import Selector
 from asistente.application.use_cases.consultas import RegistrarConsultaInformacion
 from asistente.application.use_cases.contacto import ObtenerContacto
@@ -99,6 +100,7 @@ class Aplicacion:
     agent: Agent
     store: SessionStore
     modo_prueba: bool  # el proceso de más información no registra consultas reales
+    salud: SaludIA | None = None  # estado de Gemini; None si el cliente de IA se inyectó desde afuera
     _recursos: tuple[Any, ...] = field(default=(), repr=False, compare=False)
     _cerrados: set[int] = field(default_factory=set, repr=False, compare=False)
 
@@ -232,7 +234,12 @@ def build_store(
     return InMemorySessionStore(politica=politica)
 
 
-def build_llm(settings: Settings) -> LLMClient:
+def build_llm(settings: Settings, salud: SaludIA | None = None) -> LLMClient:
+    llm = _build_llm(settings)
+    return LLMVigilado(llm, salud) if salud is not None else llm
+
+
+def _build_llm(settings: Settings) -> LLMClient:
     principal = GeminiClient(
         settings.gemini_api_key.get_secret_value(), settings.gemini_model, settings.gemini_thinking_level
     )
@@ -261,7 +268,8 @@ def build_application(
 ) -> Aplicacion:
     politica = build_politica_retencion(settings)
     store = store or build_store(settings, politica=politica)
-    llm = llm or build_llm(settings)
+    salud = SaludIA() if llm is None else None
+    llm = llm or build_llm(settings, salud)
     registro = registro or build_registro(settings)
     api = api or WordPressApi(settings.wordpress_base_url)
     catalogo, flujo = build_catalogo(settings, llm, registro, api=api)
@@ -284,5 +292,6 @@ def build_application(
         agent=agent,
         store=store,
         modo_prueba=isinstance(registro, SimuladorRegistroConsultas),
+        salud=salud,
         _recursos=(tarea_purga, llm, api, registro, store),
     )

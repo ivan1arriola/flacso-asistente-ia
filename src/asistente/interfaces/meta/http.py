@@ -8,7 +8,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 from asistente.config import Settings, get_settings
 from asistente.infrastructure.storage.configuracion import ConfiguracionStore
@@ -21,6 +21,20 @@ from asistente.infrastructure.meta.store import ColaLlena, MetaEventStore
 from asistente.meta_container import MetaRuntime, build_meta_runtime
 
 log = logging.getLogger(__name__)
+
+
+
+def _estado_ia(runtime) -> dict:
+    """Resumen público del estado de Gemini: sin motivo ni detalles, solo si responde y desde cuándo falla."""
+    salud = getattr(getattr(runtime, 'aplicacion', None), 'salud', None)
+    if salud is None:
+        return {'status': 'sin_datos'}
+    e = salud.estado()
+    if e.ok is None:
+        return {'status': 'sin_datos'}
+    if e.ok:
+        return {'status': 'ok', 'ultimo_ok': e.ultimo_ok.isoformat()}
+    return {'status': 'degradado', 'fallando_desde': e.desde.isoformat(), 'fallos_seguidos': e.fallos_seguidos}
 
 
 def create_app(
@@ -110,7 +124,21 @@ def create_app(
         tarea = activo.consumidor._tarea
         if tarea is None or tarea.done():
             raise HTTPException(503, 'Consumidor no disponible.')
-        return {'status': 'ready', 'events': recuentos, 'requires_review': recuentos.get('review', 0) > 0}
+        return {'status': 'ready', 'events': recuentos, 'requires_review': recuentos.get('review', 0) > 0,
+                'ia': _estado_ia(activo)['status']}
+
+    @app.get('/estado-ia')
+    async def estado_ia():
+        """Para un monitor externo: 200 si Gemini responde (o aún no hubo llamadas), 503 si falla.
+
+        Es público y no revela el motivo ni datos de nadie; el detalle está en el panel y en el aviso.
+        """
+        activo = app.state.runtime
+        if activo is None:
+            raise HTTPException(503, 'Integración desactivada.')
+        cuerpo = _estado_ia(activo)
+        return JSONResponse(cuerpo, status_code=503 if cuerpo['status'] == 'degradado' else 200,
+                            headers={'Cache-Control': 'no-store'})
 
     @app.post('/telegram/webhook')
     async def telegram_webhook(request: Request):

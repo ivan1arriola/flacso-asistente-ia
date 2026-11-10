@@ -1480,6 +1480,22 @@ def _alertas(aviso: str = "", error: str = "") -> str:
     return "".join(partes)
 
 
+def _banner_ia(ia) -> str:
+    """Cartel fijo (sin botón para cerrarlo) mientras Gemini esté rechazando las llamadas del asistente."""
+    if ia is None or ia.ok is not False:
+        return ""
+    desde = ia.desde.strftime("%d/%m/%Y %H:%M UTC") if ia.desde else "?"
+    return (
+        '<div class="alerta error" role="alert">'
+        f'<span class="alerta-icono">{_svg_alerta_peligro()}</span>'
+        '<span class="alerta-contenido">'
+        "<strong>El asistente no puede responder.</strong> "
+        f"{_esc(ia.mensaje)} Falla desde {_esc(desde)} ({int(ia.fallos_seguidos)} llamadas seguidas). "
+        "Las personas reciben «No pudimos completar su consulta»."
+        "</span></div>"
+    )
+
+
 def _documento(titulo: str, cuerpo: str) -> str:
     return (
         "<!doctype html>"
@@ -1858,6 +1874,7 @@ def vista_estado(
     revisiones_mensajes: list[dict],
     aviso: str = "",
     error: str = "",
+    ia=None,
 ) -> str:
     """Pantalla operativa con recuentos por bandeja y elementos en revisión."""
     filas_rev = (
@@ -1871,7 +1888,8 @@ def vista_estado(
     )
 
     contenido = (
-        '<p class="subtitulo">'
+        _banner_ia(ia)
+        + '<p class="subtitulo">'
         "Resumen operativo de las bandejas de mensajes privados y comentarios públicos (sin datos personales ni textos privados)."
         "</p>"
         '<div class="grilla-dos">'
@@ -2160,10 +2178,11 @@ def vista_configuracion(
     editable: bool = False,
     aviso: str = "",
     error: str = "",
+    ia=None,
 ) -> str:
     """Configuración: un admin la cambia (se aplica sin reiniciar); los demás la ven."""
     envios = any(c.variable == "meta_send_enabled" and c.valor == "true" for c in campos)
-    partes = []
+    partes = [_banner_ia(ia)] if ia is not None and ia.ok is False else []
     if envios:
         partes.append(
             '<div class="alerta-envios" role="status">'
