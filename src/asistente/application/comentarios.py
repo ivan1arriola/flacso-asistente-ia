@@ -6,7 +6,7 @@ canales ni Meta: recibe un comentario normalizado y devuelve qué decir.
 """
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, Callable, Awaitable
 
 from pydantic import ValidationError
 
@@ -78,9 +78,11 @@ class Atencion:
 
 
 class AtenderComentario:
-    def __init__(self, agent: Agent, disparadores: RepositorioDisparadores) -> None:
+    def __init__(self, agent: Agent, disparadores: RepositorioDisparadores,
+                 clasificar: Callable[[str], Awaitable[list[str]]] | None = None) -> None:
         self._agent = agent
         self._disparadores = disparadores
+        self._clasificar = clasificar
 
     async def ejecutar(self, comentario: Comentario) -> Atencion | None:
         """None = no corresponde abrir una conversación (felicitaciones, debates, otros)."""
@@ -89,6 +91,16 @@ class AtenderComentario:
         )
         if decision.accion == "ignorar":
             return None
+        if decision.accion == "aclarar" and self._clasificar:
+            try:
+                programas = list(dict.fromkeys(await self._clasificar(comentario.publicacion_id)))[:10]
+            except Exception:
+                programas = []
+            if programas:
+                nombre = 'ficha_programa' if len(programas) == 1 else 'elegir_programa'
+                parametros = {'programa': programas[0]} if len(programas) == 1 else {'programas': programas}
+                from asistente.domain.comentarios import Decision
+                decision = Decision('responder', Disparador('automatico', (), nombre, parametros))
         mensaje = IncomingMessage(
             conversation_id=comentario.conversation_id,
             user_id=comentario.user_id,

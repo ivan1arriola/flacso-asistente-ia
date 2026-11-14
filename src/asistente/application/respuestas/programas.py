@@ -44,18 +44,28 @@ class PlantillaBuscarProgramas(Plantilla):
             description="Tema, sigla o palabras del nombre. Vacío si solo pide un tipo.",
         )
         tipo: Tipo = Field(default="cualquiera", description=AYUDA_TIPO)
+        modalidad: Literal['cualquiera', 'virtual', 'presencial'] = Field(
+            default='cualquiera', description='Modalidad pedida; no es un tema de búsqueda.'
+        )
 
     def __init__(self, buscar: BuscarProgramas) -> None:
         self._buscar = buscar
 
     async def ejecutar(self, params: Params, ctx: Contexto) -> Salida:
         encontrados = await self._buscar.ejecutar(params.consulta, None, a_tipo(params.tipo))
+        if params.modalidad != 'cualquiera':
+            encontrados = await self._buscar.filtrar_modalidad(encontrados, params.modalidad, ctx.hoy)
+            if not encontrados:
+                return Salida('No encontré propuestas con esa modalidad en las convocatorias publicadas. '
+                              'Podés consultar al equipo en inscripciones@flacso.edu.uy.')
         conteo = _conteo(encontrados)
         if params.tipo == "cualquiera" and len(conteo) > 1:
             return vistas.preguntar_tipo(conteo, acotada=bool(params.consulta.strip()))
         if not encontrados:
             return vistas.sin_coincidencias(params.consulta)
         intro = vistas.intro_de_lista(encontrados, params.consulta)
+        if params.modalidad != 'cualquiera':
+            intro = f'Encontré estas propuestas con modalidad {params.modalidad} en sus convocatorias publicadas. Elegí una opción para ver su información:'
         return vistas.lista_de_programas(encontrados, intro)
 
 

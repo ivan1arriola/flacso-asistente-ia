@@ -7,12 +7,15 @@ from dataclasses import dataclass
 from asistente.config import Settings
 from asistente.container import build_application
 from asistente.application.comentarios import AtenderComentario
+from asistente.application.clasificacion_publicaciones import clasificar_publicacion
 from asistente.infrastructure.meta.client import MetaClient
 from asistente.infrastructure.meta.comentarios import ComentarioStore, DisparadorStore
 from asistente.infrastructure.meta.models import MetaCuenta
 from asistente.infrastructure.meta.store import MetaEventStore
 from asistente.interfaces.meta.comentarios import ConsumidorComentarios
 from asistente.interfaces.meta.worker import ConsumidorMeta
+from asistente.infrastructure.wordpress.api import WordPressApi
+from asistente.infrastructure.wordpress.programas import WordPressProgramasRepository
 
 log = logging.getLogger(__name__)
 
@@ -119,6 +122,19 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
     if settings.meta_comentarios_enabled and 'instagram' in cuentas:
         runtime.disparadores = DisparadorStore(settings.database_url)
         runtime.comentarios = ComentarioStore(settings.database_url, settings.meta_max_pending_events)
+        api_publicaciones = WordPressApi(settings.wordpress_base_url)
+        catalogo_publicaciones = WordPressProgramasRepository(api_publicaciones)
+        runtime.recursos_extra = (*runtime.recursos_extra, api_publicaciones)
+
+        async def clasificar(publicacion_id: str) -> list[str]:
+            publicaciones, error = await clientes['instagram'].listar_publicaciones()
+            if error:
+                return []
+            publicacion = next((p for p in publicaciones if p.id == publicacion_id), None)
+            if publicacion is None or not publicacion.titulo:
+                return []
+            programas = await catalogo_publicaciones.listar()
+            return [p.nombre for p in clasificar_publicacion(publicacion.titulo, programas)]
         moderacion = None
         if settings.meta_moderacion_enabled:
             from asistente.application.moderacion import ClasificadorMixto, ClasificadorModeracion
@@ -142,7 +158,7 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
             clasificador = ClasificadorMixto(ClasificadorModeracion(llm) if llm else None, extra, permitidas)
             moderacion = Moderacion(clasificador, telegram, almacen)
         runtime.consumidor_comentarios = ConsumidorComentarios(
-            AtenderComentario(app.agent, runtime.disparadores), runtime.comentarios, clientes,
+            AtenderComentario(app.agent, runtime.disparadores, clasificar), runtime.comentarios, clientes,
             enviar=settings.meta_send_enabled, ventana_horas=settings.meta_comentarios_ventana_horas,
             procesamiento_timeout=settings.meta_processing_timeout_seconds, moderacion=moderacion,
         )

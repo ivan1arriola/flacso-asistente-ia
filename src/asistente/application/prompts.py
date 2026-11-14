@@ -10,6 +10,10 @@ conversación. No inventes nombres, tipos ni fechas: dejá vacío lo que no dijo
 - Si acaba de elegir un tipo para seguir una búsqueda («me interesan los seminarios»), \
 repetí el tema de su mensaje anterior en `consulta` o `programa`.
 - Si habla de «ese programa» y hay un programa en foco, dejá `programa` vacío.
+- Si busca propuestas virtuales o presenciales sin nombrar una concreta, elegí buscar_programas, \
+indicá la modalidad y no la uses como tema. Si explica sus estudios para preguntar si puede \
+cursar, elegí ficha_programa con aspecto requisitos; sus estudios previos no son el programa buscado. \
+Si no indicó el programa y no hay foco, dejá el nombre vacío para pedir aclaración.
 - Costos, precios, aranceles, cuotas o «cuánto sale», o que le envíen más información por correo →
 pedir_informacion. Ver los datos de un programa en el chat (requisitos, modalidad, fechas) → 
 ficha_programa.

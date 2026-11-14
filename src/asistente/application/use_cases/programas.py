@@ -29,6 +29,18 @@ class BuscarProgramas:
     def __init__(self, programas: ProgramasRepository) -> None:
         self._programas = programas
 
+    async def filtrar_modalidad(self, programas: list[ResumenPrograma], modalidad: str,
+                               hoy: date) -> list[ResumenPrograma]:
+        from asistente.domain.comentarios import normalizar
+
+        equivalentes = {'virtual': {'virtual', 'en linea', 'online', 'a distancia'},
+                        'presencial': {'presencial'}}
+        claves = {(c.categoria, c.programa_id) for c in await self._programas.convocatorias()
+                  if c.publicada and c.estado not in {'cancelada', 'finalizada'}
+                  and (c.fecha_fin is None or c.fecha_fin >= hoy)
+                  and normalizar(c.modalidad) in equivalentes[modalidad]}
+        return [p for p in programas if (p.categoria, p.id) in claves]
+
     async def ejecutar(
         self,
         consulta: str,
