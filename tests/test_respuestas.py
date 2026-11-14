@@ -128,10 +128,10 @@ async def test_una_fecha_de_inicio_que_no_es_hoy_se_conserva_en_el_texto():
     assert r.texto.startswith("Seminarios que comienzan desde el 10/11/2026.")
 
 
-async def test_si_hay_varios_tipos_en_el_periodo_pregunta_cual():
+async def test_si_hay_varios_tipos_en_el_periodo_los_lista():
     r, _ = await _responder(elegir("proximas_convocatorias", desde="2026-11-01", hasta="2026-12-31"), _repo_fechas())
-    assert r.texto == "¿Qué tipo de propuesta le interesa?"
-    assert [o.corto for o in r.opciones] == ["Maestrías", "Seminarios"]
+    assert r.texto.startswith("Propuestas que comienzan entre el 01/11/2026 y el 31/12/2026.")
+    assert [o.titulo for o in r.opciones] == ["Seminario A", "Seminario B", "Maestría C"]
 
 
 async def test_sin_nada_en_el_periodo_lo_dice():
@@ -313,3 +313,28 @@ async def test_la_ficha_dice_cohorte_en_romano():
     )
     r, _ = await _responder(elegir("ficha_programa", programa="Maestría en Género"), repo)
     assert "Cohorte VI, inicio el 07/04/2027" in r.texto and "Cohorte 6" not in r.texto
+
+async def test_proximas_incluye_recientes_y_mezcla_tipos_sin_preguntar():
+    repo = RepoProgramas(
+        [resumen(1, 'Seminario reciente', 'seminario'), resumen(2, 'Maestría próxima', 'maestria'),
+         resumen(3, 'Seminario antiguo', 'seminario')],
+        convocatorias=[convocatoria(Categoria.SEMINARIO, 1, date(2026, 10, 25)),
+                       convocatoria(Categoria.OFERTA, 2, date(2026, 11, 5)),
+                       convocatoria(Categoria.SEMINARIO, 3, date(2026, 10, 24))])
+    r, _ = await _responder(elegir('proximas_convocatorias'), repo)
+    assert [o.titulo for o in r.opciones] == ['Seminario reciente', 'Maestría próxima']
+    assert 'Comenzó' in r.opciones[0].detalle
+    assert 'Empieza' in r.opciones[1].detalle
+    assert 'tipo de propuesta' not in r.texto
+
+
+async def test_si_modelo_busca_tipos_ante_pregunta_general_de_que_abre_pronto():
+    agente, _, _ = armar(ScriptLLM(elegir('buscar_programas')), _repo_fechas())
+    r = await agente.responder(mensaje('¿Qué posgrados y seminarios abren pronto?'))
+    assert 'tipo de propuesta' not in r.texto
+    assert [o.titulo for o in r.opciones] == ['Seminario A', 'Seminario B', 'Maestría C']
+
+async def test_pregunta_habre_pronto_sin_llamada_al_modelo():
+    agente, _, _ = armar(ScriptLLM(), _repo_fechas())
+    r = await agente.responder(mensaje('que habre pronto?'))
+    assert [o.titulo for o in r.opciones] == ['Seminario A', 'Seminario B', 'Maestría C']

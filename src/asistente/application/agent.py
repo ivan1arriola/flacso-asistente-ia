@@ -68,6 +68,15 @@ def _normalizar_frase(texto: str) -> str:
     return " ".join(limpio.split())
 
 
+def _consulta_general_proximos(texto: str) -> bool:
+    palabras = set(_normalizar_frase(texto).split())
+    permitidas = {"que", "cuales", "propuestas", "programas", "ofertas", "cursos", "posgrados",
+                  "seminarios", "y", "se", "hay", "pronto", "abre", "abren", "habre", "habren",
+                  "empieza", "empiezan"}
+    return ("pronto" in palabras and bool(palabras.intersection(
+        {"abre", "abren", "habre", "habren", "empieza", "empiezan"})) and not (palabras - permitidas))
+
+
 class Agent:
     """Mensaje → respuesta del catálogo → texto y opciones.
 
@@ -203,7 +212,9 @@ class Agent:
                 return self._cerrar(sesion, text, salida)
             # Era otra consulta: se atiende normalmente y el proceso sigue abierto.
 
-        if es_trivial(text):  # saludo, gracias, chau: no hace falta la IA
+        if _consulta_general_proximos(text):
+            nombre, args = "proximas_convocatorias", {}
+        elif es_trivial(text):  # saludo, gracias, chau: no hace falta la IA
             nombre, args = "saludo", {"tipo": tipo_trivial(text)}
         else:
             if not self._limitador.admitir_llamada_ia():

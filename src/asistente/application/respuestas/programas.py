@@ -1,6 +1,6 @@
 """Respuestas sobre posgrados y seminarios: buscar, qué empieza cuándo y la ficha."""
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -90,10 +90,10 @@ class PlantillaProximasConvocatorias(Plantilla):
             hasta = date.fromisoformat(params.hasta) if params.hasta else None
         except ValueError:
             return Salida("No pudimos interpretar las fechas. Indíquenos el mes o el período que le interesa.")
-        encontradas = await self._buscar.ejecutar(desde, hasta, None, a_tipo(params.tipo))
+        reciente = hasta is None and (desde is None or desde == ctx.hoy)
+        limite_inferior = ctx.hoy - timedelta(days=7) if reciente else desde
+        encontradas = await self._buscar.ejecutar(limite_inferior, hasta, None, a_tipo(params.tipo))
         conteo = _conteo([p for p, _ in encontradas])
-        if params.tipo == "cualquiera" and len(conteo) > 1:
-            return vistas.preguntar_tipo(conteo, acotada=False)
 
         # «Desde hoy» es solo el límite de la búsqueda: escribir la fecha suena a que empiezan hoy.
         if desde == ctx.hoy and hasta is None:
@@ -108,18 +108,22 @@ class PlantillaProximasConvocatorias(Plantilla):
             return Salida(
                 f"No hay propuestas con inicio previsto {periodo}.", (), (BusquedaRealizada(0),)
             )
-        tipo = next(iter(conteo))
+        tipo = next(iter(conteo)) if len(conteo) == 1 else None
         nota = f" Mostramos las primeras {vistas.MAX_LISTA}." if len(encontradas) > vistas.MAX_LISTA else ""
         opciones = tuple(
             Opcion(
                 p.nombre,
                 vistas.ver_info(p.nombre),
-                detalle=f"Empieza el {vistas.fecha(c.fecha_inicio)}",
+                detalle=(f"Comenzó el {vistas.fecha(c.fecha_inicio)}" if reciente and c.fecha_inicio < ctx.hoy
+                         else f"Empieza el {vistas.fecha(c.fecha_inicio)}"),
             )
             for p, c in encontradas[: vistas.MAX_LISTA]
         )
+        encabezado = ("Propuestas recientemente comenzadas y próximas a empezar"
+                      if reciente and any(c.fecha_inicio < ctx.hoy for _, c in encontradas)
+                      else f"{vistas.plural(tipo).capitalize() if tipo else 'Propuestas'} que comienzan {periodo}")
         return Salida(
-            f"{vistas.plural(tipo).capitalize()} que comienzan {periodo}. "
+            f"{encabezado}. "
             f"Elija una opción para ver su información:{nota}",
             opciones,
             (BusquedaRealizada(len(encontradas)),),

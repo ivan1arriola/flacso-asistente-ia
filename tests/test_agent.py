@@ -92,7 +92,7 @@ async def test_si_falla_el_proveedor_se_responde_el_mensaje_alternativo():
             raise RuntimeError("sin red")
 
     agente, _, _ = armar(Roto())
-    assert await agente.reply(mensaje("qué abre pronto")) == FALLBACK_REPLY
+    assert await agente.reply(mensaje("qué propuestas hay sobre educación")) == FALLBACK_REPLY
 
 
 # --- Lo que se guarda --------------------------------------------------------------------
