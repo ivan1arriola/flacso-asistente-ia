@@ -119,7 +119,7 @@ async def test_lista_lo_que_empieza_en_el_periodo_ordenado_por_fecha():
 async def test_desde_hoy_dice_proximamente_y_no_escribe_la_fecha_de_hoy():
     # HOY es 01/11/2026: escribirla suena a que las propuestas empiezan hoy.
     r, _ = await _responder(elegir("proximas_convocatorias", desde="2026-11-01", tipo="seminario"), _repo_fechas())
-    assert r.texto == "Seminarios que comienzan próximamente. Elija una opción para ver su información:"
+    assert r.texto == "Próximos comienzos. Elija una opción para ver su información:"
     assert [o.detalle for o in r.opciones] == ["Empieza el 04/11/2026", "Empieza el 20/11/2026"]
 
 
@@ -322,6 +322,7 @@ async def test_proximas_incluye_recientes_y_mezcla_tipos_sin_preguntar():
                        convocatoria(Categoria.OFERTA, 2, date(2026, 11, 5)),
                        convocatoria(Categoria.SEMINARIO, 3, date(2026, 10, 24))])
     r, _ = await _responder(elegir('proximas_convocatorias'), repo)
+    assert r.texto.startswith('Próximos comienzos.')
     assert [o.titulo for o in r.opciones] == ['Seminario reciente', 'Maestría próxima']
     assert 'Comenzó' in r.opciones[0].detalle
     assert 'Empieza' in r.opciones[1].detalle

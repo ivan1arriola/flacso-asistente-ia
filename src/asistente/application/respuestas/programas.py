@@ -119,8 +119,8 @@ class PlantillaProximasConvocatorias(Plantilla):
             )
             for p, c in encontradas[: vistas.MAX_LISTA]
         )
-        encabezado = ("Propuestas recientemente comenzadas y próximas a empezar"
-                      if reciente and any(c.fecha_inicio < ctx.hoy for _, c in encontradas)
+        encabezado = ("Próximos comienzos"
+                      if reciente
                       else f"{vistas.plural(tipo).capitalize() if tipo else 'Propuestas'} que comienzan {periodo}")
         return Salida(
             f"{encabezado}. "
