@@ -91,7 +91,7 @@ class AtenderComentario:
         )
         if decision.accion == "ignorar":
             return None
-        if decision.accion == "aclarar" and self._clasificar:
+        if decision.accion == "aclarar" and decision.pedido_generico and self._clasificar:
             try:
                 programas = list(dict.fromkeys(await self._clasificar(comentario.publicacion_id)))[:10]
             except Exception:

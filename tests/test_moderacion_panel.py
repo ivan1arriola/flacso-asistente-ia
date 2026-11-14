@@ -273,3 +273,19 @@ async def test_un_telegram_que_rechaza_se_explica_sin_mostrar_el_token(panel, mo
         r = await http.post("/admin/configuracion/telegram-prueba", data={"csrf": csrf})
         ubicacion = r.headers["location"]
         assert "error=" in ubicacion and "http_400" in ubicacion and TOKEN not in ubicacion
+
+async def test_prueba_botones_desde_panel_envia_simulacion(panel, monkeypatch):
+    crear, _, llamadas, _ = panel
+    enviados = []
+    async def enviar(self, texto, botones):
+        enviados.append((texto, botones))
+        return 123, ''
+    monkeypatch.setattr(TelegramClient, 'enviar_con_botones', enviar)
+    async with crear() as http:
+        csrf, pagina = await entrar(http, ruta='/admin/configuracion')
+        assert '/admin/configuracion/telegram-botones-prueba' in pagina.text
+        r = await http.post('/admin/configuracion/telegram-botones-prueba', data={'csrf': csrf})
+        assert 'aviso=' in r.headers['location']
+    assert 'prueba' in enviados[0][0].lower()
+    assert len(enviados[0][1]) > 0
+    assert llamadas['instagram'] == []

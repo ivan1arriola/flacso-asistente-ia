@@ -522,6 +522,29 @@ def crear_router(settings: Settings) -> APIRouter:
         return RedirectResponse(destino + urlencode({"error": f"Telegram no aceptó el mensaje ({motivo}).{pista}"}),
                                 status_code=303)
 
+    @router.post("/admin/configuracion/telegram-botones-prueba")
+    async def telegram_botones_prueba(request: Request):
+        await formulario(request, "admin")
+        from asistente.infrastructure.telegram.client import TelegramClient
+
+        actual = vigente(request)
+        destino = RUTA + "/configuracion?"
+        token, chat = actual.telegram_bot_token.get_secret_value(), actual.telegram_chat_id.strip()
+        if not token or not chat or not actual.meta_moderacion_enabled or not actual.public_base_url.startswith("https://"):
+            return RedirectResponse(destino + urlencode({"error": "Aplicá la configuración de Telegram y activá la moderación antes de probar los botones."}), status_code=303)
+        cliente = TelegramClient(token, chat)
+        try:
+            mensaje_id, motivo = await cliente.enviar_con_botones(
+                "Prueba de botones del Asistente IA. Ningún botón modifica comentarios reales.",
+                [[("🙈 Ocultar", "prueba:ocultar"), ("🗑 Eliminar", "prueba:eliminar")],
+                 [("✅ Falsa alarma", "prueba:falsa")]],
+            )
+        finally:
+            await cliente.close()
+        if mensaje_id is not None:
+            return RedirectResponse(destino + urlencode({"aviso": "Botones de prueba enviados. Pulsalos en Telegram para comprobar la respuesta."}), status_code=303)
+        return RedirectResponse(destino + urlencode({"error": f"Telegram no aceptó la prueba ({motivo})."}), status_code=303)
+
     @router.get("/admin/chat")
     async def chat_get(request: Request):
         s = await exigir(request)

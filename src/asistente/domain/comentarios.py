@@ -71,6 +71,7 @@ class Disparador:
 class Decision:
     accion: Literal["responder", "aclarar", "ignorar"]
     disparador: Disparador | None = None
+    pedido_generico: bool = False
 
 
 def resolver(texto: str, publicacion: str, disparadores: list[Disparador]) -> Decision:
@@ -101,6 +102,6 @@ def resolver(texto: str, publicacion: str, disparadores: list[Disparador]) -> De
         por_defecto = [d for d in vigentes if not d.palabras and d.publicacion == publicacion != ""]
         if por_defecto:
             return Decision("responder", por_defecto[0])
-        return Decision("aclarar")
+        return Decision("aclarar", pedido_generico=True)
 
     return Decision("ignorar")

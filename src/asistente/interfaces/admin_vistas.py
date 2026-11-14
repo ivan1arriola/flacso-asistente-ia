@@ -705,6 +705,31 @@ fieldset.panel-config > legend {
   border-bottom: 1px solid var(--border-subtle);
 }
 
+.config-desplegable > summary {
+  cursor: pointer;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.config-desplegable > summary::-webkit-details-marker { display: none; }
+.config-desplegable > summary::after {
+  content: "+";
+  margin-left: auto;
+  color: #60a5fa;
+  font-size: 1.5rem;
+}
+.config-desplegable[open] > summary {
+  margin-bottom: 20px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.config-desplegable[open] > summary::after { content: "−"; }
+.config-desplegable > summary:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 5px;
+}
+
 .seccion-icono {
   display: flex;
   align-items: center;
@@ -2213,29 +2238,29 @@ def vista_configuracion(
         whatsapp = (
             '<fieldset class="panel-config canal-en-proceso" aria-disabled="true">'
             '<legend>WhatsApp</legend>'
-            '<div class="seccion-cabecera">'
+            '<details class="config-desplegable"><summary class="seccion-cabecera">'
             f'<div class="seccion-icono">{_svg_icono_seccion("WhatsApp")}</div>'
             '<div class="seccion-textos">'
             '<h2 class="seccion-titulo">WhatsApp</h2>'
             f'<p class="seccion-subtitulo">{_esc(_SUBTITULOS_CONFIG["WhatsApp"])}</p>'
             '</div>'
-            '</div>'
+            '</summary>'
             '<div class="caja-en-proceso">'
             '<span class="badge-proceso">En proceso</span>'
             '<span class="texto-en-proceso">Todavía no está disponible; cuando esté listo, las credenciales se van a cargar acá.</span>'
             '</div>'
-            '</fieldset>'
+            '</details></fieldset>'
         )
         bloques = []
         for grupo, lista in grupos.items():
             cabecera = (
-                '<div class="seccion-cabecera">'
+                '<summary class="seccion-cabecera">'
                 f'<div class="seccion-icono">{_svg_icono_seccion(grupo)}</div>'
                 '<div class="seccion-textos">'
                 f'<h2 class="seccion-titulo">{_esc(grupo)}</h2>'
                 f'<p class="seccion-subtitulo">{_esc(_SUBTITULOS_CONFIG.get(grupo, ""))}</p>'
                 '</div>'
-                '</div>'
+                '</summary>'
             )
             extra = ""
             if grupo == "Telegram":
@@ -2245,15 +2270,19 @@ def vista_configuracion(
                     '<button type="submit" class="btn-secundario" formaction="/admin/configuracion/telegram-prueba" '
                     'formnovalidate>Enviar mensaje de prueba</button>'
                     '<span class="texto-suave">Usa el token y el chat ya aplicados (no guarda lo que hayas escrito).</span>'
+                    '<button type="submit" class="btn-secundario" formaction="/admin/configuracion/telegram-botones-prueba" '
+                    'formnovalidate>Probar botones de Telegram</button>'
+                    '<span class="texto-suave">Envía botones de prueba; no modifican comentarios. Requiere moderación activa.</span>'
                     '</div>'
                 )
             bloques.append(
                 f'<fieldset class="panel-config">'
                 f'<legend>{_esc(grupo)}</legend>'
+                f'<details class="config-desplegable">'
                 f'{cabecera}'
                 f'<div class="campos-config">{"".join(_campo_config(c) for c in lista)}</div>'
                 f'{extra}'
-                f'</fieldset>'
+                f'</details></fieldset>'
             )
             if grupo == "Facebook (Messenger)":
                 bloques.append(whatsapp)

@@ -275,3 +275,12 @@ async def test_la_configuracion_separa_los_canales_y_anuncia_whatsapp_sin_campos
     assert not any("whatsapp" in k for k in EDITABLES)  # sin variables todavía
     assert EDITABLES["meta_instagram_enabled"].grupo == "Instagram"
     assert EDITABLES["meta_messenger_enabled"].grupo == "Facebook (Messenger)"
+
+async def test_configuracion_organiza_secciones_en_paneles_desplegables(app_con_config):
+    http, _, _ = app_con_config
+    await login(http)
+    pagina = await http.get('/admin/configuracion')
+    assert '<details class="config-desplegable"' in pagina.text
+    assert '<summary class="seccion-cabecera"' in pagina.text
+    assert 'name="v__gemini_model"' in pagina.text
+    assert 'Aplicar cambios' in pagina.text

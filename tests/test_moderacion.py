@@ -730,3 +730,24 @@ def test_lo_necesario_es_editable_desde_el_panel_y_los_secretos_no_se_muestran()
     assert "meta_moderacion_ocultar" not in EDITABLES  # la decisión es siempre humana
     assert valor_visible(_config(), "telegram_bot_token") == "configurada"
     assert TOKEN not in valor_visible(_config(), "telegram_bot_token")
+
+async def test_prueba_botones_confirma_pulsacion_sin_tocar_instagram(tmp_path):
+    e = await _sospechoso(tmp_path)
+    try:
+        await e.decisiones.desde_telegram(_pulsacion('prueba:ocultar'))
+        assert e.telegram.respuestas == [('cb1', 'Botón de prueba recibido correctamente.')]
+        assert e.instagram.acciones == []
+        assert (await e.avisos.obtener('c1'))['estado'] == 'pendiente'
+    finally:
+        await _cerrar(e)
+
+async def test_prueba_botones_respeta_chat_y_usuarios_autorizados(tmp_path):
+    e = await _sospechoso(tmp_path, autorizados=frozenset({'42'}))
+    try:
+        await e.decisiones.desde_telegram(_pulsacion('prueba:ocultar', chat='-999'))
+        assert e.telegram.respuestas == []
+        await e.decisiones.desde_telegram(_pulsacion('prueba:ocultar', usuario={'id': 7}))
+        assert 'autorizado' in e.telegram.respuestas[-1][1]
+        assert e.instagram.acciones == []
+    finally:
+        await _cerrar(e)
