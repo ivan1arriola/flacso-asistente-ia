@@ -199,7 +199,12 @@ async def test_el_panel_guarda_ids_de_historias_y_anuncios(panel):
     http, url = panel
     csrf, pagina = await login(http)
     assert "Las historias se cargan por ID porque no tienen epígrafe." in pagina.text
-    ids = {"historia": "18000000000000001", "anuncio": "120000000000000001"}
+    ids = {
+        "historia": "18000000000000001",
+        "anuncio": "120000000000000001",
+        "id_compuesto": "120000000000000001_18000000000000001",
+        "ref_anuncio": "convocatoria_diploma",
+    }
     for nombre, ident in ids.items():
         r = await http.post("/admin/palabras/guardar", data={
             "csrf": csrf, "id": nombre, "respuesta": "ficha_programa",

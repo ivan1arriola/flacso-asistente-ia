@@ -103,8 +103,9 @@ programa de la referencia como contexto cuando se identifica. Se ignoran los eco
 reacciones y adjuntos de imagen o audio sin texto que no aportan una referencia.
 
 Un referral de anuncio independiente se guarda temporalmente, sin generar un turno. Por
-cuenta y conversación, se vincula al primer mensaje posterior dentro de cinco minutos. Si el
-mensaje ya se reclamó cuando llega el referral, se agota la atribución sin repetir el turno.
+cuenta y conversación, se vincula al primer mensaje cuyo timestamp esté a diez segundos o menos
+del referral, en cualquier orden. Si el mensaje ya se reclamó cuando llega el referral, se agota
+la atribución sin repetir el turno.
 Los títulos y códigos de campaña se enmascaran antes de guardar y los metadatos de la referencia
 se vacían al preparar la respuesta, expirar o pasar a revisión.
 

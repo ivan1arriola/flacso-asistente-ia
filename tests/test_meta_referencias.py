@@ -1,7 +1,7 @@
 import hashlib
 import hmac
 import json
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,6 +24,8 @@ from asistente.infrastructure.meta.models import MetaCuenta, PublicacionMeta
 from asistente.infrastructure.meta.publicaciones import codigo_de_publicacion
 from asistente.infrastructure.storage.sql import SqlSessionStore
 from asistente.interfaces.meta.http import create_app
+from asistente.interfaces.meta.worker import codificar
+from asistente.interfaces.presentacion import MensajeBotones, MensajeLista, MensajeRespuestasRapidas
 from helpers import CORREO, DATOS, RepoProgramas, ScriptLLM, armar, elegir, interpretar, oferta, resumen
 from test_meta_http_worker import TransporteFicticio
 
@@ -271,16 +273,17 @@ async def test_pedido_desde_historia_muestra_carta_solo_con_inscripcion_abierta(
     ] if abierta else [])
 
 
+@pytest.mark.parametrize('desfase_ms', [-100, 1])
 @pytest.mark.parametrize('referral_primero', [True, False])
 @pytest.mark.parametrize('referencia_en_mensaje', [True, False])
 async def test_referral_independiente_atribuye_un_solo_turno(
-    construir_runtime, referral_primero, referencia_en_mensaje,
+    construir_runtime, referral_primero, referencia_en_mensaje, desfase_ms,
 ):
     payload = cargar('instagram_anuncio_click_to_direct')
     entrada = payload['entry'][0]['messaging'][0]
     anuncio = entrada['message'].pop('referral')
     anuncio['ads_context_data']['ad_title'] = SALUD
-    referral = {**entrada, 'referral': anuncio, 'timestamp': entrada['timestamp'] - 100}
+    referral = {**entrada, 'referral': anuncio, 'timestamp': entrada['timestamp'] + desfase_ms}
     del referral['message']
     entrada['message']['text'] = 'info'
     if referencia_en_mensaje:
@@ -404,12 +407,100 @@ def test_reel_de_instagram_en_messenger_sin_texto():
     assert evento.text == ''
 
 
-@pytest.mark.parametrize('tipo,tipo_esperado', [('share', 'publicacion'), ('story_mention', 'mencion_historia')])
-def test_adjunto_con_solo_url_es_una_referencia(tipo, tipo_esperado):
+def test_adjunto_con_solo_url_es_una_referencia():
     payload = cargar('instagram_publicacion_compartida')
     entrada = payload['entry'][0]['messaging'][0]
-    entrada['message']['attachments'] = [{'type': tipo, 'payload': {'url': 'https://cdn.example.test/recurso'}}]
+    entrada['message']['attachments'] = [{'type': 'share', 'payload': {'url': 'https://cdn.example.test/recurso'}}]
     cuenta = MetaCuenta('instagram', entrada['recipient']['id'], '', '', '', '')
     [evento] = normalizar_eventos(payload, cuenta)
-    assert (evento.referencia_tipo, evento.referencia_id, evento.referencia_titulo) == (tipo_esperado, '', '')
+    assert (evento.referencia_tipo, evento.referencia_id, evento.referencia_titulo) == ('publicacion', '', '')
     assert evento.text == ''
+
+
+@pytest.mark.parametrize('texto', [None, '', '  ', 'info'])
+def test_mencion_en_historia_solo_se_atiende_con_texto(texto):
+    payload = cargar('instagram_publicacion_compartida')
+    entrada = payload['entry'][0]['messaging'][0]
+    if texto is not None:
+        entrada['message']['text'] = texto
+    entrada['message']['attachments'] = [
+        {'type': 'story_mention', 'payload': {'url': 'https://cdn.example.test/recurso'}},
+    ]
+    cuenta = MetaCuenta('instagram', entrada['recipient']['id'], '', '', '', '')
+    eventos = normalizar_eventos(payload, cuenta)
+    if texto and texto.strip():
+        [evento] = eventos
+        assert evento.referencia_tipo == 'mencion_historia' and evento.text == texto
+    else:
+        assert eventos == []
+
+
+async def test_reel_con_reel_video_id_usa_su_disparador(construir_runtime):
+    payload = cargar('instagram_publicacion_compartida')
+    entrada = payload['entry'][0]['messaging'][0]
+    entrada['message']['attachments'] = [{'type': 'ig_reel', 'payload': {'reel_video_id': '456'}}]
+    _, runtime, cliente = construir_runtime(ScriptLLM(), entrada)
+    await runtime.disparadores.guardar(Disparador('reel', (), 'ficha_programa', {'programa': MAESTRIA}, '456'))
+    await runtime.store.guardar_eventos(normalizar_eventos(payload, runtime.cuentas['instagram']))
+    assert await runtime.consumidor.paso() and await runtime.consumidor.paso()
+    assert any(MAESTRIA in m.texto for _, m in cliente.enviados)
+
+
+@pytest.mark.parametrize('tipo,texto', [('historia', 'info'), ('anuncio', '')])
+async def test_dm_con_referencia_ejecuta_la_plantilla_configurada(construir_runtime, tipo, texto):
+    archivo = 'instagram_respuesta_historia' if tipo == 'historia' else 'instagram_anuncio_click_to_direct'
+    payload = cargar(archivo)
+    entrada = payload['entry'][0]['messaging'][0]
+    if tipo == 'historia':
+        referencia = entrada['message']['reply_to']['story']['id']
+        entrada['message']['text'] = texto
+    else:
+        anuncio = entrada.pop('message')['referral']
+        referencia = anuncio['ref']
+        entrada['postback'] = {'referral': anuncio, 'payload': 'GET_STARTED'}
+    llm = ScriptLLM()
+    _, runtime, cliente = construir_runtime(llm, entrada)
+    await runtime.disparadores.guardar(Disparador('eventos', (), 'eventos', {'consulta': 'Educación'}, referencia))
+    await runtime.store.guardar_eventos(normalizar_eventos(payload, runtime.cuentas['instagram']))
+    assert await runtime.consumidor.paso() and await runtime.consumidor.paso()
+    assert [m.texto for _, m in cliente.enviados] == ['No hay eventos próximos publicados sobre «Educación».']
+    assert not llm.llamadas
+
+
+async def test_precio_de_publicacion_con_disparador_de_eventos_conserva_el_programa(construir_runtime):
+    payload = cargar('instagram_publicacion_compartida')
+    entrada = payload['entry'][0]['messaging'][0]
+    entrada['message']['text'] = 'precios'
+    adjunto = entrada['message']['attachments'][0]['payload']
+    adjunto['title'] = MAESTRIA
+    _, runtime, _ = construir_runtime(ScriptLLM(elegir('pedir_informacion')), entrada)
+    await runtime.disparadores.guardar(Disparador('eventos', (), 'eventos', {}, adjunto['ig_post_media_id']))
+    [evento] = normalizar_eventos(payload, runtime.cuentas['instagram'])
+    await runtime.store.guardar_eventos([evento])
+    assert await runtime.consumidor.paso()
+    sesion = await runtime.aplicacion.sesiones.load(evento.conversation_id)
+    assert sesion.estado.informacion.programa.nombre == MAESTRIA
+
+
+@pytest.mark.parametrize('tipo,campo', [
+    (MensajeBotones, 'opciones'),
+    (MensajeRespuestasRapidas, 'opciones'),
+    (MensajeLista, 'elementos'),
+])
+def test_outbox_con_opciones_se_puede_decodificar_en_main(tipo, campo):
+    @dataclass
+    class OpcionMain:
+        titulo: str
+        valor: str = ''
+        url: str = ''
+        detalle: str = ''
+        corto: str = ''
+
+    opcion = Opcion('Eventos', 'eventos', detalle='Próximos', corto='Agenda',
+                   plantilla='eventos', parametros={'consulta': 'Educación'})
+    datos = json.loads(json.dumps(codificar(tipo('Elija una opción', (opcion,)))))
+    assert datos['tipo'] == tipo.__name__
+    # El decodificador de main llama al constructor con todas las claves persistidas.
+    assert tuple(OpcionMain(**o) for o in datos[campo]) == (
+        OpcionMain('Eventos', 'eventos', '', 'Próximos', 'Agenda'),
+    )

@@ -4,7 +4,7 @@ import re
 import unicodedata
 
 from asistente.domain.busqueda import contiene_titulo
-from asistente.domain.programas import Categoria, ResumenPrograma
+from asistente.domain.programas import ResumenPrograma
 
 
 def _normalizar(texto: str) -> str:
@@ -18,8 +18,6 @@ def clasificar_publicacion(texto: str, programas: list[ResumenPrograma]) -> list
     texto_normal = f' {_normalizar(texto)} '
     encontrados = []
     for programa in programas:
-        if programa.categoria is not Categoria.OFERTA:
-            continue
         alias = (programa.abreviacion, *programa.alias)
         coincide = contiene_titulo(texto, programa.nombre) or any(
             len(_normalizar(a).replace(' ', '')) >= 2 and f' {_normalizar(a)} ' in texto_normal

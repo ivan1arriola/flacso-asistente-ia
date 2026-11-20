@@ -304,14 +304,15 @@ def crear_router(settings: Settings) -> APIRouter:
         if respuesta in _CON_TIPO and d.get('tipo','cualquiera')!='cualquiera': parametros['tipo']=d['tipo']
         publicacion = d.get('publicacion','').strip()
         # Los IDs de publicaciones, historias y anuncios se guardan directamente.
-        if publicacion and not re.fullmatch(r"[0-9]+", publicacion):
+        if publicacion and not re.fullmatch(r"[0-9]+(?:_[0-9]+)?", publicacion):
             codigo = codigo_de_publicacion(publicacion)
-            lista, _ = await publicaciones(request)
+            lista, _ = await publicaciones(request) if codigo else ([], '')
             hallada = next((p for p in lista if codigo and codigo_de_publicacion(p.permalink, solo_enlace=True) == codigo), None)
-            if hallada is None:
+            if hallada is not None:
+                publicacion = hallada.id
+            elif not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", publicacion):
                 return volver(error='No encontré esa publicación entre las de la cuenta. Elegila de la lista '
-                                    'o escribí el ID numérico de la publicación, historia o anuncio.')
-            publicacion = hallada.id
+                                    'o escribí el ID de la publicación, historia o anuncio, o el código ref del anuncio.')
         item=Disparador(d.get('id','').strip(), tuple(x.strip() for x in d.get('palabras','').split(',') if x.strip()), respuesta, parametros, publicacion)
         if motivo:=validar_disparador(item): return volver(error=motivo)
         await store.guardar(item); return volver(aviso='Guardada.')

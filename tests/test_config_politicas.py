@@ -7,7 +7,7 @@ import pytest
 
 from asistente.application.ports import Sesion
 from asistente.application.retencion import PurgarSesionesVencidas
-from asistente.config import Settings
+from asistente.config import Settings, con_ajustes
 from asistente.container import build_limits, build_politica_retencion, build_store
 from asistente.domain.consulta_informacion import DatosContacto, EtapaInformacion, ProcesoInformacion
 from asistente.domain.conversacion import EstadoConversacion
@@ -48,6 +48,12 @@ def test_variables_de_politicas_se_cargan_con_valores_no_predeterminados(tmp_pat
     settings = Settings(_env_file=archivo)
     for nombre, esperado in valores.items():
         assert getattr(settings, nombre.lower(), None) == esperado, nombre
+
+
+def test_la_retencion_meta_se_puede_activar_desde_el_panel():
+    base = Settings(_env_file=None, meta_review_retention_enabled=False)
+    ajustada = con_ajustes(base, {'meta_review_retention_enabled': 'true'})
+    assert ajustada.meta_review_retention_enabled is True
 
 
 def test_limites_y_expiracion_requieren_activacion_explicita(monkeypatch):

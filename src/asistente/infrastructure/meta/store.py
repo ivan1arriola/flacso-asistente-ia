@@ -16,6 +16,7 @@ _CAMPOS_REFERENCIA = (
 )
 _SIN_REFERENCIA = dict.fromkeys(_CAMPOS_REFERENCIA, '')
 _VENTANA_ATRIBUCION = timedelta(minutes=5)
+_TOLERANCIA_ATRIBUCION = timedelta(seconds=10)
 _ATRIBUCION = 'ad_referral'
 _ESTADOS_ACTIVOS = ('pending', 'processing', 'prepared', 'review', 'attribution')
 _ESTADOS_TERMINALES = ('done', 'simulated', 'expired', 'resolved')
@@ -85,6 +86,14 @@ async def _vaciar_cuerpos(conn: AsyncConnection, filtro) -> None:
     await conn.execute(inbox.update().where(filtro, inbox.c.text != '').values(text=''))
 
 
+async def _pasar_a_revision(conn: AsyncConnection, filtro, codigo: str) -> None:
+    filas = await conn.execute(select(inbox.c.event_key, inbox.c.text).where(filtro))
+    for clave, texto in filas:
+        await conn.execute(inbox.update().where(inbox.c.event_key == clave).values(
+            status='review', codigo=codigo, text=enmascarar_datos_personales(texto), **_SIN_REFERENCIA,
+        ))
+
+
 def _conversacion(evento: EventoMeta):
     return (
         inbox.c.channel == evento.channel, inbox.c.account_id == evento.account_id,
@@ -99,7 +108,9 @@ async def _vincular_atribuciones(conn, nuevos: list[EventoMeta]) -> None:
             continue
         filas = await conn.execute(select(inbox).where(
             *_conversacion(evento), inbox.c.status == 'attribution',
-            inbox.c.occurred_at.between(evento.occurred_at - _VENTANA_ATRIBUCION, evento.occurred_at),
+            inbox.c.occurred_at.between(
+                evento.occurred_at - _TOLERANCIA_ATRIBUCION, evento.occurred_at + _TOLERANCIA_ATRIBUCION,
+            ),
         ))
         candidatas.update((fila['event_key'], _evento(fila)) for fila in filas.mappings())
     for evento in nuevos:
@@ -111,7 +122,9 @@ async def _vincular_atribuciones(conn, nuevos: list[EventoMeta]) -> None:
         ).where(
             *_conversacion(evento), inbox.c.codigo != _ATRIBUCION,
             inbox.c.event_id.not_like('local-referral-%'),
-            inbox.c.occurred_at.between(evento.occurred_at, evento.occurred_at + _VENTANA_ATRIBUCION),
+            inbox.c.occurred_at.between(
+                evento.occurred_at - _TOLERANCIA_ATRIBUCION, evento.occurred_at + _TOLERANCIA_ATRIBUCION,
+            ),
         ).order_by(inbox.c.occurred_at, inbox.c.orden).limit(1))).mappings().first()
         if mensaje is None:
             continue
@@ -251,9 +264,7 @@ class MetaEventStore:
                 outbox.c.event_key == key, outbox.c.parte == parte
             ).values(status=status, remote_id=remote_id, **valores))
             if status in ('rejected', 'uncertain'):
-                await conn.execute(inbox.update().where(inbox.c.event_key == key).values(
-                    status='review', codigo='send_' + status, **_SIN_REFERENCIA,
-                ))
+                await _pasar_a_revision(conn, inbox.c.event_key == key, 'send_' + status)
             else:
                 sin_terminar = await conn.scalar(select(func.count()).select_from(outbox).where(
                     outbox.c.event_key == key, outbox.c.status.not_in(_PARTES_ENTREGADAS)
@@ -266,6 +277,9 @@ class MetaEventStore:
     async def marcar(self, key: str, status: str, codigo: str) -> None:
         filtro = inbox.c.event_key == key
         async with self._lock, self._engine.begin() as conn:
+            if status == 'review':
+                await _pasar_a_revision(conn, filtro, codigo)
+                return
             await conn.execute(inbox.update().where(filtro).values(
                 status=status, codigo=codigo, **_SIN_REFERENCIA,
             ))
@@ -280,13 +294,9 @@ class MetaEventStore:
     async def recuperar_interrumpidos(self) -> None:
         await self.inicializar()
         async with self._lock, self._engine.begin() as conn:
-            await conn.execute(inbox.update().where(inbox.c.status == 'processing').values(
-                status='review', codigo='processing_interrupted', **_SIN_REFERENCIA,
-            ))
+            await _pasar_a_revision(conn, inbox.c.status == 'processing', 'processing_interrupted')
             keys = select(outbox.c.event_key).where(outbox.c.status == 'sending')
-            await conn.execute(inbox.update().where(inbox.c.event_key.in_(keys)).values(
-                status='review', codigo='send_interrupted', **_SIN_REFERENCIA,
-            ))
+            await _pasar_a_revision(conn, inbox.c.event_key.in_(keys), 'send_interrupted')
             await conn.execute(outbox.update().where(outbox.c.status == 'sending').values(status='uncertain'))
 
     async def recuentos(self) -> dict[str, int]:

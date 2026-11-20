@@ -329,24 +329,28 @@ async def _correr(consumidor):
 
 
 async def _armar(tmp_path, clasificador, telegram=None, instagram=None, enviar=True, autorizados=frozenset()):
+    from asistente.infrastructure.storage.sql import SqlSessionStore
+
+    url = f"sqlite+aiosqlite:///{tmp_path / 'm.db'}"
+    sesiones = SqlSessionStore(url)
     agente, _, _ = armar(ScriptLLM(), programas=RepoProgramas(
         [resumen(7, "Maestría en Género", "maestria", "https://flacso.edu.uy/m/")],
         ofertas=[oferta(7, "Maestría en Género", "maestria", True, url="https://flacso.edu.uy/m/")],
-    ))
-    url = f"sqlite+aiosqlite:///{tmp_path / 'm.db'}"
+    ), store=sesiones)
     comentarios, avisos = ComentarioStore(url), ModeracionStore(url)
     telegram = telegram or TelegramFalso()
     instagram = instagram or Instagram()
     consumidor = ConsumidorComentarios(
         AtenderComentario(agente, RepoFijo(GENERO)), comentarios, {"instagram": instagram}, enviar=enviar,
-        moderacion=Moderacion(clasificador, telegram, avisos),
+        sesiones=sesiones, moderacion=Moderacion(clasificador, telegram, avisos),
     )
     decisiones = DecisionesModeracion(avisos, comentarios, instagram, telegram, autorizados)
     return SimpleNamespace(consumidor=consumidor, comentarios=comentarios, avisos=avisos, telegram=telegram,
-                           instagram=instagram, decisiones=decisiones)
+                           instagram=instagram, decisiones=decisiones, sesiones=sesiones)
 
 
 async def _cerrar(e):
+    await e.sesiones.close()
     await e.comentarios.close()
     await e.avisos.close()
 

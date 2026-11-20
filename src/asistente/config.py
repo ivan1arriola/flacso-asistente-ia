@@ -152,6 +152,7 @@ EDITABLES: dict[str, Editable] = {
     "telegram_usuarios_autorizados": Editable(_TELEGRAM, "texto"),
     "public_base_url": Editable(_TELEGRAM, "texto"),
     "meta_send_enabled": Editable(_INTERRUPTORES, "bool"),
+    "meta_review_retention_enabled": Editable(_INTERRUPTORES, "bool"),
     "rate_limit_enabled": Editable(_INTERRUPTORES, "bool"),
     "retention_expiration_enabled": Editable(_INTERRUPTORES, "bool"),
     "retention_purge_enabled": Editable(_INTERRUPTORES, "bool"),

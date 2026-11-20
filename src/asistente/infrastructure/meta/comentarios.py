@@ -5,12 +5,13 @@ ningún resultado incierto se reintenta a ciegas.
 """
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import Boolean, Column, DateTime, Integer, JSON, MetaData, String, Table, Text, func, select
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
 from asistente.application.formato import enmascarar_datos_personales
 from asistente.domain.comentarios import Disparador
@@ -109,6 +110,8 @@ disparadores = Table(
 )
 
 _ESTADOS = {"enviada": "sent", "rechazada": "rejected", "incierta": "uncertain", "simulada": "simulated"}
+_ESTADOS_TERMINALES = ("done", "simulated", "ignored", "expired", "resolved")
+_SIN_CUERPOS = dict(texto="", privado="", publico="")
 
 
 def _comentario_de(row) -> ComentarioMeta:
@@ -186,8 +189,13 @@ class ComentarioStore:
                 comentarios.c.status.in_(["prepared", "done", "simulated", "review"]),
             )))
 
-    async def preparar(self, comentario_id: str, privado: str, publico: str) -> None:
+    async def preparar(
+        self, comentario_id: str, privado: str, publico: str, *,
+        guardar_sesion: Callable[[AsyncConnection], Awaitable[None]] | None = None,
+    ) -> None:
         async with self._lock, self._engine.begin() as conn:
+            if guardar_sesion is not None:
+                await guardar_sesion(conn)
             await conn.execute(comentarios.update().where(
                 comentarios.c.comentario_id == comentario_id
             ).values(status="prepared", privado=privado, publico=publico,
@@ -219,16 +227,17 @@ class ComentarioStore:
             if status in ("rejected", "uncertain"):
                 valores.update(status="review", codigo=f"{parte}_{status}")
             elif parte == "publico":
-                valores.update(status="simulated" if status == "simulated" else "done")
+                valores.update(status="simulated" if status == "simulated" else "done", **_SIN_CUERPOS)
             await conn.execute(comentarios.update().where(
                 comentarios.c.comentario_id == comentario_id
             ).values(valores))
 
     async def marcar(self, comentario_id: str, status: str, codigo: str) -> None:
+        cuerpos = _SIN_CUERPOS if status in _ESTADOS_TERMINALES else {}
         async with self._lock, self._engine.begin() as conn:
             await conn.execute(comentarios.update().where(
                 comentarios.c.comentario_id == comentario_id
-            ).values(status=status, codigo=codigo))
+            ).values(status=status, codigo=codigo, **cuerpos))
 
     async def estado(self, comentario_id: str) -> str | None:
         await self.inicializar()
@@ -271,7 +280,7 @@ class ComentarioStore:
         async with self._lock, self._engine.begin() as conn:
             result = await conn.execute(comentarios.update().where(
                 comentarios.c.comentario_id == key, comentarios.c.status == "review"
-            ).values(status="resolved", codigo="operator_resolved"))
+            ).values(status="resolved", codigo="operator_resolved", **_SIN_CUERPOS))
             return result.rowcount == 1
 
     async def close(self) -> None:

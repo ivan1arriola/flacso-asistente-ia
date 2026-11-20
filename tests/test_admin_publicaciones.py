@@ -230,7 +230,7 @@ async def test_una_publicacion_que_no_es_de_la_cuenta_no_se_guarda(panel):
     crear, url, _ = panel
     async with crear() as http:
         csrf, _ = await entrar(http)
-        for valor in ("https://www.instagram.com/p/OtraCosa123/", "P1", "no es nada"):
+        for valor in ("https://www.instagram.com/p/OtraCosa123/", "no es nada"):
             r = await http.post("/admin/palabras/guardar", data={
                 "csrf": csrf, "id": "x", "palabras": "info", "respuesta": "eventos", "publicacion": valor,
             })

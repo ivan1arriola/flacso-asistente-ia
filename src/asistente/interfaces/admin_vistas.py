@@ -1780,7 +1780,7 @@ def vista_palabras(
         '<span class="ayuda-campo">Se completa solo al elegir una; también podés pegar el enlace '
         "(instagram.com/p/…) o el ID numérico.</span>"
         '<span class="ayuda-campo">Las historias se cargan por ID porque no tienen epígrafe. '
-        'Para los anuncios, ingresá su ID numérico.</span>'
+        'Para los anuncios, ingresá su ID (simple o compuesto) o su código ref.</span>'
         '<span class="ayuda-campo">Vacío = vale para todas las publicaciones.</span>'
         '<input id="campo-publicacion" type="text" name="publicacion">'
         "</label>"

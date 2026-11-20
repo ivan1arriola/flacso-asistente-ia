@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from asistente.application.agent import Agent
 from asistente.application.messages import IncomingMessage
+from asistente.application.ports import Sesion
 from asistente.application.respuesta import Respuesta
 from asistente.application.respuestas import vistas
 from asistente.application.respuestas.institucional import (
@@ -26,7 +27,9 @@ from asistente.application.respuestas.programas import (
     PlantillaFichaPrograma,
     PlantillaProximasConvocatorias,
 )
-from asistente.domain.comentarios import Decision, Disparador, resolver
+from asistente.domain.comentarios import (
+    PEDIDOS_DE_PRECIO, PEDIDOS_GENERICOS, Decision, Disparador, normalizar, resolver,
+)
 
 # Solo respuestas de lectura. «pedir_informacion» no: pide datos personales y la persona
 # todavía no escribió nada en privado.
@@ -39,6 +42,11 @@ _PERMITIDAS = {
     )
 }
 RESPUESTAS_PERMITIDAS = tuple(_PERMITIDAS)
+_PEDIDOS_DE_APERTURA = frozenset(PEDIDOS_GENERICOS).difference(PEDIDOS_DE_PRECIO)
+
+
+def es_apertura_referencia(texto: str) -> bool:
+    return not texto.strip() or normalizar(texto) in _PEDIDOS_DE_APERTURA
 
 
 def validar_disparador(d: Disparador) -> str | None:
@@ -73,21 +81,18 @@ async def resolver_publicacion(
     por_titulo: Callable[[], Awaitable[list[str]]] | None = None,
 ) -> Decision:
     if desde_mensaje:
-        # Un DM concreto puede heredar el programa por defecto de la referencia sin usar
-        # la respuesta configurada para el comentario público.
-        disparadores = [
-            d for d in disparadores
-            if d.parametros.get('programa') or d.respuesta == 'elegir_programa'
-        ]
+        de_programa = [d for d in disparadores if d.parametros.get('programa') or d.respuesta == 'elegir_programa']
+        aplicables = disparadores if es_apertura_referencia(texto) else de_programa
         for ident in dict.fromkeys(i for i in (publicacion, *ids_alternativos) if i):
-            propios = [d for d in disparadores if d.publicacion == ident]
+            propios = [d for d in aplicables if d.publicacion == ident]
             decision = resolver(texto, ident, propios)
             if decision.disparador or (decision.accion == 'aclarar' and not decision.pedido_generico):
                 return decision
             por_defecto = resolver('información', ident, [d for d in propios if not d.palabras])
             if por_defecto.disparador:
                 return por_defecto
-        decision = resolver(texto, '', disparadores)
+        # Los disparadores globales aportan contexto de programa para un DM con referencia.
+        decision = resolver(texto, '', de_programa)
         if decision.disparador or (decision.accion == 'aclarar' and not decision.pedido_generico):
             return decision
     else:
@@ -136,7 +141,10 @@ class AtenderComentario:
         self._disparadores = disparadores
         self._clasificar = clasificar
 
-    async def ejecutar(self, comentario: Comentario) -> Atencion | None:
+    async def ejecutar(
+        self, comentario: Comentario, *,
+        preparar: Callable[[Atencion, Sesion], Awaitable[None]] | None = None,
+    ) -> Atencion | None:
         """None = no corresponde abrir una conversación (felicitaciones, debates, otros)."""
         decision = await resolver_publicacion(
             comentario.texto, comentario.publicacion_id, await self._disparadores.activos(), self._clasificar,
@@ -148,16 +156,26 @@ class AtenderComentario:
             user_id=comentario.user_id,
             text=vistas.TEXTO_COMENTARIO_ORIGEN,
         )
-        if decision.accion == "aclarar":
+        disparador = decision.disparador
+
+        def armar_atencion(respuesta: Respuesta) -> Atencion:
+            if disparador is not None:
+                if disparador.respuesta == "elegir_programa":
+                    texto = f"{vistas.TEXTO_COMENTARIO_SALUDO} {respuesta.texto}"
+                else:
+                    texto = f"{vistas.TEXTO_COMENTARIO_APERTURA}\n\n{respuesta.texto}"
+                respuesta = Respuesta(texto, respuesta.opciones)
+            return Atencion(respuesta, vistas.TEXTO_COMENTARIO_PUBLICO)
+
+        async def preparar_turno(respuesta: Respuesta, sesion: Sesion | None) -> None:
+            assert preparar is not None and sesion is not None
+            await preparar(armar_atencion(respuesta), sesion)
+
+        if disparador is None:
             respuesta = Respuesta(vistas.TEXTO_COMENTARIO_ACLARAR, vistas.MENU_INICIAL)
-            await self._agent.registrar_apertura(mensaje, respuesta)
+            await self._agent.registrar_apertura(mensaje, respuesta, preparar=preparar_turno if preparar else None)
         else:
-            d = decision.disparador
-            interna = await self._agent.abrir(mensaje, d.respuesta, dict(d.parametros))
-            # La lista de propuestas ya es una pregunta: no lleva «Esto es lo que encontramos».
-            if d.respuesta == "elegir_programa":
-                texto = f"{vistas.TEXTO_COMENTARIO_SALUDO} {interna.texto}"
-            else:
-                texto = f"{vistas.TEXTO_COMENTARIO_APERTURA}\n\n{interna.texto}"
-            respuesta = Respuesta(texto, interna.opciones)
-        return Atencion(respuesta, vistas.TEXTO_COMENTARIO_PUBLICO)
+            respuesta = await self._agent.abrir(
+                mensaje, disparador.respuesta, dict(disparador.parametros), preparar=preparar_turno if preparar else None,
+            )
+        return armar_atencion(respuesta)

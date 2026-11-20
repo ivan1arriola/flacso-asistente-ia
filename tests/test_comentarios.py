@@ -1,15 +1,23 @@
 """Comentarios públicos: palabras clave, lectura del webhook y el recorrido hasta el privado."""
 
+import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from asistente.application.comentarios import AtenderComentario, Comentario, validar_disparador
+from asistente.application.llm import Message
+from asistente.application.ports import Sesion
+from asistente.application.respuesta import Opcion
 from asistente.domain.comentarios import Disparador, normalizar, resolver
+from asistente.domain.consulta_informacion import DatosContacto, EtapaInformacion, ProcesoInformacion
+from asistente.domain.conversacion import EstadoConversacion
 from asistente.infrastructure.meta.comentarios import (
     ComentarioMeta, ComentarioStore, DisparadorStore, normalizar_comentarios,
 )
 from asistente.infrastructure.meta.models import MetaCuenta, ResultadoEnvio
+from asistente.infrastructure.storage.sql import SqlSessionStore
 from asistente.interfaces.meta.comentarios import ConsumidorComentarios
 from helpers import RepoProgramas, ScriptLLM, armar, oferta, resumen
 
@@ -173,10 +181,13 @@ def _comentario(id="c1", texto="Género", publicacion="P1", edad=timedelta(minut
 
 
 async def _armar(tmp_path, cliente, *disparadores, enviar=True):
-    agente, sesiones, _ = armar(ScriptLLM(), programas=_programas())  # sin IA: no debe llamarse
-    store = ComentarioStore(f"sqlite+aiosqlite:///{tmp_path / 'c.db'}")
+    url = f"sqlite+aiosqlite:///{tmp_path / 'c.db'}"
+    sesiones = SqlSessionStore(url)
+    agente, _, _ = armar(ScriptLLM(), programas=_programas(), store=sesiones)  # sin IA: no debe llamarse
+    store = ComentarioStore(url)
     consumidor = ConsumidorComentarios(
-        AtenderComentario(agente, RepoFijo(*disparadores)), store, {"instagram": cliente}, enviar=enviar,
+        AtenderComentario(agente, RepoFijo(*disparadores)), store, {"instagram": cliente},
+        sesiones=sesiones, enviar=enviar,
     )
     return consumidor, store, sesiones
 
@@ -184,6 +195,74 @@ async def _armar(tmp_path, cliente, *disparadores, enviar=True):
 async def _correr(consumidor):
     while await consumidor.paso():
         pass
+
+
+async def test_un_fallo_al_preparar_comentario_no_guarda_el_turno(tmp_path):
+    cliente = ClienteFalso()
+    consumidor, store, sesiones = await _armar(tmp_path, cliente, GENERO)
+    comentario = _comentario()
+    anterior = Sesion(history=[Message(role='assistant', text='Turno anterior')])
+    try:
+        await sesiones.save(comentario.conversation_id, anterior)
+        await store.guardar([comentario])
+        with closing(sqlite3.connect(tmp_path / 'c.db')) as conn, conn:
+            conn.execute("""
+                CREATE TRIGGER fallar_preparacion BEFORE UPDATE ON meta_comentarios
+                WHEN NEW.status = 'prepared'
+                BEGIN SELECT RAISE(ABORT, 'falló la preparación'); END
+            """)
+        await _correr(consumidor)
+        assert await store.estado(comentario.comentario_id) == 'review'
+        assert await sesiones.load(comentario.conversation_id) == anterior
+        assert not cliente.enviados
+    finally:
+        await store.close()
+        await sesiones.close()
+
+
+async def test_un_comentario_no_pisa_el_pedido_activo_por_dm(tmp_path):
+    cliente = ClienteFalso()
+    consumidor, store, sesiones = await _armar(tmp_path, cliente, GENERO)
+    comentario = _comentario()
+    anterior = Sesion(
+        estado=EstadoConversacion(informacion=ProcesoInformacion(EtapaInformacion.RECOPILANDO, DatosContacto())),
+        history=[Message(role='assistant', text='¿Cuál es su nombre?')],
+        opciones=(Opcion('Cancelar'),),
+    )
+    try:
+        await sesiones.save(comentario.conversation_id, anterior)
+        await store.guardar([comentario])
+        await _correr(consumidor)
+        assert await store.estado(comentario.comentario_id) == 'ignored'
+        assert await sesiones.load(comentario.conversation_id) == anterior
+        assert not cliente.enviados
+    finally:
+        await store.close()
+        await sesiones.close()
+
+
+@pytest.mark.parametrize('estado', ['done', 'simulated', 'ignored', 'expired', 'resolved'])
+async def test_comentario_terminal_vacia_texto_y_respuestas(tmp_path, estado):
+    archivo = tmp_path / 'c.db'
+    store = ComentarioStore(f'sqlite+aiosqlite:///{archivo}')
+    try:
+        await store.guardar([_comentario()])
+        await store.preparar('c1', 'respuesta privada', 'respuesta pública')
+        if estado in ('done', 'simulated'):
+            envio = 'simulada' if estado == 'simulated' else 'enviada'
+            await store.resultado('c1', 'privado', envio)
+            await store.resultado('c1', 'publico', envio)
+        elif estado == 'resolved':
+            await store.resultado('c1', 'privado', 'rechazada')
+            assert await store.cerrar_revision('c1')
+        else:
+            await store.marcar('c1', estado, '')
+        with closing(sqlite3.connect(archivo)) as conn:
+            assert conn.execute('SELECT status, texto, privado, publico FROM meta_comentarios').fetchone() == (
+                estado, '', '', '',
+            )
+    finally:
+        await store.close()
 
 
 async def test_palabra_clave_manda_la_ficha_por_privado_y_despues_responde_en_el_comentario(tmp_path):
@@ -204,11 +283,12 @@ async def test_palabra_clave_manda_la_ficha_por_privado_y_despues_responde_en_el
         assert sesion.history[0].text == "(comentario en una publicación)"
     finally:
         await store.close()
+        await sesiones.close()
 
 
 async def test_un_reintento_del_webhook_no_repite_nada(tmp_path):
     cliente = ClienteFalso()
-    consumidor, store, _ = await _armar(tmp_path, cliente, GENERO)
+    consumidor, store, sesiones = await _armar(tmp_path, cliente, GENERO)
     try:
         assert await store.guardar([_comentario()]) == 1
         await _correr(consumidor)
@@ -217,17 +297,19 @@ async def test_un_reintento_del_webhook_no_repite_nada(tmp_path):
         assert len(cliente.enviados) == 2
     finally:
         await store.close()
+        await sesiones.close()
 
 
 async def test_un_comentario_social_no_envia_nada(tmp_path):
     cliente = ClienteFalso()
-    consumidor, store, _ = await _armar(tmp_path, cliente, GENERO)
+    consumidor, store, sesiones = await _armar(tmp_path, cliente, GENERO)
     try:
         await store.guardar([_comentario(texto="Felicitaciones 👏")])
         await _correr(consumidor)
         assert cliente.enviados == [] and await store.estado("c1") == "ignored"
     finally:
         await store.close()
+        await sesiones.close()
 
 
 async def test_pedido_generico_sin_programa_pregunta_con_el_menu(tmp_path):
@@ -242,11 +324,12 @@ async def test_pedido_generico_sin_programa_pregunta_con_el_menu(tmp_path):
         assert (await sesiones.load("instagram:ig1:u1")).opciones  # «2» o un botón se entienden después
     finally:
         await store.close()
+        await sesiones.close()
 
 
 async def test_si_el_privado_es_rechazado_no_se_publica_nada_y_queda_para_revisar(tmp_path):
     cliente = ClienteFalso(privado="rechazada")
-    consumidor, store, _ = await _armar(tmp_path, cliente, GENERO)
+    consumidor, store, sesiones = await _armar(tmp_path, cliente, GENERO)
     try:
         await store.guardar([_comentario()])
         await _correr(consumidor)
@@ -254,11 +337,12 @@ async def test_si_el_privado_es_rechazado_no_se_publica_nada_y_queda_para_revisa
         assert await store.estado("c1") == "review"
     finally:
         await store.close()
+        await sesiones.close()
 
 
 async def test_si_el_privado_es_incierto_no_se_reenvia_ni_se_publica(tmp_path):
     cliente = ClienteFalso(privado="incierta")
-    consumidor, store, _ = await _armar(tmp_path, cliente, GENERO)
+    consumidor, store, sesiones = await _armar(tmp_path, cliente, GENERO)
     try:
         await store.guardar([_comentario()])
         await _correr(consumidor)
@@ -266,11 +350,12 @@ async def test_si_el_privado_es_incierto_no_se_reenvia_ni_se_publica(tmp_path):
         assert [e[0] for e in cliente.enviados] == ["privado"] and await store.estado("c1") == "review"
     finally:
         await store.close()
+        await sesiones.close()
 
 
 async def test_si_falla_la_respuesta_publica_no_se_repite_el_privado(tmp_path):
     cliente = ClienteFalso(publico="rechazada")
-    consumidor, store, _ = await _armar(tmp_path, cliente, GENERO)
+    consumidor, store, sesiones = await _armar(tmp_path, cliente, GENERO)
     try:
         await store.guardar([_comentario()])
         await _correr(consumidor)
@@ -279,32 +364,35 @@ async def test_si_falla_la_respuesta_publica_no_se_repite_el_privado(tmp_path):
         assert await store.estado("c1") == "review"
     finally:
         await store.close()
+        await sesiones.close()
 
 
 async def test_comentario_vencido_no_se_atiende(tmp_path):
     cliente = ClienteFalso()
-    consumidor, store, _ = await _armar(tmp_path, cliente, GENERO)
+    consumidor, store, sesiones = await _armar(tmp_path, cliente, GENERO)
     try:
         await store.guardar([_comentario(edad=timedelta(hours=30))])
         await _correr(consumidor)
         assert cliente.enviados == [] and await store.estado("c1") == "expired"
     finally:
         await store.close()
+        await sesiones.close()
 
 
 async def test_en_ensayo_no_se_envia_nada(tmp_path):
     cliente = ClienteFalso()
-    consumidor, store, _ = await _armar(tmp_path, cliente, GENERO, enviar=False)
+    consumidor, store, sesiones = await _armar(tmp_path, cliente, GENERO, enviar=False)
     try:
         await store.guardar([_comentario()])
         await _correr(consumidor)
         assert cliente.enviados == [] and await store.estado("c1") == "simulated"
     finally:
         await store.close()
+        await sesiones.close()
 
 
 async def test_un_envio_interrumpido_pasa_a_revision_al_reiniciar(tmp_path):
-    consumidor, store, _ = await _armar(tmp_path, ClienteFalso(), GENERO)
+    consumidor, store, sesiones = await _armar(tmp_path, ClienteFalso(), GENERO)
     try:
         await store.guardar([_comentario()])
         await store.reclamar()
@@ -312,18 +400,20 @@ async def test_un_envio_interrumpido_pasa_a_revision_al_reiniciar(tmp_path):
         assert await store.estado("c1") == "review"
     finally:
         await store.close()
+        await sesiones.close()
 
 
 async def test_un_programa_que_no_existe_en_el_sitio_no_rompe_el_privado(tmp_path):
     roto = Disparador("x", ("género",), "ficha_programa", {"programa": "Programa que no existe"})
     cliente = ClienteFalso()
-    consumidor, store, _ = await _armar(tmp_path, cliente, roto)
+    consumidor, store, sesiones = await _armar(tmp_path, cliente, roto)
     try:
         await store.guardar([_comentario()])
         await _correr(consumidor)
         assert cliente.enviados[0][0] == "privado" and "Hola, vimos su comentario" in cliente.enviados[0][2]
     finally:
         await store.close()
+        await sesiones.close()
 
 
 async def test_disparadores_se_guardan_reemplazan_y_se_quitan(tmp_path):
@@ -412,11 +502,13 @@ def _programas_inau():
 async def test_la_lista_se_manda_numerada_y_el_numero_se_entiende_despues(tmp_path):
     from asistente.application.seleccion import resolver_opcion
 
-    agente, sesiones, _ = armar(ScriptLLM(), programas=_programas_inau())
-    store = ComentarioStore(f"sqlite+aiosqlite:///{tmp_path / 'l.db'}")
+    url = f"sqlite+aiosqlite:///{tmp_path / 'l.db'}"
+    sesiones = SqlSessionStore(url)
+    agente, _, _ = armar(ScriptLLM(), programas=_programas_inau(), store=sesiones)
+    store = ComentarioStore(url)
     cliente = ClienteFalso()
     consumidor = ConsumidorComentarios(AtenderComentario(agente, RepoFijo(LISTA_INAU)), store,
-                                       {"instagram": cliente}, enviar=True)
+                                       {"instagram": cliente}, sesiones=sesiones, enviar=True)
     try:
         await store.guardar([_comentario(texto="Me interesa")])
         await _correr(consumidor)
@@ -431,6 +523,7 @@ async def test_la_lista_se_manda_numerada_y_el_numero_se_entiende_despues(tmp_pa
         assert resolver_opcion("la tercera", sesion.opciones).titulo == PROPUESTAS[2]
     finally:
         await store.close()
+        await sesiones.close()
 
 
 async def test_la_lista_omite_lo_que_no_esta_en_el_sitio_y_sin_nada_cae_al_menu(tmp_path):
@@ -454,7 +547,7 @@ def test_el_modelo_no_ve_ni_puede_elegir_la_lista_de_propuestas():
 
 async def test_quien_vuelve_a_comentar_la_misma_publicacion_no_recibe_otro_privado(tmp_path):
     cliente = ClienteFalso()
-    consumidor, store, _ = await _armar(tmp_path, cliente, POR_DEFECTO)
+    consumidor, store, sesiones = await _armar(tmp_path, cliente, POR_DEFECTO)
     try:
         await store.guardar([_comentario("c1", "Me interesa")])
         await _correr(consumidor)
@@ -468,6 +561,7 @@ async def test_quien_vuelve_a_comentar_la_misma_publicacion_no_recibe_otro_priva
         assert len(cliente.enviados) == 4  # otra publicación: sí se atiende
     finally:
         await store.close()
+        await sesiones.close()
 
 
 def test_el_correo_y_el_telefono_del_comentario_no_se_guardan():

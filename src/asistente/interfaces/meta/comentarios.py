@@ -4,9 +4,11 @@ import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 
-from asistente.application.comentarios import AtenderComentario, Comentario
+from asistente.application.comentarios import Atencion, AtenderComentario, Comentario
+from asistente.application.ports import Sesion
 from asistente.infrastructure.atribucion import contexto_origen
 from asistente.infrastructure.meta.comentarios import ComentarioStore
+from asistente.infrastructure.storage.sql import SqlSessionStore
 from asistente.application.formato import dividir_mensajes
 from asistente.application.respuesta import Respuesta
 from asistente.application.respuestas import vistas
@@ -35,9 +37,10 @@ def texto_privado(respuesta: Respuesta) -> str:
 
 class ConsumidorComentarios:
     def __init__(self, atender: AtenderComentario, store: ComentarioStore, clientes: dict, *,
-                 enviar: bool = False, ahora=lambda: datetime.now(UTC), pausa: float = 0.25,
+                 sesiones: SqlSessionStore, enviar: bool = False, ahora=lambda: datetime.now(UTC), pausa: float = 0.25,
                  procesamiento_timeout: float = 180, ventana_horas: float = 24, moderacion=None):
         self.atender, self.store, self.clientes = atender, store, clientes
+        self.sesiones = sesiones
         self.moderacion = moderacion  # opcional: oculta lo hostil antes de atender
         self.enviar, self.ahora, self.pausa = enviar, ahora, pausa
         self.procesamiento_timeout = procesamiento_timeout
@@ -82,19 +85,29 @@ class ConsumidorComentarios:
         if await self.store.ya_atendido(comentario.user_id, comentario.publicacion_id, comentario.comentario_id):
             await self.store.marcar(comentario.comentario_id, "ignored", "repeat_commenter")
             return True
+
+        async def preparar(atencion: Atencion, sesion: Sesion) -> None:
+            if sesion.estado.informacion is not None:
+                await self.store.marcar(comentario.comentario_id, "ignored", "active_dm_order")
+                return
+
+            async def guardar_sesion(conn) -> None:
+                await self.sesiones.guardar_en(conn, comentario.conversation_id, sesion)
+
+            privado = atribuir_respuesta(atencion.privado, comentario.channel)
+            await self.store.preparar(
+                comentario.comentario_id, texto_privado(privado), atencion.publico, guardar_sesion=guardar_sesion,
+            )
+
         try:
             with contexto_origen(comentario.channel):
                 atencion = await asyncio.wait_for(self.atender.ejecutar(Comentario(
                     comentario_id=comentario.comentario_id, publicacion_id=comentario.publicacion_id,
                     conversation_id=comentario.conversation_id, user_id=comentario.user_id,
                     texto=comentario.texto,
-                )), timeout=self.procesamiento_timeout)
+                ), preparar=preparar), timeout=self.procesamiento_timeout)
             if atencion is None:
                 await self.store.marcar(comentario.comentario_id, "ignored", "")
-                return True
-            privado = atribuir_respuesta(atencion.privado, comentario.channel)
-            texto = texto_privado(privado)
-            await self.store.preparar(comentario.comentario_id, texto, atencion.publico)
         except Exception as exc:
             log.warning("Comentario requiere revisión (%s)", type(exc).__name__)
             await self.store.marcar(comentario.comentario_id, "review", "processing_failed")

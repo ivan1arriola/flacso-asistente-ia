@@ -166,6 +166,7 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
             moderacion = Moderacion(clasificador, telegram, almacen)
         runtime.consumidor_comentarios = ConsumidorComentarios(
             AtenderComentario(app.agent, disparadores, clasificar), runtime.comentarios, clientes,
+            sesiones=app.store,
             enviar=settings.meta_send_enabled, ventana_horas=settings.meta_comentarios_ventana_horas,
             procesamiento_timeout=settings.meta_processing_timeout_seconds, moderacion=moderacion,
         )

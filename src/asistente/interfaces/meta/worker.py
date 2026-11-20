@@ -2,12 +2,12 @@
 
 import asyncio
 import logging
-from dataclasses import asdict, replace
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
-from asistente.application.clasificacion_publicaciones import clasificar_publicacion
 from asistente.application.agent import PrepararRespuesta
-from asistente.application.comentarios import RepositorioDisparadores, resolver_publicacion
+from asistente.application.clasificacion_publicaciones import clasificar_publicacion
+from asistente.application.comentarios import RepositorioDisparadores, es_apertura_referencia, resolver_publicacion
 from asistente.application.formato import enmascarar_datos_personales
 from asistente.application.messages import IncomingMessage
 from asistente.application.ports import Sesion
@@ -15,7 +15,6 @@ from asistente.application.respuesta import Opcion, Respuesta
 from asistente.application.respuestas import vistas
 from asistente.application.respuestas.parametros import a_tipo
 from asistente.application.use_cases.programas import BuscarProgramas, ObtenerPrograma, ResolverPrograma
-from asistente.domain.comentarios import PEDIDOS_DE_PRECIO, PEDIDOS_GENERICOS, normalizar
 from asistente.domain.ports import FuenteNoDisponible, ProgramasRepository
 from asistente.domain.programas import Foco
 from asistente.infrastructure.atribucion import contexto_origen
@@ -25,16 +24,26 @@ from asistente.infrastructure.meta.store import MetaEventStore
 from asistente.infrastructure.storage.sql import SqlSessionStore
 from asistente.interfaces.atribucion import atribuir_respuesta
 from asistente.interfaces.presentacion import (
-    MensajeBotones, MensajeLista, MensajeRespuestasRapidas, MensajeTexto, presentador_de,
+    Mensaje, MensajeBotones, MensajeLista, MensajeRespuestasRapidas, MensajeTexto, presentador_de,
 )
 
 log = logging.getLogger(__name__)
 _TIPOS = {t.__name__: t for t in (MensajeTexto, MensajeBotones, MensajeLista, MensajeRespuestasRapidas)}
-_PEDIDOS_DE_FICHA = frozenset(PEDIDOS_GENERICOS).difference(PEDIDOS_DE_PRECIO)
 
 
-def codificar(mensaje) -> dict:
-    return {'tipo': type(mensaje).__name__, **asdict(mensaje)}
+def codificar(mensaje: Mensaje) -> dict:
+    datos: dict = {'tipo': type(mensaje).__name__, 'texto': mensaje.texto}
+    if isinstance(mensaje, MensajeTexto):
+        return datos
+    campo, opciones = ('elementos', mensaje.elementos) if isinstance(mensaje, MensajeLista) else (
+        'opciones', mensaje.opciones,
+    )
+    # El lector de main solo conoce los campos de transporte de cada opción.
+    datos[campo] = tuple(
+        {'titulo': o.titulo, 'valor': o.valor, 'url': o.url, 'detalle': o.detalle, 'corto': o.corto}
+        for o in opciones
+    )
+    return datos
 
 
 def decodificar(datos: dict):
@@ -134,17 +143,12 @@ class ConsumidorMeta:
         programa = parametros.get('programa', '')
         titulo = ' '.join(enmascarar_datos_personales(programa or evento.referencia_titulo).split())[:500]
         origen = vistas.origen_referencia(evento.referencia_tipo, titulo)
-        sin_texto = not mensaje.text.strip()
-        if sin_texto or normalizar(mensaje.text) in _PEDIDOS_DE_FICHA:
+        if es_apertura_referencia(mensaje.text):
             apertura = replace(mensaje, text=vistas.origen_referencia(evento.referencia_tipo, programa))
-            if programa:
-                argumentos = {k: v for k, v in parametros.items() if k in ('programa', 'tipo')}
-                await self.chat.abrir(apertura, 'ficha_programa', argumentos, preparar=preparar)
-                return
-            if disparador and disparador.respuesta == 'elegir_programa':
+            if disparador:
                 await self.chat.abrir(apertura, disparador.respuesta, parametros, preparar=preparar)
                 return
-            if sin_texto:
+            if not mensaje.text.strip():
                 respuesta = Respuesta(vistas.TEXTO_REFERENCIA_ACLARAR, vistas.MENU_INICIAL)
                 await self.chat.registrar_apertura(apertura, respuesta, preparar=preparar)
                 return

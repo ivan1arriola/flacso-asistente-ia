@@ -14,10 +14,15 @@ def test_reconoce_titulos_y_siglas_sin_inferir_por_temas():
     assert clasificar_publicacion('imaginemos el futuro', programas) == []
 
 
+def test_reconoce_el_titulo_de_un_seminario():
+    seminario = ResumenPrograma(3, 'Políticas de inclusión educativa', 'seminario', Categoria.SEMINARIO, '')
+    assert clasificar_publicacion('Inscripciones: Políticas de inclusión educativa', [seminario]) == [seminario]
+
+
 async def test_comentario_generico_usa_programa_clasificado():
     class Agente:
         llamada = None
-        async def abrir(self, mensaje, nombre, args):
+        async def abrir(self, mensaje, nombre, args, *, preparar=None):
             self.llamada = (nombre, args)
             return Respuesta('Información oficial')
     class Disparadores:
@@ -34,7 +39,7 @@ async def test_ambiguedad_de_palabras_no_se_resuelve_por_el_epigrafe():
     from asistente.domain.comentarios import Disparador
 
     class Agente:
-        async def registrar_apertura(self, mensaje, respuesta):
+        async def registrar_apertura(self, mensaje, respuesta, *, preparar=None):
             self.respuesta = respuesta
         async def abrir(self, *args):
             raise AssertionError('No debe elegir un programa ante dos destinos explícitos')

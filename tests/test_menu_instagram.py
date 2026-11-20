@@ -62,7 +62,7 @@ async def instagram(tmp_path):
             privado = ClienteFalso()
             consumidor = ConsumidorComentarios(
                 AtenderComentario(agente, RepoFijo()), comentarios, {"instagram": privado},
-                enviar=True, ahora=lambda: ahora,
+                sesiones=sesiones, enviar=True, ahora=lambda: ahora,
             )
             comentario = ComentarioMeta("c1", "instagram", "ig1", "u1", "p1", "info", ahora)
             await comentarios.guardar([comentario])

@@ -122,10 +122,11 @@ async def test_atribucion_expira_y_se_limita_a_cuenta_y_conversacion():
         await store.close()
 
 
-async def test_referral_tardio_no_se_asocia_a_un_segundo_mensaje():
+@pytest.mark.parametrize('desfase_ms', [-1000, 1])
+async def test_referral_tardio_no_se_asocia_a_un_segundo_mensaje(desfase_ms):
     store = MetaEventStore('sqlite+aiosqlite:///:memory:')
     primero = evento('primero')
-    ref = replace(evento('ref'), occurred_at=primero.occurred_at - timedelta(seconds=1),
+    ref = replace(evento('ref'), occurred_at=primero.occurred_at + timedelta(milliseconds=desfase_ms),
                   solo_atribucion=True, referencia_tipo='anuncio', referencia_id='123')
     segundo = replace(evento('segundo'), occurred_at=primero.occurred_at + timedelta(seconds=1))
     try:
@@ -136,6 +137,46 @@ async def test_referral_tardio_no_se_asocia_a_un_segundo_mensaje():
         assert await store.estado(ref.key) == 'done'
         assert await store.reclamar() == segundo
         assert not await store.reclamar()
+    finally:
+        await store.close()
+
+
+@pytest.mark.parametrize('desfase_ms', [-10_001, 10_001])
+async def test_referral_no_se_vincula_fuera_de_la_tolerancia(desfase_ms):
+    store = MetaEventStore('sqlite+aiosqlite:///:memory:')
+    mensaje = evento()
+    ref = replace(evento('ref'), occurred_at=mensaje.occurred_at + timedelta(milliseconds=desfase_ms),
+                  solo_atribucion=True, referencia_tipo='anuncio', referencia_id='123')
+    try:
+        await store.guardar_eventos([mensaje, ref])
+        assert await store.reclamar() == mensaje
+    finally:
+        await store.close()
+
+
+@pytest.mark.parametrize('transicion', ['procesamiento', 'rechazada', 'incierta', 'interrupcion', 'envio_interrumpido'])
+async def test_review_enmascara_el_texto_de_entrada(tmp_path, transicion):
+    archivo = tmp_path / 'meta.db'
+    store = MetaEventStore(f'sqlite+aiosqlite:///{archivo}')
+    entrada = replace(evento(), text='Mi correo es persona@example.org y mi teléfono es 099 123 456')
+    try:
+        await store.guardar_eventos([entrada])
+        assert (await store.reclamar()).text == entrada.text
+        if transicion == 'procesamiento':
+            await store.marcar(entrada.key, 'review', 'processing_failed')
+        elif transicion == 'interrupcion':
+            await store.recuperar_interrumpidos()
+        else:
+            await store.preparar(entrada.key, [{'texto': 'Respuesta pendiente'}])
+            assert await store.reservar_parte(entrada.key, 0)
+            if transicion == 'envio_interrumpido':
+                await store.recuperar_interrumpidos()
+            else:
+                await store.resultado_parte(entrada.key, 0, transicion)
+        with closing(sqlite3.connect(archivo)) as conn:
+            assert conn.execute('SELECT status, text FROM meta_inbox').fetchone() == (
+                'review', 'Mi correo es (correo) y mi teléfono es (teléfono)',
+            )
     finally:
         await store.close()
 

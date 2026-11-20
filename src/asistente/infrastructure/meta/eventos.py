@@ -42,7 +42,7 @@ def _referencia_media(mensaje: dict) -> tuple[str, str, str, str]:
                 continue
             datos = _objeto(adjunto.get('payload'))
             media_id = next((ident for clave in (
-                'ig_post_media_id', 'ig_reel_media_id', 'story_id', 'video_id', 'media_id', 'id',
+                'ig_post_media_id', 'ig_reel_media_id', 'reel_video_id', 'story_id', 'video_id', 'media_id', 'id',
             ) if (ident := _id(datos.get(clave)))), '')
             url = _texto(datos.get('url'))
             titulo = _texto(datos.get('title'))
@@ -165,6 +165,8 @@ def _procesar_item(item: Any, cuenta: MetaCuenta) -> EventoMeta | None:
 
     postback_dict = item.get("postback")
     tipo_ref, id_ref, titulo_ref, codigo_ref = _referencia_media(_objeto(msg_dict))
+    if tipo_ref == 'mencion_historia' and not _texto(msg_dict.get('text')):
+        return None
     anuncio = _referencia_anuncio(
         _objeto(msg_dict).get('referral'), item.get('referral'), _objeto(postback_dict).get('referral'),
     )
