@@ -122,8 +122,7 @@ async def test_caso_a_numero_sin_opciones_y_ver_posgrados_con_wordpress_caido(in
 
 @pytest.mark.parametrize("vencido", [True, False])
 async def test_caso_b_del_menu_numerado_al_boton_diplomados(instagram, vencido):
-    llm = ScriptLLM(elegir("fuera_de_alcance"), elegir("buscar_programas"),
-                    elegir("buscar_programas", tipo="diplomado", consulta="posgrados"))
+    llm = ScriptLLM() if vencido else ScriptLLM(elegir("buscar_programas"))
     responder, _ = await instagram(llm, vencido=vencido)
     primero, = await responder("1")
     tipos, = await responder("Ver posgrados")
@@ -134,4 +133,4 @@ async def test_caso_b_del_menu_numerado_al_boton_diplomados(instagram, vencido):
     lista = next(m for m in respuesta if isinstance(m, MensajeLista))
     assert [o.titulo for o in lista.elementos] == ["Diplomado en Salud"]
     assert primero.texto == ("Elija una opción del menú para continuar." if vencido else tipos.texto)
-    assert llm.cantidad == 0
+    assert llm.cantidad == (0 if vencido else 1)

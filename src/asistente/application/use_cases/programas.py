@@ -9,7 +9,7 @@ from asistente.domain.busqueda import (
     coincide_alias,
     contiene_titulo,
     palabras_aproximadas,
-    puntaje_clave,
+    palabras_clave,
     siglas_derivadas,
 )
 from asistente.domain.ports import ProgramasRepository
@@ -25,6 +25,11 @@ from asistente.domain.programas import (
     Seminario,
 )
 from asistente.domain.reglas import EstadoInscripcion
+
+PALABRAS_DE_CATALOGO = palabras_clave(
+    "posgrados cursos programas propuestas ofertas académicas académicos disponibles "
+    "ver mostrar listar conocer catálogo lista"
+)
 
 
 @dataclass(frozen=True)
@@ -105,9 +110,11 @@ class BuscarProgramas:
         if por_alias:
             return por_alias
         # 4. Deben estar todas las palabras clave, incluido el tipo si se escribió.
-        por_palabras = [p for p in todos if puntaje_clave(consulta, f"{p.nombre} {p.tipo}") == 1.0]
-        if por_palabras:
-            return por_palabras
+        buscadas = palabras_clave(consulta) - PALABRAS_DE_CATALOGO
+        if buscadas:
+            por_palabras = [p for p in todos if buscadas <= palabras_clave(f"{p.nombre} {p.tipo}")]
+            if por_palabras:
+                return por_palabras
         # 5. Siglas derivadas con reglas explícitas (si coincide más de una propuesta, devuelve todas).
         return [
             p
@@ -120,7 +127,7 @@ class BuscarProgramas:
 
     @staticmethod
     def _aproximar(consulta: str, todos: list[ResumenPrograma]) -> Coincidencias:
-        buscadas = palabras_aproximadas(consulta)
+        buscadas = palabras_aproximadas(consulta) - PALABRAS_DE_CATALOGO
         ranking = []
         for programa in todos:
             comunes = buscadas & palabras_aproximadas(f"{programa.nombre} {programa.tipo}")

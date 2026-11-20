@@ -1,12 +1,12 @@
 """Búsqueda y resolución por abreviaciones oficiales, alias verificados y siglas derivadas."""
 
+import pytest
 from helpers import (
     CORREO,
     RepoProgramas,
     ScriptLLM,
     armar,
     elegir,
-    interpretar,
     mensaje,
     oferta,
     resumen,
@@ -227,6 +227,19 @@ async def test_busqueda_estricta_ignora_vacias_y_reintenta_sin_tipo_si_no_hay_re
     assert sin_filtro.programas == estricta.programas
 
 
+@pytest.mark.parametrize("consulta,tema", [("posgrados de género", "Género"), ("cursos de educación", "Educación")])
+async def test_consulta_de_catalogo_con_tema_encuentra_todos_los_tipos_sin_aproximar(consulta, tema):
+    repo = RepoProgramas([
+        resumen(1, f"Diploma en {tema} y Política", "diploma"),
+        resumen(2, f"Maestría en {tema} y Salud", "maestria"),
+        resumen(3, f"Diploma en {tema} y Trabajo", "diploma"),
+        resumen(4, f"Maestría en {tema} y Sociedad", "maestria"),
+    ])
+    resolucion = await ResolverPrograma(BuscarProgramas(repo)).ejecutar(consulta, aproximar=False)
+    assert resolucion.estado == "varios_tipos"
+    assert [p.id for p in resolucion.programas] == [1, 2, 3, 4]
+
+
 async def test_el_respaldo_prioriza_mas_coincidencias_y_reconoce_el_plural_en_es():
     resolver = ResolverPrograma(BuscarProgramas(RepoProgramas([
         resumen(1, "Diploma en Gestión Pública", "diploma"),
@@ -264,10 +277,7 @@ async def test_pedir_informacion_con_sigla_ambigua_entre_diploma_y_diplomado_pre
             oferta(102, "Diplomado en Educación, Innovación y Tecnologías", "diplomado"),
         ],
     )
-    llm = ScriptLLM(
-        elegir("pedir_informacion", programa="DEIT"),
-        interpretar("continuar", tipo="diplomado"),
-    )
+    llm = ScriptLLM(elegir("pedir_informacion", programa="DEIT"))
     agente, store, _ = armar(llm, repo)
 
     r1 = await agente.responder(mensaje("quiero costos de DEIT"))
@@ -277,6 +287,7 @@ async def test_pedir_informacion_con_sigla_ambigua_entre_diploma_y_diplomado_pre
     r2 = await agente.responder(mensaje(r1.opciones[1].texto_al_elegir))
     assert "Para enviarle más información de «Diplomado en Educación, Innovación y Tecnologías»" in r2.texto
     assert (await store.load("consola:u1")).estado.foco.id == 102
+    assert llm.cantidad == 1
 
 
 async def test_sigla_historica_o_ausente_en_catalogo_no_genera_programa_ficticio():

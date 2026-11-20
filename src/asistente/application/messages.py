@@ -8,6 +8,7 @@ class IncomingMessage:
     """Mensaje normalizado: lo único que el agente conoce de quien escribe.
 
     `conversation_id` es una clave opaca: la arma el adaptador y el núcleo no la interpreta.
+    Si hay `origen` pero no `foco`, llegó una referencia externa cuyo programa no se pudo identificar.
     """
 
     conversation_id: str

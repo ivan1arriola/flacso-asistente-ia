@@ -228,10 +228,9 @@ class ProcesoInformacionFlow:
             sal = (vistas.ficha_no_publicada(self._contacto) if resolucion.estado == "unico"
                    else vistas.salida_de_resolucion(resolucion, consulta, self._contacto))
             # Estas opciones eligen el programa del pedido en curso.
-            opciones = (
-                tuple(replace(o, plantilla="pedir_informacion") for o in sal.opciones)
-                if resolucion.aproximadas
-                else tuple(replace(o, plantilla="", parametros={}) for o in sal.opciones)
+            opciones = tuple(
+                replace(o, plantilla="pedir_informacion") if o.plantilla == "ficha_programa" else o
+                for o in sal.opciones
             )
             return self._salida(pendiente, sal.texto, opciones, redactar, sal.eventos)
         if foco is not None:

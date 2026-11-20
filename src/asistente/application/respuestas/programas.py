@@ -9,6 +9,7 @@ from asistente.application.respuestas import vistas
 from asistente.application.respuestas.base import Contexto, Plantilla, Salida
 from asistente.application.respuestas.parametros import Tipo, a_tipo
 from asistente.application.use_cases.programas import (
+    PALABRAS_DE_CATALOGO,
     BuscarConvocatorias,
     BuscarProgramas,
     ObtenerPrograma,
@@ -17,11 +18,6 @@ from asistente.application.use_cases.programas import (
 from asistente.domain.busqueda import palabras_clave
 from asistente.domain.conversacion import BusquedaRealizada, ProgramaConsultado
 from asistente.domain.programas import Categoria, ResumenPrograma
-
-_PALABRAS_DE_CATALOGO = palabras_clave(
-    "posgrados cursos programas propuestas ofertas académicas académicos disponibles "
-    "ver mostrar listar conocer catálogo lista"
-)
 
 
 def _conteo(programas: list[ResumenPrograma]) -> dict[str, int]:
@@ -48,14 +44,14 @@ class PlantillaBuscarProgramas(Plantilla):
             default='cualquiera', description='Modalidad pedida; no es un tema de búsqueda.'
         )
 
-    def __init__(self, buscar: BuscarProgramas, ficha: "PlantillaFichaPrograma", correo: str) -> None:
+    def __init__(self, buscar: BuscarProgramas, correo: str) -> None:
         self._buscar = buscar
-        self._ficha = ficha
         self._correo = correo
 
     async def ejecutar(self, params: Params, ctx: Contexto) -> Salida:
-        consulta = params.consulta if palabras_clave(params.consulta) - _PALABRAS_DE_CATALOGO else ""
-        resultado = await self._buscar.coincidencias(consulta, tipo=a_tipo(params.tipo))
+        consulta = params.consulta if palabras_clave(params.consulta) - PALABRAS_DE_CATALOGO else ""
+        tipo = a_tipo(params.tipo)
+        resultado = await self._buscar.coincidencias(consulta, tipo=tipo)
         encontrados = list(resultado.programas)
         parciales = resultado.parciales
         if params.modalidad != 'cualquiera':
@@ -69,10 +65,8 @@ class PlantillaBuscarProgramas(Plantilla):
                 modalidad=None if params.modalidad == "cualquiera" else params.modalidad,
             )
         if resultado.aproximadas:
-            if len(encontrados) == 1:
-                elegido = encontrados[0]
-                return await self._ficha.por_id(elegido.categoria, elegido.id, "general")
-            return vistas.aclarar_programa(tuple(encontrados))
+            otro_tipo = tipo is not None and any(p.tipo != tipo for p in encontrados)
+            return vistas.aclarar_programa(tuple(encontrados), otro_tipo=otro_tipo)
         conteo = _conteo(encontrados)
         if params.tipo == "cualquiera" and len(conteo) > 1:
             return vistas.preguntar_tipo(

@@ -127,11 +127,12 @@ class Agent:
         async with self._locks.acquire(message.session_key):
             sesion = await self._store.load(message.session_key)
             text = message.text.strip()[: self._limits.max_user_text_chars]
-            elegida = resolver_opcion(text, sesion.opciones)
-            if elegida is None or not elegida.plantilla:
+            elegida = None
+            if message.foco is None and not message.origen:
+                elegida = resolver_opcion(text, sesion.opciones)
+            if elegida is not None and not elegida.plantilla:
                 # Los menús persistidos por versiones anteriores pueden no tener plantilla.
-                valor = elegida.texto_al_elegir if elegida is not None else text
-                elegida = resolver_opcion_por_texto(valor, vistas.MENU_INICIAL) or elegida
+                elegida = resolver_opcion_por_texto(elegida.texto_al_elegir, vistas.MENU_INICIAL) or elegida
             texto_efectivo = elegida.texto_al_elegir if elegida is not None else text
             pedido_activo = sesion.estado.informacion is not None
 
@@ -148,8 +149,6 @@ class Agent:
                     await preparar(respuesta, None)
                 return respuesta
             else:
-                if elegida is not None:
-                    message = replace(message, foco=None, origen="")
                 try:
                     respuesta = await self._turno(sesion, message, texto_efectivo, elegida)
                 except Exception:
@@ -222,8 +221,12 @@ class Agent:
                 )
 
         estado = sesion.estado
+        con_referencia = message.foco is not None or bool(message.origen)
+        referencia_sin_resolver = message.foco is None and bool(message.origen)
         if message.foco is not None:
             estado = transicion(estado, ProgramaConsultado(message.foco))
+        elif referencia_sin_resolver:
+            estado = replace(estado, foco=None)
         ctx = Contexto(
             estado=estado,
             conversacion_id=message.conversation_id,
@@ -237,11 +240,12 @@ class Agent:
             if opcion is not None and self._catalogo.contiene(opcion.plantilla)
             else None
         )
-        if opcion is None and es_referencia_opcion(text):
-            return self._cerrar(sesion, text, Salida(
-                vistas.TEXTO_VOLVER_AL_MENU, vistas.MENU_INICIAL, redactar=estado.informacion is not None,
-            ))
-        if directa is None and sesion.estado.informacion is not None:
+        if (
+            estado.informacion is None and not con_referencia
+            and not sesion.opciones and es_referencia_opcion(text)
+        ):
+            return self._cerrar(sesion, text, Salida(vistas.TEXTO_VOLVER_AL_MENU, vistas.MENU_INICIAL))
+        if directa is None and estado.informacion is not None and not con_referencia:
             if not self._limitador.admitir_llamada_ia():
                 return Respuesta(vistas.texto_limite_frecuencia(True), sesion.opciones)
             salida = await self._informacion.continuar(ctx, text)
@@ -261,9 +265,10 @@ class Agent:
                     vistas.texto_limite_frecuencia(sesion.estado.informacion is not None),
                     sesion.opciones,
                 )
-            historial = [*sesion.history, Message(role="user", text=text)]
+            historial = [] if referencia_sin_resolver else list(sesion.history)
             if message.origen:
-                historial.insert(-1, Message(role="user", text=message.origen))
+                historial.append(Message(role="user", text=message.origen))
+            historial.append(Message(role="user", text=text))
             elegida = await self._selector.elegir(historial, ctx.estado, ctx.hoy)
             nombre, args = elegida or ("no_entendi", {})
             if pedido_expirado and nombre == "no_entendi":

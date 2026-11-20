@@ -159,7 +159,7 @@ def ensamblar_catalogo(
     catalogo = Catalogo(
         [
             PlantillaSaludo(),
-            PlantillaBuscarProgramas(buscar, ficha, correo),
+            PlantillaBuscarProgramas(buscar, correo),
             PlantillaProximasConvocatorias(BuscarConvocatorias(programas, hoy)),
             ficha,
             PlantillaElegirPrograma(resolver),

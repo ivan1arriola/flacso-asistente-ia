@@ -5,6 +5,7 @@ import json
 
 import pytest
 from helpers import (
+    CORREO,
     DATOS,
     RegistroFalso,
     RepoProgramas,
@@ -120,11 +121,7 @@ async def test_el_recorrido_de_cambio_climatico_pregunta_el_tipo_luego_elige_y_p
         ],
         seminarios=[seminario(12, "Cambio Climático y Género")],
     )
-    llm = ScriptLLM(
-        elegir("pedir_informacion", programa="cambio climatico"),
-        interpretar("continuar", tipo="seminario"),  # tocó «Seminarios»
-        interpretar("continuar", programa="Quiero ver la información de «Cambio Climático y Género»"),
-    )
+    llm = ScriptLLM(elegir("pedir_informacion", programa="cambio climatico"))
     agente, store, _ = armar(llm, repo)
 
     r1 = await agente.responder(mensaje("precio de lo de cambio climático"))
@@ -140,7 +137,24 @@ async def test_el_recorrido_de_cambio_climatico_pregunta_el_tipo_luego_elige_y_p
     r3 = await agente.responder(mensaje(r2.opciones[1].texto_al_elegir))
     assert r3.texto.startswith("Para enviarle más información de «Cambio Climático y Género» por correo")
     assert (await _proceso(store)).etapa is EtapaInformacion.RECOPILANDO
-    assert llm.cantidad == 3  # elegir + dos interpretaciones: ninguna redacta
+    assert llm.cantidad == 1
+
+
+@pytest.mark.parametrize("sugerencia", [False, True])
+async def test_opciones_de_una_busqueda_sin_coincidencia_en_el_pedido(sugerencia):
+    nombre = "Diploma en IA Educativa"
+    repo = RepoProgramas([resumen(17, nombre, "diploma")], [oferta(17, nombre, "diploma")])
+    llm = ScriptLLM(elegir("pedir_informacion", programa="IA y salud"))
+    agente, store, _ = armar(llm, repo, correo=CORREO)
+    opciones = (await agente.responder(mensaje("precio de IA y salud"))).opciones
+    assert [o.titulo for o in opciones] == [nombre, "Escribir a Inscripciones"]
+    if sugerencia:
+        assert nombre in await agente.reply(mensaje("1"))
+        assert (await _proceso(store)).programa.id == 17
+    else:
+        assert CORREO in await agente.reply(mensaje(opciones[1].texto_al_elegir))
+        assert (await _proceso(store)).etapa is EtapaInformacion.ELIGIENDO_PROGRAMA
+    assert llm.cantidad == 1
 
 
 # --- Recopilar y confirmar ----------------------------------------------------------------------------
@@ -212,6 +226,21 @@ async def test_confirmar_antes_de_tener_los_datos_no_registra():
     await agente.responder(mensaje("sí, dale"))
     assert not registro.consultas
     assert (await _proceso(store)).etapa is EtapaInformacion.RECOPILANDO
+
+
+@pytest.mark.parametrize("entrada,solo_nivel", [("5", True), ("+59899123456", False), ("12345678", False)])
+async def test_un_numero_sin_opcion_en_el_pedido_se_interpreta_en_el_flujo(entrada, solo_nivel):
+    datos = {k: v for k, v in DATOS.items() if k != "nivel_academico"} if solo_nivel else {}
+    llm = ScriptLLM(elegir("pedir_informacion", **datos), interpretar("continuar"))
+    agente, store, registro = armar(llm)
+    await con_foco(store, FOCO)
+    inicial = await agente.responder(mensaje("precio"))
+    respuesta = await agente.responder(mensaje(entrada))
+    assert respuesta.opciones == inicial.opciones
+    assert llm.llamadas[-1][0] == "interpretar"
+    assert (await _proceso(store)).programa == FOCO
+    assert entrada not in (await sesion_de(store)).history[-2].text
+    assert not registro.consultas
 
 
 async def test_si_no_acepta_el_resumen_pregunta_que_dato_corregir():

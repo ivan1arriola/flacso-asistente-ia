@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from helpers import RepoProgramas, ScriptLLM, armar, elegir, mensaje, oferta, resumen, sesion_de
+from helpers import CORREO, RepoProgramas, ScriptLLM, armar, elegir, mensaje, oferta, resumen, sesion_de
 
 from asistente.application.formato import enmascarar_datos_personales
 from asistente.application.ports import Sesion
@@ -119,6 +119,19 @@ async def test_las_opciones_valen_solo_para_el_mensaje_siguiente(entrada):
     respuesta = await agente.responder(mensaje(entrada))
     assert respuesta.opciones == vistas.MENU_INICIAL
     assert llm.cantidad == 2
+
+
+@pytest.mark.parametrize("entrada,opciones", [
+    ("2027", ()), ("+59899123456", ()), ("12345678", ()), ("2", (vistas.PEDIR_INFORMACION,)),
+    ("Pedir información", ()),
+])
+async def test_el_selector_recibe_el_texto_cuando_no_hay_una_opcion_aplicable(entrada, opciones):
+    llm = ScriptLLM(elegir("contacto", institucional=True))
+    agente, store, _ = armar(llm, correo=CORREO)
+    await store.save(mensaje(entrada).session_key, Sesion(opciones=opciones))
+    respuesta = await agente.responder(mensaje(entrada))
+    assert CORREO in respuesta.texto
+    assert llm.cantidad == 1
 
 
 async def test_dentro_de_la_confirmacion_el_1_es_si_enviar():

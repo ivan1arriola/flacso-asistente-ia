@@ -300,11 +300,12 @@ async def test_ficha_con_empate_aproximado_ofrece_hasta_tres_programas():
     assert [o.titulo for o in r.opciones] == [f"Diploma en Políticas Educativas {i}" for i in range(1, 4)]
 
 
-async def test_busqueda_con_ganador_aproximado_muestra_la_ficha(catalogo_auditoria):
+async def test_busqueda_con_ganador_aproximado_avisa_del_otro_tipo_y_pide_confirmacion(catalogo_auditoria):
     r, _ = await _responder(elegir(
         "buscar_programas", consulta="derecho de las infancias", tipo="diplomado",
     ), catalogo_auditoria)
-    assert r.texto.startswith("Diploma en Infancias, Derechos y Políticas públicas\nDiploma\n")
+    assert r.texto == "La búsqueda encontró propuestas de otro tipo. ¿Se refiere a alguna de estas propuestas?"
+    assert [o.titulo for o in r.opciones] == ["Diploma en Infancias, Derechos y Políticas públicas"]
 
 
 async def test_sin_coincidencias_fuertes_ofrece_hasta_tres_parciales_e_inscripciones():

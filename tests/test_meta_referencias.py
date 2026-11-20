@@ -16,6 +16,7 @@ from asistente.application.respuesta import Opcion
 from asistente.application.respuestas import vistas
 from asistente.config import Settings
 from asistente.domain.comentarios import Disparador
+from asistente.domain.consulta_informacion import EtapaInformacion
 from asistente.domain.conversacion import EstadoConversacion
 from asistente.domain.programas import Categoria, Foco
 from asistente.infrastructure.meta.eventos import normalizar_eventos
@@ -197,6 +198,54 @@ async def test_precio_con_referencia_inicia_pedido_por_correo(construir_runtime,
     assert turns[-1].text.startswith(texto + '\n')
 
 
+@pytest.mark.parametrize('menu_previo', [False, True])
+async def test_pedir_informacion_en_historia_conserva_el_foco_y_el_origen(construir_runtime, menu_previo):
+    payload = cargar('instagram_respuesta_historia')
+    entrada = payload['entry'][0]['messaging'][0]
+    entrada['message']['text'] = 'Pedir información'
+    llm = ScriptLLM(elegir('pedir_informacion'))
+    _, runtime, cliente = construir_runtime(llm, entrada)
+    historia_id = entrada['message']['reply_to']['story']['id']
+    await runtime.disparadores.guardar(Disparador('historia', (), 'ficha_programa', {'programa': SALUD}, historia_id))
+    [evento] = normalizar_eventos(payload, runtime.cuentas['instagram'])
+    await runtime.aplicacion.sesiones.save(evento.conversation_id, Sesion(
+        estado=EstadoConversacion(foco=Foco(Categoria.OFERTA, 1, MAESTRIA)),
+        opciones=vistas.MENU_INICIAL if menu_previo else (),
+    ))
+    await runtime.store.guardar_eventos([evento])
+    assert await runtime.consumidor.paso()
+    assert await runtime.consumidor.paso()
+    assert any(SALUD in m.texto and 'necesitamos estos datos' in m.texto for _, m in cliente.enviados)
+    [(_, _, turns)] = llm.llamadas
+    assert turns[-2].text == f'(respondió a la historia de «{SALUD}»)'
+    assert f'Programa en foco: «{SALUD}»' in turns[-1].text
+
+
+async def test_precio_de_historia_sin_resolver_pide_programa_y_descarta_el_foco_anterior(construir_runtime):
+    payload = cargar('instagram_respuesta_historia')
+    entrada = payload['entry'][0]['messaging'][0]
+    entrada['message']['text'] = 'precios'
+    llm = ScriptLLM(elegir('pedir_informacion'))
+    _, runtime, cliente = construir_runtime(llm, entrada)
+    [evento] = normalizar_eventos(payload, runtime.cuentas['instagram'])
+    sesiones = runtime.aplicacion.sesiones
+    await sesiones.save(evento.conversation_id, Sesion(
+        estado=EstadoConversacion(foco=Foco(Categoria.OFERTA, 1, MAESTRIA)),
+        history=[Message(role='user', text=MAESTRIA), Message(role='assistant', text=MAESTRIA)],
+    ))
+    await runtime.store.guardar_eventos([evento])
+    assert await runtime.consumidor.paso()
+    assert await runtime.consumidor.paso()
+    assert any('¿De qué programa desea recibir más información' in m.texto for _, m in cliente.enviados)
+    estado = (await sesiones.load(evento.conversation_id)).estado
+    assert estado.foco is None
+    assert estado.informacion.etapa is EtapaInformacion.ELIGIENDO_PROGRAMA
+    assert estado.informacion.programa is None
+    [(_, _, turns)] = llm.llamadas
+    assert turns[-2].text == '(respondió a la historia)'
+    assert all(MAESTRIA not in turno.text for turno in turns)
+
+
 @pytest.mark.parametrize('abierta', [True, False])
 async def test_pedido_desde_historia_muestra_carta_solo_con_inscripcion_abierta(construir_runtime, abierta):
     payload = cargar('instagram_respuesta_historia')
@@ -298,8 +347,8 @@ async def test_referencia_preserva_la_opcion_previa_hasta_preparar_outbox(
         assert not await runtime.consumidor.paso()
         assert not cliente.enviados
     else:
-        assert turns[-1].text.startswith(CONSERVACION + '\n')
-        assert f'Programa en foco: «{SALUD}»' in turns[-1].text
+        assert turns[-1].text.startswith('2\n')
+        assert f'Programa en foco: «{MAESTRIA}»' in turns[-1].text
         assert await runtime.store.estado(evento.key) == 'prepared'
         assert (await sesiones.load(evento.conversation_id)).history[-1].role == 'assistant'
 

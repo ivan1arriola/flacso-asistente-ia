@@ -50,6 +50,27 @@ async def test_la_misma_eleccion_da_siempre_el_mismo_texto():
     assert respuestas[0] == respuestas[1]
 
 
+@pytest.mark.parametrize("consulta,tipo,otro_tipo", [
+    ("infancias", "diplomado", True),
+    ("infancias y psicología clínica", "diploma", False),
+])
+async def test_buscar_programas_pide_confirmar_aunque_haya_una_sola_coincidencia_aproximada(
+    consulta, tipo, otro_tipo,
+):
+    nombre = "Diploma en Infancias"
+    repo = RepoProgramas([resumen(2, nombre, "diploma")], [oferta(2, nombre, "diploma")])
+    llm = ScriptLLM(elegir("buscar_programas", consulta=consulta, tipo=tipo))
+    agente, store, _ = armar(llm, repo)
+    respuesta = await agente.responder(mensaje(consulta))
+    assert "¿Se refiere a alguna de estas propuestas?" in respuesta.texto
+    assert ("otro tipo" in respuesta.texto) is otro_tipo
+    assert [o.titulo for o in respuesta.opciones] == [nombre]
+    assert (await sesion_de(store)).estado.foco is None
+    assert nombre in await agente.reply(mensaje("1"))
+    assert (await sesion_de(store)).estado.foco.id == 2
+    assert llm.cantidad == 1
+
+
 async def test_un_saludo_no_consulta_a_la_ia_y_el_menu_es_solo_del_primer_contacto():
     llm = ScriptLLM()
     agente, _, _ = armar(llm)

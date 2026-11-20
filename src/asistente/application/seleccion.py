@@ -19,6 +19,7 @@ _ORDINALES = {
     "ocho": 8, "nueve": 9, "diez": 10,
 }
 _ULTIMA = {"ultima", "ultimo"}
+_NUMEROS = {str(n): n for n in range(1, 11)}
 _RELLENO = {"la", "el", "las", "los", "opcion", "numero", "n", "quiero", "elijo", "me", "interesa", "por", "favor", "esa", "ese"}
 
 
@@ -36,7 +37,7 @@ def _referencia(texto: str) -> str:
 
 def es_referencia_opcion(texto: str) -> bool:
     palabra = _referencia(texto)
-    return palabra.isdigit() or palabra in _ORDINALES or palabra in _ULTIMA
+    return palabra in _NUMEROS or palabra in _ORDINALES
 
 
 def resolver_opcion_por_texto(texto: str, opciones: tuple[Opcion, ...]) -> Opcion | None:
@@ -61,7 +62,7 @@ def resolver_opcion(texto: str, opciones: tuple[Opcion, ...]) -> Opcion | None:
     palabra = _referencia(texto)
     if palabra in _ULTIMA:
         return elegibles[-1]
-    posicion = int(palabra) if palabra.isdigit() else _ORDINALES.get(palabra)
+    posicion = _NUMEROS.get(palabra) or _ORDINALES.get(palabra)
     if posicion is None or not 1 <= posicion <= len(elegibles):
         return None
     return elegibles[posicion - 1]

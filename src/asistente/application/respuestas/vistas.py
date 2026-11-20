@@ -179,8 +179,9 @@ def sin_coincidencias(
     )
 
 
-def aclarar_programa(programas: tuple[ResumenPrograma, ...]) -> Salida:
-    return lista_de_programas(programas[:3], "¿Se refiere a alguna de estas propuestas?")
+def aclarar_programa(programas: tuple[ResumenPrograma, ...], *, otro_tipo: bool = False) -> Salida:
+    aviso = "La búsqueda encontró propuestas de otro tipo. " if otro_tipo else ""
+    return lista_de_programas(programas[:3], f"{aviso}¿Se refiere a alguna de estas propuestas?")
 
 
 def salida_de_resolucion(res: Resolucion, consulta: str, correo: str, *, aspecto: str = "general") -> Salida:
