@@ -6,7 +6,7 @@ rápidas, botones, carrusel, texto) lo decide la estrategia de cada canal, en
 un camino aparte para los botones.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 def recortar(texto: str, limite: int) -> str:
@@ -27,6 +27,8 @@ class Opcion:
     url: str = ""  # si hay URL es un botón de enlace: no envía nada al asistente
     detalle: str = ""  # subtítulo; si alguna opción lo tiene, se prefiere una lista
     corto: str = ""  # nombre para botones chicos; vacío = el título recortado
+    plantilla: str = ""
+    parametros: dict[str, str | bool] = field(default_factory=dict, hash=False)
 
     @property
     def es_enlace(self) -> bool:

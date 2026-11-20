@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 from asistente.application.proceso_informacion import ProcesoInformacionFlow
 from asistente.application.respuestas.base import Contexto, Plantilla, Salida
-from asistente.application.respuestas.parametros import AYUDA_PROGRAMA, AYUDA_TIPO, Tipo
+from asistente.application.respuestas.parametros import Tipo
 from asistente.domain.consulta_informacion import NIVELES
 
 
@@ -20,8 +20,8 @@ class PlantillaPedirInformacion(Plantilla):
     )
 
     class Params(BaseModel):
-        programa: str = Field(default="", description=AYUDA_PROGRAMA)
-        tipo: Tipo = Field(default="cualquiera", description=AYUDA_TIPO)
+        programa: str = ""
+        tipo: Tipo = "cualquiera"
         # Solo si la persona ya los escribió en ESTE mensaje; vacío si no.
         nombre: str = Field(default="", description="Nombre, si ya lo dijo en este mensaje.")
         apellido: str = Field(default="", description="Apellido, si ya lo dijo en este mensaje.")

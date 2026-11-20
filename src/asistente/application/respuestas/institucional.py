@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 from asistente.application.respuesta import Opcion
 from asistente.application.respuestas import vistas
 from asistente.application.respuestas.base import Contexto, Plantilla, Salida
-from asistente.application.respuestas.parametros import AYUDA_PROGRAMA, AYUDA_TIPO, Tipo, a_tipo
+from asistente.application.respuestas.parametros import Tipo, a_tipo
 from asistente.application.respuestas.programas import Aspecto, PlantillaFichaPrograma
 from asistente.application.use_cases.contacto import ObtenerContacto
 from asistente.application.use_cases.eventos import ListarEventos
@@ -43,7 +43,11 @@ class PlantillaEventos(Plantilla):
             if e.url:
                 lineas.append(f"  {e.url}")
             bloques.append("\n".join(lineas))
-        return Salida("Próximos eventos:\n\n" + "\n\n".join(bloques))
+        tema = f" sobre «{vistas.recortar(params.consulta, 100)}»" if params.consulta else ""
+        return Salida(
+            "Próximos eventos:\n\n" + "\n\n".join(bloques),
+            resumen_historial=f"(lista de {len(eventos)} eventos{tema})",
+        )
 
 
 class PlantillaPreguntasFrecuentes(Plantilla):
@@ -84,9 +88,16 @@ class PlantillaPreguntasFrecuentes(Plantilla):
             return await self._ficha.por_id(foco.categoria, foco.id, aspecto)
         mejor, otras = encontradas[0], encontradas[1:]
         opciones = tuple(
-            Opcion(p.pregunta, p.pregunta, detalle="Pregunta frecuente") for p in otras
+            Opcion(
+                p.pregunta, p.pregunta, detalle="Pregunta frecuente",
+                plantilla=self.name, parametros={"consulta": p.pregunta},
+            )
+            for p in otras
         )
-        return Salida(f"{mejor.pregunta}\n\n{mejor.respuesta}", opciones)
+        return Salida(
+            f"{mejor.pregunta}\n\n{mejor.respuesta}", opciones,
+            resumen_historial=f"(pregunta frecuente: {vistas.recortar(mejor.pregunta, 110)})",
+        )
 
 
 class PlantillaConvenios(Plantilla):
@@ -128,13 +139,17 @@ class PlantillaConvenios(Plantilla):
                 if c.url:
                     lineas.append(f"  {c.url}")
                 bloques.append("\n".join(lineas))
-            return Salida("Existe convenio con:\n\n" + "\n\n".join(bloques) + f"\n\n{cierre}")
+            return Salida(
+                "Existe convenio con:\n\n" + "\n\n".join(bloques) + f"\n\n{cierre}",
+                resumen_historial=f"(convenio con «{vistas.recortar(buscada, 100)}»)",
+            )
 
         nombres = "\n".join(f"- {c.nombre}" for c in convenios[:10])
         resto = f"\n… y {len(convenios) - 10} más." if len(convenios) > 10 else ""
         return Salida(
             f"Contamos con convenios con {len(convenios)} instituciones. Algunas de ellas:\n\n"
-            f"{nombres}{resto}\n\nIndíquenos la institución para ver su convenio. {cierre}"
+            f"{nombres}{resto}\n\nIndíquenos la institución para ver su convenio. {cierre}",
+            resumen_historial=f"(lista de convenios con {len(convenios)} instituciones)",
         )
 
 
@@ -146,8 +161,8 @@ class PlantillaContacto(Plantilla):
     )
 
     class Params(BaseModel):
-        programa: str = Field(default="", description=AYUDA_PROGRAMA)
-        tipo: Tipo = Field(default="cualquiera", description=AYUDA_TIPO)
+        programa: str = ""
+        tipo: Tipo = "cualquiera"
         institucional: bool = Field(default=False, description="Verdadero si pide el correo general de Inscripciones.")
 
     def __init__(self, resolver: ResolverPrograma, contacto: ObtenerContacto) -> None:

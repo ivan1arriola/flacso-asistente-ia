@@ -227,7 +227,9 @@ class ProcesoInformacionFlow:
             )
             sal = (vistas.ficha_no_publicada(self._contacto) if resolucion.estado == "unico"
                    else vistas.salida_de_resolucion(resolucion, consulta, self._contacto))
-            return self._salida(pendiente, sal.texto, sal.opciones, redactar, sal.eventos)
+            # Estas opciones eligen el programa del pedido en curso.
+            opciones = tuple(replace(o, plantilla="", parametros={}) for o in sal.opciones)
+            return self._salida(pendiente, sal.texto, opciones, redactar, sal.eventos)
         if foco is not None:
             return self._fijar(foco, datos, id_proceso, registro_incierto)
         pendiente = ProcesoInformacion(EtapaInformacion.ELIGIENDO_PROGRAMA, datos, **propio)

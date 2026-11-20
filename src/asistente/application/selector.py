@@ -27,8 +27,7 @@ def _contexto(estado: EstadoConversacion, hoy: date) -> str:
     lineas = [f"Hoy es {hoy.isoformat()}."]
     if estado.foco:
         lineas.append(
-            f"Programa en foco: «{estado.foco.nombre}» ({estado.foco.categoria.value}). "
-            "«Ese programa», «ese seminario» o «ese diploma» se refieren a este."
+            f"Programa en foco: «{estado.foco.nombre}» ({estado.foco.categoria.value})."
         )
     return "\n".join(lineas)
 
@@ -45,9 +44,16 @@ class Selector:
 
         Puede lanzar si el proveedor falla; el agente lo traduce a la respuesta alternativa.
         """
+        turnos = _solo_texto(history)
+        if not turnos or turnos[-1].role != "user":
+            return None
+        turnos[-1] = Message(
+            role="user",
+            text=f"{turnos[-1].text}\n\nContexto de la conversación:\n{_contexto(estado, hoy)}",
+        )
         reply = await self._llm.generate(
-            _solo_texto(history),
-            f"{SELECTOR_PROMPT}\n{_contexto(estado, hoy)}",
+            turnos,
+            SELECTOR_PROMPT,
             self._catalogo.specs(),
             obligar_herramienta=True,
         )

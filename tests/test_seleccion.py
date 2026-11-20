@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from helpers import RepoProgramas, ScriptLLM, armar, elegir, mensaje, resumen, sesion_de
+from helpers import RepoProgramas, ScriptLLM, armar, elegir, mensaje, oferta, resumen, sesion_de
 
 from asistente.application.formato import enmascarar_datos_personales
 from asistente.application.ports import Sesion
@@ -45,17 +45,38 @@ def test_sin_opciones_no_hay_nada_que_elegir():
     assert resolver_opcion("1", (Opcion("Ver", url="https://x.org"),)) is None
 
 
-async def test_la_segunda_se_resuelve_con_la_lista_mostrada_antes():
-    repo = RepoProgramas([resumen(10, "Diploma en Género", "diploma"), resumen(11, "Diploma en Infancias", "diploma")])
+@pytest.mark.parametrize("entrada", ["2", "la segunda", "Quiero ver la información de «Diploma en Infancias»"])
+async def test_la_segunda_se_resuelve_sin_llamar_al_llm(entrada):
+    repo = RepoProgramas(
+        [resumen(10, "Diploma en Género", "diploma"), resumen(11, "Diploma en Infancias", "diploma")],
+        ofertas=[oferta(11, "Diploma en Infancias", "diploma")],
+    )
     llm = ScriptLLM(
         elegir("buscar_programas", consulta="diploma"),
         elegir("ficha_programa", programa="Diploma en Infancias"),
     )
     agente, store, _ = armar(llm, repo)
     await agente.responder(mensaje("qué diplomas hay"))
-    await agente.responder(mensaje("la segunda"))
-    # El selector recibe lo mismo que si hubiera tocado la segunda opción.
-    assert llm.llamadas[1][2][-1].text == "Quiero ver la información de «Diploma en Infancias»"
+    cantidad = llm.cantidad
+    respuesta = await agente.responder(mensaje(entrada))
+    assert "Diploma en Infancias" in respuesta.texto
+    assert llm.cantidad - cantidad == 0
+
+
+async def test_elegir_tipo_conserva_el_tema_de_la_busqueda_sin_llamar_al_llm():
+    repo = RepoProgramas([
+        resumen(1, "Diploma en Género", "diploma"),
+        resumen(2, "Maestría en Género", "maestria"),
+        resumen(3, "Diploma en Infancias", "diploma"),
+    ])
+    llm = ScriptLLM(elegir("buscar_programas", consulta="género"), elegir("buscar_programas", tipo="diploma"))
+    agente, store, _ = armar(llm, repo)
+    await agente.responder(mensaje("qué hay sobre género"))
+    sesion = await sesion_de(store)
+    await store.save(mensaje("").session_key, desde_dict(json.loads(json.dumps(a_dict(sesion)))))
+    respuesta = await agente.responder(mensaje("Me interesan los diplomas"))
+    assert [o.titulo for o in respuesta.opciones] == ["Diploma en Género"]
+    assert llm.cantidad == 1
 
 
 async def test_las_opciones_valen_solo_para_el_mensaje_siguiente():
@@ -67,7 +88,7 @@ async def test_las_opciones_valen_solo_para_el_mensaje_siguiente():
     await agente.responder(mensaje("qué diplomas hay"))
     await agente.responder(mensaje("quiero un correo"))  # una respuesta sin opciones: las anteriores caducan
     await agente.responder(mensaje("2"))
-    assert llm.llamadas[2][2][-1].text == "2"  # ya no es una elección: va tal cual al selector
+    assert llm.llamadas[2][2][-1].text.splitlines()[0] == "2"  # ya no es una elección
 
 
 async def test_dentro_de_la_confirmacion_el_1_es_si_enviar():

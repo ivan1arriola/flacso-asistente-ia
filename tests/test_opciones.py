@@ -48,7 +48,7 @@ async def test_la_opcion_de_una_lista_vuelve_al_agente_como_un_mensaje_mas():
     segunda = lista.opciones[1].texto_al_elegir  # lo que «dice» quien toca la segunda
     assert segunda == "Quiero ver la información de «Diploma en Infancias»"
     await agente.responder(mensaje(segunda))
-    assert llm.llamadas[1][2][-1].text == segunda  # el selector la recibe como un mensaje de texto
+    assert llm.cantidad == 1  # solo se llamó al selector para la lista inicial
 
 
 # --- La consola dibuja los mensajes de la estrategia ---------------------------------------------------

@@ -145,16 +145,16 @@ async def test_referencias_desde_webhook_hasta_respuesta(construir_runtime, caso
         assert any(titulo in texto for texto in textos)
     if caso == 'historia_modalidad':
         assert any('Modalidad: Virtual' in texto for texto in textos)
-        [(_, prompt, turns)] = llm.llamadas
-        assert f'Programa en foco: «{titulo}»' in prompt
-        assert [turn.text for turn in turns][-2:] == [
-            f'(respondió a la historia de «{titulo}»)', mensaje['text'],
-        ]
+        [(_, _, turns)] = llm.llamadas
+        assert f'Programa en foco: «{titulo}»' in turns[-1].text
+        assert turns[-2].text == f'(respondió a la historia de «{titulo}»)'
+        assert turns[-1].text.startswith(mensaje['text'] + '\n')
     elif caso in ('anuncio', 'solo_titulo'):
-        [(_, prompt, turns)] = llm.llamadas
+        [(_, _, turns)] = llm.llamadas
         origen = f'llegó desde el anuncio «{titulo}»' if caso == 'anuncio' else f'compartió la publicación de «{titulo}»'
-        assert [turn.text for turn in turns][-2:] == [f'({origen})', mensaje['text']]
-        assert ('Programa en foco:' in prompt) == (caso == 'anuncio')
+        assert turns[-2].text == f'({origen})'
+        assert turns[-1].text.startswith(mensaje['text'] + '\n')
+        assert ('Programa en foco:' in turns[-1].text) == (caso == 'anuncio')
     else:
         assert llm.cantidad == 0
 
@@ -187,9 +187,9 @@ async def test_precio_con_referencia_inicia_pedido_por_correo(construir_runtime,
     assert await runtime.consumidor.paso()
     assert await runtime.consumidor.paso()
     assert any(SALUD in m.texto and 'nombre' in m.texto.lower() for _, m in cliente.enviados)
-    [(_, prompt, turns)] = llm.llamadas
-    assert f'Programa en foco: «{SALUD}»' in prompt
-    assert turns[-1].text == texto
+    [(_, _, turns)] = llm.llamadas
+    assert f'Programa en foco: «{SALUD}»' in turns[-1].text
+    assert turns[-1].text.startswith(texto + '\n')
 
 
 @pytest.mark.parametrize('referral_primero', [True, False])
@@ -256,16 +256,16 @@ async def test_referencia_preserva_la_opcion_previa_hasta_preparar_outbox(
         monkeypatch.setattr(runtime.store, 'preparar', fallar)
     await runtime.store.guardar_eventos(eventos)
     assert await runtime.consumidor.paso()
-    [(_, prompt, turns)] = llm.llamadas
+    [(_, _, turns)] = llm.llamadas
     if falla_outbox:
-        assert f'Programa en foco: «{MAESTRIA}»' in prompt
+        assert f'Programa en foco: «{MAESTRIA}»' in turns[-1].text
         assert await runtime.store.estado(evento.key) == 'review'
         assert await sesiones.load(evento.conversation_id) == anterior
         assert not await runtime.store.partes(evento.key)
         assert not cliente.enviados
     else:
-        assert turns[-1].text == CONSERVACION
-        assert f'Programa en foco: «{SALUD}»' in prompt
+        assert turns[-1].text.startswith(CONSERVACION + '\n')
+        assert f'Programa en foco: «{SALUD}»' in turns[-1].text
         assert await runtime.store.estado(evento.key) == 'prepared'
 
 

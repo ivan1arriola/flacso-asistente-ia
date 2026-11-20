@@ -34,6 +34,9 @@ def resolver_opcion(texto: str, opciones: tuple[Opcion, ...]) -> Opcion | None:
     elegibles = [o for o in opciones if not o.es_enlace]
     if not elegibles:
         return None
+    coincidencias = [o for o in elegibles if o.texto_al_elegir == texto]
+    if len(coincidencias) == 1:
+        return coincidencias[0]
     restantes = [p for p in _palabras(texto) if p not in _RELLENO]
     if len(restantes) != 1:  # «2 maestrías» no es una elección: es otra consulta
         return None

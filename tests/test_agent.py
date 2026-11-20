@@ -1,6 +1,7 @@
 """El agente: elegir una respuesta del catálogo, ejecutarla y guardar el turno. Sin red."""
 
 import asyncio
+from dataclasses import replace
 
 import pytest
 from helpers import (
@@ -8,6 +9,7 @@ from helpers import (
     armar,
     elegir,
     mensaje,
+    oferta,
     resumen,
     ScriptLLM,
     sesion_de,
@@ -105,15 +107,35 @@ async def test_se_guarda_el_turno_en_texto_plano_y_las_opciones_no_van_al_histor
     assert historial == [("user", "qué diplomas tienen?"), ("assistant", r.texto)]
 
 
+async def test_se_guarda_un_resumen_de_la_ficha_larga_sin_cambiar_la_respuesta():
+    requisitos = "Título universitario y carta de motivación. " * 15
+    repo = RepoProgramas(
+        [resumen(1, "Diploma en Género", "diploma")],
+        ofertas=[oferta(1, "Diploma en Género", "diploma", requisitos_ingreso=requisitos)],
+    )
+    llm = ScriptLLM(elegir("ficha_programa", programa="Diploma en Género", aspecto="requisitos"))
+    agente, store, _ = armar(llm, repo)
+    respuesta = await agente.responder(mensaje("requisitos del diploma en género"))
+    assert requisitos.strip() in respuesta.texto
+    assert (await sesion_de(store)).history[-1].text == "(ficha de «Diploma en Género»: requisitos)"
+
+
 async def test_el_selector_recibe_el_contexto_y_la_fecha_de_hoy():
+    from asistente.domain.programas import Categoria, Foco
+
     llm = ScriptLLM(elegir("fuera_de_alcance"), elegir("fuera_de_alcance"))
-    agente, _, _ = armar(llm)
+    agente, store, _ = armar(llm)
     await agente.responder(mensaje("receta de tortas"))
-    await agente.responder(mensaje("¿y la de pan?"))
+    siguiente = mensaje("¿y la de pan?")
+    foco = Foco(Categoria.OFERTA, 1, "Diploma en Género")
+    await agente.responder(replace(siguiente, foco=foco))
     _, sistema, historial = llm.llamadas[1]
-    assert "Hoy es 2026-11-01." in sistema
-    assert [m.text for m in historial][-1] == "¿y la de pan?"
+    assert sistema == llm.llamadas[0][1]
+    assert historial[-1].text.startswith("¿y la de pan?\n")
+    assert "Hoy es 2026-11-01." in historial[-1].text
+    assert "Programa en foco: «Diploma en Género»" in historial[-1].text
     assert len(historial) == 3  # el pedido anterior, su respuesta y el actual
+    assert (await sesion_de(store)).history[-2].text == "¿y la de pan?"
 
 
 # --- Concurrencia y utilidades ---------------------------------------------------------------
@@ -137,7 +159,7 @@ async def test_usuarios_distintos_se_procesan_en_paralelo():
 
     class Espera(ScriptLLM):
         async def generate(self, history, *args, **kwargs):
-            usuario = history[-1].text
+            usuario = history[-1].text.splitlines()[0]
             orden.append(f"empieza_{usuario}")
             if usuario == "u1":
                 await evento.wait()
@@ -248,3 +270,10 @@ def test_el_catalogo_expone_una_funcion_por_respuesta_con_sus_parametros():
     assert {"saludo", "buscar_programas", "proximas_convocatorias", "ficha_programa", "pedir_informacion",
             "eventos", "preguntas_frecuentes", "convenios", "contacto", "fuera_de_alcance"} == set(specs)
     assert "tipo" in specs["buscar_programas"].parameters["properties"]
+    pedir = specs["pedir_informacion"].parameters
+    assert "title" not in pedir
+    assert set(pedir["properties"]) == {
+        "programa", "tipo", "nombre", "apellido", "correo", "pais", "profesion", "nivel_academico",
+    }
+    assert all("title" not in campo and "default" not in campo for campo in pedir["properties"].values())
+    assert "Título universitario" in pedir["properties"]["nivel_academico"]["enum"]

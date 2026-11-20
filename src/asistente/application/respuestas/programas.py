@@ -5,15 +5,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from asistente.application.respuesta import Opcion
 from asistente.application.respuestas import vistas
 from asistente.application.respuestas.base import Contexto, Plantilla, Salida
-from asistente.application.respuestas.parametros import (
-    AYUDA_PROGRAMA,
-    AYUDA_TIPO,
-    Tipo,
-    a_tipo,
-)
+from asistente.application.respuestas.parametros import Tipo, a_tipo
 from asistente.application.use_cases.programas import (
     BuscarConvocatorias,
     BuscarProgramas,
@@ -34,8 +28,8 @@ def _conteo(programas: list[ResumenPrograma]) -> dict[str, int]:
 class PlantillaBuscarProgramas(Plantilla):
     name = "buscar_programas"
     description = (
-        "La persona quiere explorar qué hay: por tema («algo de género»), sigla o por tipo "
-        "(«qué maestrías tienen»). Muestra una lista para elegir."
+        "Busca propuestas por tema («algo de género»), sigla, tipo o modalidad "
+        "(«qué maestrías virtuales tienen»)."
     )
 
     class Params(BaseModel):
@@ -43,7 +37,7 @@ class PlantillaBuscarProgramas(Plantilla):
             default="",
             description="Tema, sigla o palabras del nombre. Vacío si solo pide un tipo.",
         )
-        tipo: Tipo = Field(default="cualquiera", description=AYUDA_TIPO)
+        tipo: Tipo = "cualquiera"
         modalidad: Literal['cualquiera', 'virtual', 'presencial'] = Field(
             default='cualquiera', description='Modalidad pedida; no es un tema de búsqueda.'
         )
@@ -74,7 +68,10 @@ class PlantillaBuscarProgramas(Plantilla):
             return vistas.aclarar_programa(tuple(encontrados))
         conteo = _conteo(encontrados)
         if params.tipo == "cualquiera" and len(conteo) > 1:
-            return vistas.preguntar_tipo(conteo, acotada=bool(params.consulta.strip()))
+            return vistas.preguntar_tipo(
+                conteo, bool(params.consulta.strip()), self.name,
+                {"consulta": params.consulta, "modalidad": params.modalidad},
+            )
         intro = vistas.intro_de_lista(encontrados, params.consulta)
         if params.modalidad != "cualquiera":
             intro = vistas.intro_de_modalidad(params.modalidad)
@@ -91,7 +88,7 @@ class PlantillaProximasConvocatorias(Plantilla):
     class Params(BaseModel):
         desde: str = Field(default="", description="Primer día del período, AAAA-MM-DD. Vacío = desde hoy.")
         hasta: str = Field(default="", description="Último día del período, AAAA-MM-DD. Vacío = sin tope.")
-        tipo: Tipo = Field(default="cualquiera", description=AYUDA_TIPO)
+        tipo: Tipo = "cualquiera"
 
     def __init__(self, buscar: BuscarConvocatorias) -> None:
         self._buscar = buscar
@@ -123,10 +120,9 @@ class PlantillaProximasConvocatorias(Plantilla):
         tipo = next(iter(conteo)) if len(conteo) == 1 else None
         nota = f" Mostramos las primeras {vistas.MAX_LISTA}." if len(encontradas) > vistas.MAX_LISTA else ""
         opciones = tuple(
-            Opcion(
-                p.nombre,
-                vistas.ver_info(p.nombre),
-                detalle=(f"Comenzó el {vistas.fecha(c.fecha_inicio)}" if reciente and c.fecha_inicio < ctx.hoy
+            vistas.opcion_programa(
+                p,
+                (f"Comenzó el {vistas.fecha(c.fecha_inicio)}" if reciente and c.fecha_inicio < ctx.hoy
                          else f"Empieza el {vistas.fecha(c.fecha_inicio)}"),
             )
             for p, c in encontradas[: vistas.MAX_LISTA]
@@ -139,6 +135,7 @@ class PlantillaProximasConvocatorias(Plantilla):
             f"Elija una opción para ver su información:{nota}",
             opciones,
             (BusquedaRealizada(len(encontradas)),),
+            resumen_historial=f"(lista de {len(encontradas)} propuestas: {encabezado})",
         )
 
 
@@ -170,7 +167,7 @@ class PlantillaElegirPrograma(Plantilla):
         if not elegidos:
             return Salida(vistas.TEXTO_COMENTARIO_ACLARAR, vistas.MENU_INICIAL)
         opciones = tuple(
-            Opcion(p.nombre, vistas.ver_info(p.nombre), detalle=vistas.singular(p.tipo)) for p in elegidos
+            vistas.opcion_programa(p, vistas.singular(p.tipo)) for p in elegidos
         )
         return Salida(vistas.TEXTO_ELEGIR_PROGRAMA, opciones, (BusquedaRealizada(len(opciones)),))
 
@@ -192,10 +189,8 @@ class PlantillaFichaPrograma(Plantilla):
     )
 
     class Params(BaseModel):
-        programa: str = Field(
-            default="", description=f"{AYUDA_PROGRAMA} Excluya la formación previa y las fechas."
-        )
-        tipo: Tipo = Field(default="cualquiera", description=AYUDA_TIPO)
+        programa: str = Field(default="", description="Excluí la formación previa y las fechas.")
+        tipo: Tipo = "cualquiera"
         aspecto: Aspecto = Field(
             default="general",
             description="Qué quiere saber: general (resumen) o uno de los puntos si lo pidió.",
@@ -213,7 +208,7 @@ class PlantillaFichaPrograma(Plantilla):
         if params.programa.strip():
             resolucion = await self._resolver.ejecutar(params.programa, a_tipo(params.tipo))
             if resolucion.estado != "unico":
-                return vistas.salida_de_resolucion(resolucion, params.programa, self._correo)
+                return vistas.salida_de_resolucion(resolucion, params.programa, self._correo, aspecto=params.aspecto)
             elegido = resolucion.programas[0]
             categoria, id = elegido.categoria, elegido.id
         elif foco is not None:
@@ -231,4 +226,5 @@ class PlantillaFichaPrograma(Plantilla):
             vistas.ficha(ficha, aspecto, self._correo),
             vistas.opciones_de_ficha(ficha),
             (ProgramaConsultado(ficha.foco),),
+            resumen_historial=f"(ficha de «{vistas.recortar(ficha.foco.nombre, 100)}»: {aspecto})",
         )

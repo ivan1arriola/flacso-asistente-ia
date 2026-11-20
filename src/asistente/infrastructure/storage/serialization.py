@@ -60,10 +60,7 @@ def a_dict(sesion: Sesion) -> dict[str, Any]:
     informacion = sesion.estado.informacion
     return {
         "v": VERSION,
-        "opciones": [
-            {"titulo": o.titulo, "valor": o.valor, "url": o.url, "detalle": o.detalle, "corto": o.corto}
-            for o in sesion.opciones
-        ],
+        "opciones": [asdict(o) for o in sesion.opciones],
         "estado": {
             "etapa": sesion.estado.etapa.value,
             "foco": _foco_a_dict(sesion.estado.foco),

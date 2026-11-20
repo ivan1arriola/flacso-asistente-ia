@@ -45,6 +45,23 @@ class Salida:
     # El proceso de pedir más información solo cambia si `actualiza_proceso` (None = lo cierra).
     proceso: ProcesoInformacion | None = None
     actualiza_proceso: bool = False
+    resumen_historial: str = ""
+
+
+def _limpiar_esquema(esquema: dict[str, Any]) -> None:
+    esquema.pop("title", None)
+    esquema.pop("default", None)
+    for clave, valor in esquema.items():
+        if clave in {"properties", "patternProperties", "$defs", "dependentSchemas"}:
+            for subesquema in valor.values():
+                _limpiar_esquema(subesquema)
+        elif clave in {"items", "additionalProperties", "not", "if", "then", "else"}:
+            if isinstance(valor, dict):
+                _limpiar_esquema(valor)
+        elif clave in {"anyOf", "oneOf", "allOf", "prefixItems"}:
+            for subesquema in valor:
+                if isinstance(subesquema, dict):
+                    _limpiar_esquema(subesquema)
 
 
 class Plantilla(ABC):
@@ -58,10 +75,12 @@ class Plantilla(ABC):
 
     @classmethod
     def spec(cls) -> ToolSpec:
+        esquema = cls.Params.model_json_schema()
+        _limpiar_esquema(esquema)
         return ToolSpec(
             name=cls.name,
             description=cls.description,
-            parameters=cls.Params.model_json_schema(),
+            parameters=esquema,
         )
 
     @abstractmethod

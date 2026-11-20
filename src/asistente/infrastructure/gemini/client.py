@@ -107,6 +107,7 @@ class GeminiClient:
         ]
         config = types.GenerateContentConfig(
             system_instruction=system_prompt,
+            max_output_tokens=256,
             tools=[types.Tool(function_declarations=declarations)] if declarations else None,
             tool_config=(
                 types.ToolConfig(

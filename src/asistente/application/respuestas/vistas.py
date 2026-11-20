@@ -4,6 +4,7 @@ datos reales y siempre igual para los mismos datos. Trato de usted, tono institu
 
 from datetime import date, datetime
 
+from asistente.application.formato import enmascarar_datos_personales
 from asistente.application.respuestas.base import Salida
 from asistente.application.respuesta import Opcion
 from asistente.application.use_cases.programas import FichaPrograma, Resolucion
@@ -20,13 +21,18 @@ from asistente.domain.reglas import EstadoInscripcion
 
 MAX_LISTA = 10
 
-PEDIR_INFORMACION = Opcion("Pedir información", "Quiero pedir más información de un programa")
-ESCRIBIR_INSCRIPCIONES = Opcion("Escribir a Inscripciones", "Quiero el correo de Inscripciones")
+PEDIR_INFORMACION = Opcion(
+    "Pedir información", "Quiero pedir más información de un programa", plantilla="pedir_informacion"
+)
+ESCRIBIR_INSCRIPCIONES = Opcion(
+    "Escribir a Inscripciones", "Quiero el correo de Inscripciones",
+    plantilla="contacto", parametros={"institucional": True},
+)
 
 MENU_INICIAL = (
-    Opcion("Ver posgrados", "Quiero ver los posgrados disponibles"),
-    Opcion("Qué abre pronto", "¿Qué posgrados y seminarios abren pronto?"),
-    Opcion("Eventos", "¿Qué eventos hay?"),
+    Opcion("Ver posgrados", "Quiero ver los posgrados disponibles", plantilla="buscar_programas"),
+    Opcion("Qué abre pronto", "¿Qué posgrados y seminarios abren pronto?", plantilla="proximas_convocatorias"),
+    Opcion("Eventos", "¿Qué eventos hay?", plantilla="eventos"),
     PEDIR_INFORMACION,
 )
 
@@ -95,14 +101,28 @@ def ver_info(nombre: str) -> str:
     return f"Quiero ver la información de «{nombre}»"
 
 
+def opcion_programa(programa: ResumenPrograma, detalle: str) -> Opcion:
+    return Opcion(
+        programa.nombre, ver_info(programa.nombre), detalle=detalle, plantilla="ficha_programa",
+        parametros={"programa": programa.nombre, "tipo": programa.tipo if programa.tipo in TIPOS else "cualquiera"},
+    )
+
+
 # --- Listas de programas -----------------------------------------------------------
 
 
-def preguntar_tipo(conteo: dict[str, int], acotada: bool) -> Salida:
+def preguntar_tipo(
+    conteo: dict[str, int], acotada: bool, plantilla: str, parametros: dict[str, str],
+) -> Salida:
     """Hay más de un tipo: no se listan programas, se pregunta cuál le interesa."""
     ordenados = {t: conteo[t] for t in TIPOS if t in conteo}
+    parametros = {k: enmascarar_datos_personales(v) for k, v in parametros.items()}
     opciones = tuple(
-        Opcion(f"{TIPOS[t]} ({n})", f"Me interesan {los(t)}", corto=TIPOS[t])
+        Opcion(
+            f"{TIPOS[t]} ({n})", f"Me interesan {los(t)}", corto=TIPOS[t],
+            plantilla=plantilla,
+            parametros={**parametros, "tipo": t},
+        )
         for t, n in ordenados.items()
     )
     texto = (
@@ -134,9 +154,12 @@ def lista_de_programas(programas: list[ResumenPrograma] | tuple[ResumenPrograma,
     mostrados = programas[:MAX_LISTA]
     nota = f" Mostramos los primeros {MAX_LISTA}." if len(programas) > MAX_LISTA else ""
     opciones = tuple(
-        Opcion(p.nombre, ver_info(p.nombre), detalle=singular(p.tipo)) for p in mostrados
+        opcion_programa(p, singular(p.tipo)) for p in mostrados
     )
-    return Salida(f"{intro}{nota}", opciones, (BusquedaRealizada(len(programas)),))
+    return Salida(
+        f"{intro}{nota}", opciones, (BusquedaRealizada(len(programas)),),
+        resumen_historial=f"(lista de {len(programas)} propuestas: {recortar(intro, 100)})",
+    )
 
 
 def sin_coincidencias(
@@ -145,7 +168,7 @@ def sin_coincidencias(
     sobre = f" sobre «{consulta.strip()}»" if consulta.strip() else ""
     modo = f" con modalidad {modalidad} en las convocatorias publicadas" if modalidad else ""
     sugerencia = " Puede consultar estas propuestas relacionadas." if parciales else ""
-    opciones = tuple(Opcion(p.nombre, ver_info(p.nombre), detalle=singular(p.tipo)) for p in parciales[:3])
+    opciones = tuple(opcion_programa(p, singular(p.tipo)) for p in parciales[:3])
     return Salida(
         f"No encontramos propuestas{sobre}{modo}.{sugerencia} Si lo desea, {escribir_a(correo)}.",
         (*opciones, ESCRIBIR_INSCRIPCIONES),
@@ -157,10 +180,12 @@ def aclarar_programa(programas: tuple[ResumenPrograma, ...]) -> Salida:
     return lista_de_programas(programas[:3], "¿Se refiere a alguna de estas propuestas?")
 
 
-def salida_de_resolucion(res: Resolucion, consulta: str, correo: str) -> Salida:
+def salida_de_resolucion(res: Resolucion, consulta: str, correo: str, *, aspecto: str = "general") -> Salida:
     """Qué decir cuando el texto no alcanzó para identificar UN programa."""
     if res.estado == "varios_tipos":
-        return preguntar_tipo(res.cantidad_por_tipo, acotada=True)
+        return preguntar_tipo(
+            res.cantidad_por_tipo, True, "ficha_programa", {"programa": consulta, "aspecto": aspecto}
+        )
     if res.estado == "varios":
         if res.aproximadas:
             return aclarar_programa(res.programas)
@@ -285,7 +310,10 @@ def opciones_de_ficha(f: FichaPrograma) -> tuple[Opcion, ...]:
     if c is not None and c.preinscripcion_abierta and c.preinscripcion_url:
         opciones.append(Opcion("Preinscribirme", url=c.preinscripcion_url))
     opciones.append(
-        Opcion("Pedir información", "Quiero pedir más información de este programa por correo")
+        Opcion(
+            "Pedir información", "Quiero pedir más información de este programa por correo",
+            plantilla="pedir_informacion",
+        )
     )
     return tuple(opciones)
 

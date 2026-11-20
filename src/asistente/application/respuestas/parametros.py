@@ -5,13 +5,13 @@ from typing import Literal
 Tipo = Literal["maestria", "diploma", "diplomado", "especializacion", "seminario", "cualquiera"]
 
 AYUDA_TIPO = (
-    "Solo si la persona lo mencionó: maestria, diploma, diplomado, especializacion o seminario "
-    "(«diplomado de especialización» es diplomado). Si no, «cualquiera»: no lo adivines."
+    "Si no lo mencionó, omitilo o usá «cualquiera». Diploma y diplomado son tipos distintos. "
+    "«Diplomado de especialización» es diplomado."
 )
 
 AYUDA_PROGRAMA = (
-    "Nombre, sigla o tema del programa tal como lo escribió la persona. Vacío si se refiere a «ese "
-    "programa» y ya hay uno en foco."
+    "Nombre, sigla o tema tal como lo escribió la persona. Omitilo si no identificó un programa "
+    "o se refiere al que está en foco."
 )
 
 

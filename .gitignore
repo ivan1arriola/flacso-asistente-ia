@@ -6,4 +6,4 @@ __pycache__/
 *.sqlite3
 work/
 .pytest-auditoria-*/
-.pytest-tmp/
+.pytest-tmp*/

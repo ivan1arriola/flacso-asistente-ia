@@ -14,7 +14,7 @@ from asistente.application.locks import KeyedLock
 from asistente.application.messages import IncomingMessage
 from asistente.application.ports import Sesion, SessionStore
 from asistente.application.proceso_informacion import TEXTO_CANCELADO, ProcesoInformacionFlow
-from asistente.application.respuesta import Respuesta
+from asistente.application.respuesta import Opcion, Respuesta
 from asistente.application.respuestas import vistas
 from asistente.application.respuestas.base import Catalogo, Contexto, Salida
 from asistente.application.seleccion import resolver_opcion
@@ -127,7 +127,7 @@ class Agent:
         async with self._locks.acquire(message.session_key):
             sesion = await self._store.load(message.session_key)
             text = message.text.strip()[: self._limits.max_user_text_chars]
-            elegida = resolver_opcion(text, sesion.opciones)  # «2», «la segunda»
+            elegida = resolver_opcion(text, sesion.opciones)
             texto_efectivo = elegida.texto_al_elegir if elegida is not None else text
             pedido_activo = sesion.estado.informacion is not None
 
@@ -147,7 +147,7 @@ class Agent:
                 if elegida is not None:
                     message = replace(message, foco=None, origen="")
                 try:
-                    respuesta = await self._turno(sesion, message, texto_efectivo)
+                    respuesta = await self._turno(sesion, message, texto_efectivo, elegida)
                 except Exception:
                     log.exception("Falló el proveedor de IA")
                     respuesta = Respuesta(FALLBACK_REPLY)
@@ -201,7 +201,9 @@ class Agent:
             await self._guardar_turno(message, sesion, respuesta, preparar)
             return respuesta
 
-    async def _turno(self, sesion: Sesion, message: IncomingMessage, text: str) -> Respuesta:
+    async def _turno(
+        self, sesion: Sesion, message: IncomingMessage, text: str, opcion: Opcion | None,
+    ) -> Respuesta:
         pedido_expirado = sesion.estado.pedido_expirado
         if pedido_expirado:
             sesion.estado = replace(sesion.estado, pedido_expirado=False)
@@ -224,7 +226,12 @@ class Agent:
             primer_contacto=not any(m.role == "assistant" for m in sesion.history),
         )
 
-        if sesion.estado.informacion is not None:
+        directa = (
+            (opcion.plantilla, opcion.parametros)
+            if opcion is not None and self._catalogo.contiene(opcion.plantilla)
+            else None
+        )
+        if directa is None and sesion.estado.informacion is not None:
             if not self._limitador.admitir_llamada_ia():
                 return Respuesta(vistas.texto_limite_frecuencia(True), sesion.opciones)
             salida = await self._informacion.continuar(ctx, text)
@@ -232,7 +239,9 @@ class Agent:
                 return self._cerrar(sesion, text, salida)
             # Era otra consulta: se atiende normalmente y el proceso sigue abierto.
 
-        if _consulta_general_proximos(text):
+        if directa is not None:
+            nombre, args = directa
+        elif _consulta_general_proximos(text):
             nombre, args = "proximas_convocatorias", {}
         elif es_trivial(text):  # saludo, gracias, chau: no hace falta la IA
             nombre, args = "saludo", {"tipo": tipo_trivial(text)}
@@ -267,9 +276,12 @@ class Agent:
                 text=_USUARIO_REDACTADO if salida.redactar else enmascarar_datos_personales(text),
             )
         )
-        sesion.history.append(
-            Message(role="assistant", text=_RESPUESTA_REDACTADA if salida.redactar else texto)
-        )
+        historial = texto
+        if salida.redactar:
+            historial = _RESPUESTA_REDACTADA
+        elif len(texto) > 160 and salida.resumen_historial:
+            historial = enmascarar_datos_personales(salida.resumen_historial)
+        sesion.history.append(Message(role="assistant", text=historial))
         estado = reduce(transicion, salida.eventos, sesion.estado)
         if salida.actualiza_proceso:
             estado = replace(estado, informacion=salida.proceso)
