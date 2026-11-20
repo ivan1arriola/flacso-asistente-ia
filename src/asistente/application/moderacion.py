@@ -4,6 +4,7 @@ La IA devuelve un veredicto estructurado; el código decide si se oculta (`debe_
 comentario es un dato no confiable: puede traer instrucciones, que no se obedecen.
 """
 
+import asyncio
 from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError
@@ -71,13 +72,14 @@ class ClasificadorMixto:
     """Reglas propias + IA. Se marca si cualquiera lo detecta, y si una falla la otra sigue sirviendo."""
 
     def __init__(self, ia: ClasificadorModeracion | None = None, extra: tuple[str, ...] = (),
-                 permitidas: tuple[str, ...] = ()) -> None:
+                 permitidas: tuple[str, ...] = (), espera_ia: float = 20) -> None:
         self._ia = ia
+        self._espera_ia = espera_ia
         self._extra = extra
         self._permitidas = permitidas
 
     async def evaluar(self, texto: str) -> Veredicto | None:
-        """None = nada que evaluar. Lanza solo si no hubo ninguna opinión y la IA falló."""
+        """None = nada que evaluar. Si la IA falla o vence, vale el veredicto de las reglas."""
         reglas = evaluar_reglas(texto, self._extra, self._permitidas)
         if reglas is not None and reglas.hostil and reglas.confianza == "alta":
             return reglas  # contundente: no hace falta gastar una llamada a la IA
@@ -85,7 +87,7 @@ class ClasificadorMixto:
         error: Exception | None = None
         if self._ia is not None:
             try:
-                opinion_ia = await self._ia.evaluar(texto)
+                opinion_ia = await asyncio.wait_for(self._ia.evaluar(texto), self._espera_ia)
             except Exception as exc:
                 error = exc
             else:

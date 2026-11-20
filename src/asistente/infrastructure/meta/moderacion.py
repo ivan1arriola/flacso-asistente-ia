@@ -7,7 +7,7 @@ oculto / eliminado / falsa_alarma. Un comentario oculto puede pasar a mostrado.
 import asyncio
 from datetime import UTC, datetime
 
-from sqlalchemy import BigInteger, Column, DateTime, MetaData, String, Table, Text, delete, select
+from sqlalchemy import BigInteger, Column, DateTime, MetaData, String, Table, Text, select
 from sqlalchemy.ext.asyncio import create_async_engine
 
 _metadata = MetaData()
@@ -60,11 +60,6 @@ class ModeracionStore:
     async def fijar_mensaje(self, comentario_id: str, mensaje_id: int) -> None:
         async with self._lock, self._engine.begin() as conn:
             await conn.execute(avisos.update().where(avisos.c.comentario_id == comentario_id).values(mensaje_id=mensaje_id))
-
-    async def olvidar(self, comentario_id: str) -> None:
-        """Quita un aviso que no se pudo enviar: nadie lo vio, no hay nada que decidir."""
-        async with self._lock, self._engine.begin() as conn:
-            await conn.execute(delete(avisos).where(avisos.c.comentario_id == comentario_id))
 
     async def obtener(self, comentario_id: str) -> dict | None:
         await self.inicializar()

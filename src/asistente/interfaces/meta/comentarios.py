@@ -77,7 +77,7 @@ class ConsumidorComentarios:
         if not self._vigente(comentario):
             await self.store.marcar(comentario.comentario_id, "expired", "outside_window")
             return True
-        if self.moderacion is not None and self.enviar and await self.moderacion.revisar(
+        if self.moderacion is not None and await self.moderacion.revisar(
             comentario, self.store, self.clientes.get(comentario.channel)
         ):
             return True

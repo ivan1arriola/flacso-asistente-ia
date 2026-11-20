@@ -7,6 +7,7 @@ de datos. Todos los valores dinámicos se escapan con `html.escape`. Compatible 
 """
 
 from dataclasses import dataclass
+from datetime import timedelta
 from html import escape
 
 from asistente.application.comentarios import RESPUESTAS_PERMITIDAS
@@ -1954,6 +1955,7 @@ _ETIQUETAS_MODERACION = {
 _ESTADOS_MODERACION = {
     "pendiente": ("Esperando decisión", "estado-inactivo"),
     "procesando": ("En proceso", "estado-inactivo"),
+    "aviso_fallido": ("Aviso no enviado a Telegram", "estado-inactivo"),
     "oculto": ("Oculto", "estado-inactivo"),
     "eliminado": ("Eliminado", "estado-inactivo"),
     "falsa_alarma": ("Falsa alarma", "estado-activo"),
@@ -1996,8 +1998,22 @@ def _tabla_estadisticas(estadisticas: dict) -> str:
     )
 
 
+def diagnostico_moderacion(actual, webhook_ok: bool | None, motivo_webhook: str, ultimo_comentario,
+                           ahora) -> str:
+    """Por qué la moderación activa puede no estar funcionando de verdad; «activa» si todo está en orden."""
+    if not (actual.telegram_bot_token.get_secret_value() and actual.telegram_chat_id.strip()):
+        return "Telegram sin configurar: los avisos no tienen adónde llegar."
+    if not (actual.meta_instagram_enabled and actual.meta_instagram_access_token.get_secret_value()):
+        return "Sin token de Instagram: no se podría ocultar ni eliminar nada."
+    if webhook_ok is not True:
+        return f"Webhook de Telegram sin registrar ({motivo_webhook or 'todavía no se intentó'}): los botones no responderían."
+    if ultimo_comentario is None or ahora - ultimo_comentario > timedelta(hours=24):
+        return "No llegan comentarios hace 24 h: revisá la suscripción «comments» en la app de Meta."
+    return "activa"
+
+
 def vista_moderacion(sesion: SesionVista, items: list[dict], activa: bool, aviso: str = "", error: str = "",
-                     estadisticas: dict | None = None) -> str:
+                     estadisticas: dict | None = None, diagnostico: str = "") -> str:
     """Comentarios sospechosos: lo que espera una decisión y lo ya resuelto. Mismas acciones que en Telegram."""
     nota = (
         "La moderación está <strong>activa</strong>: los comentarios sospechosos llegan a Telegram con botones "
@@ -2006,14 +2022,18 @@ def vista_moderacion(sesion: SesionVista, items: list[dict], activa: bool, aviso
         "La moderación está <strong>apagada</strong>. Se activa en Configuración (bloque de Instagram) y requiere "
         "Telegram y la dirección pública del servicio."
     )
+    linea_estado = f" Estado real: {_esc(diagnostico)}" if activa and diagnostico else ""
     filas = []
     for i in items:
         estado = i["estado"]
         rotulo, clase = _ESTADOS_MODERACION.get(estado, (estado, "estado-inactivo"))
         cid = i["comentario_id"]
-        if estado == "pendiente":
+        if estado in ("pendiente", "aviso_fallido"):
+            reintento = (_form_moderacion(sesion, cid, "reintentar_aviso", "Reintentar aviso", "btn-secundario")
+                         if estado == "aviso_fallido" else "")
             acciones = (
-                _form_moderacion(sesion, cid, "ocultar", "Ocultar", "btn-secundario")
+                reintento
+                + _form_moderacion(sesion, cid, "ocultar", "Ocultar", "btn-secundario")
                 + _form_moderacion(
                     sesion, cid, "eliminar", "Eliminar", "btn-peligro",
                     confirmar="Eliminar es definitivo y no se puede deshacer. ¿Seguro?",
@@ -2043,7 +2063,7 @@ def vista_moderacion(sesion: SesionVista, items: list[dict], activa: bool, aviso
         filas.append('<tr><td colspan="6" data-label="Estado">Todavía no se marcó ningún comentario.</td></tr>')
     contenido = (
         f'<div class="aviso-info" role="status"><span class="alerta-icono">{_svg_info()}</span>'
-        f'<div class="alerta-contenido">{nota} Ocultar no borra: el comentario sigue existiendo y solo lo ve '
+        f'<div class="alerta-contenido">{nota}{linea_estado} Ocultar no borra: el comentario sigue existiendo y solo lo ve '
         "quien lo escribió. Eliminar sí es definitivo.</div></div>"
         '<section class="panel"><h2>Comentarios marcados</h2>'
         '<table class="tabla-responsiva"><thead><tr><th>Fecha (UTC)</th><th>Motivo</th><th>Comentario</th>'

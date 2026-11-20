@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 from helpers import ScriptLLM, armar, elegir
-from test_comentarios import ClienteFalso, RepoFijo
+from dobles_comentarios import ClienteFalso, RepoFijo
 from test_meta_http_worker import TransporteFicticio
 
 from asistente.application.comentarios import AtenderComentario

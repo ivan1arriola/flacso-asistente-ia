@@ -2,11 +2,10 @@
 
 El sistema nunca oculta ni elimina por su cuenta. Un comentario sospechoso llega a Telegram con tres botones
 (ocultar, eliminar, falsa alarma); eliminar pide una segunda confirmación porque no se puede deshacer, y un
-comentario oculto puede volver a mostrarse. Si algo falla antes de avisar, el comentario sigue su curso normal:
-ocultar de más es peor que dejar pasar.
+comentario oculto puede volver a mostrarse. Si falla el evaluador, el comentario sigue su curso normal (ocultar de más es peor que dejar pasar);
+si falla el aviso, queda «aviso_fallido» a la espera de un reintento o de una decisión desde el panel.
 """
 
-import asyncio
 import logging
 from dataclasses import dataclass
 
@@ -58,14 +57,15 @@ class DecisionesModeracion:
     def secreto(self) -> str:
         return self._telegram.secreto if self._telegram else ""
 
-    async def registrar_webhook(self, url: str) -> None:
+    async def registrar_webhook(self, url: str) -> tuple[bool, str]:
         if self._telegram is None:
-            return
+            return False, "sin_telegram"
         ok, motivo = await self._telegram.registrar_webhook(url)
         if ok:
             log.info("Webhook de Telegram registrado")
         else:
             log.warning("No se pudo registrar el webhook de Telegram (%s): los botones no van a responder", motivo)
+        return ok, motivo
 
     # --- Decisiones --------------------------------------------------------------------------------
 
@@ -76,7 +76,10 @@ class DecisionesModeracion:
             return Resultado(False, "No hay un aviso de moderación para ese comentario.")
         if accion == "mostrar":
             return await self._mostrar(fila, quien)
-        if not await self._store.transicion(comentario_id, "pendiente", "procesando"):
+        if accion == "reintentar_aviso":
+            return await self._reintentar_aviso(fila)
+        origen = "aviso_fallido" if fila["estado"] == "aviso_fallido" else "pendiente"
+        if not await self._store.transicion(comentario_id, origen, "procesando"):
             return Resultado(False, "Ese comentario ya fue resuelto o se está resolviendo.")
 
         if accion == "falsa_alarma":
@@ -87,7 +90,7 @@ class DecisionesModeracion:
 
         resultado, destino, nota = await self._actuar(accion, comentario_id)
         if resultado.estado != "enviada":
-            await self._store.transicion(comentario_id, "procesando", "pendiente")  # se puede reintentar
+            await self._store.transicion(comentario_id, "procesando", origen)  # se puede reintentar
             return Resultado(False, f"Instagram no lo pudo {nota} ({resultado.codigo or resultado.estado}). Sigue pendiente.")
         await self._store.transicion(comentario_id, "procesando", destino, quien)
         await self._comentarios.marcar(comentario_id, "moderation", {"oculto": "hidden", "eliminado": "deleted"}[destino])
@@ -103,6 +106,21 @@ class DecisionesModeracion:
             from asistente.infrastructure.meta.models import ResultadoEnvio
 
             return ResultadoEnvio("incierta", codigo="error_local"), "oculto", "procesar"
+
+    async def _reintentar_aviso(self, fila: dict) -> Resultado:
+        comentario_id = fila["comentario_id"]
+        if self._telegram is None:
+            return Resultado(False, "Telegram no está configurado.")
+        if not await self._store.transicion(comentario_id, "aviso_fallido", "procesando"):
+            return Resultado(False, "Ese aviso ya no está pendiente de reenvío.")
+        mensaje_id, motivo = await self._telegram.enviar_con_botones(fila["aviso"], _botones_decision(comentario_id))
+        if mensaje_id is None:
+            await self._store.transicion(comentario_id, "procesando", "aviso_fallido")
+            return Resultado(False, f"Telegram no aceptó el aviso ({motivo}).")
+        await self._store.fijar_mensaje(comentario_id, mensaje_id)
+        await self._store.transicion(comentario_id, "procesando", "pendiente")
+        await self._comentarios.marcar(comentario_id, "moderation", "pending")
+        return Resultado(True, "Aviso reenviado por Telegram.")
 
     async def _mostrar(self, fila: dict, quien: str) -> Resultado:
         if fila["estado"] != "oculto":
@@ -185,11 +203,10 @@ class DecisionesModeracion:
 class Moderacion:
     """Detecta comentarios sospechosos y los manda a Telegram para que una persona decida."""
 
-    def __init__(self, clasificador: ClasificadorModeracion, telegram, store, espera: float = 30) -> None:
+    def __init__(self, clasificador: ClasificadorModeracion, telegram, store) -> None:
         self._clasificador = clasificador
         self._telegram = telegram
         self._store = store
-        self._espera = espera
 
     async def revisar(self, comentario, comentarios, cliente) -> bool:
         """True si el comentario queda a la espera de una decisión (no sigue el flujo normal)."""
@@ -197,7 +214,7 @@ class Moderacion:
         if previo is not None:
             return previo["estado"] != "falsa_alarma"  # una falsa alarma vuelve al flujo normal, sin reevaluar
         try:
-            veredicto = await asyncio.wait_for(self._clasificador.evaluar(comentario.texto), self._espera)
+            veredicto = await self._clasificador.evaluar(comentario.texto)
         except Exception as exc:
             log.warning("Moderación no disponible (%s): el comentario sigue su curso", type(exc).__name__)
             return False
@@ -210,10 +227,11 @@ class Moderacion:
             return True
         mensaje_id, motivo = await self._telegram.enviar_con_botones(aviso, _botones_decision(comentario.comentario_id))
         if mensaje_id is None:
-            # Nadie lo vio: no hay nada que decidir. Sigue su curso en vez de quedar esperando para siempre.
-            log.warning("No se pudo avisar por Telegram (%s): el comentario sigue su curso", motivo)
-            await self._store.olvidar(comentario.comentario_id)
-            return False
+            # Nadie lo vio: queda a la espera (panel: reintentar el aviso o decidir) y no sigue el flujo normal.
+            log.warning("No se pudo avisar por Telegram (%s): queda a la espera en el panel", motivo)
+            await self._store.transicion(comentario.comentario_id, "pendiente", "aviso_fallido")
+            await comentarios.marcar(comentario.comentario_id, "moderation", "alert_failed")
+            return True
         await self._store.fijar_mensaje(comentario.comentario_id, mensaje_id)
         await comentarios.marcar(comentario.comentario_id, "moderation", "pending")
         return True

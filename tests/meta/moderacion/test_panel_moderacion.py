@@ -1,6 +1,7 @@
 """Panel de moderación: lo pendiente y lo resuelto, con las mismas acciones que los botones de Telegram."""
 
 import re
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -13,8 +14,9 @@ from asistente.infrastructure.meta.comentarios import ComentarioStore
 from asistente.infrastructure.meta.models import ResultadoEnvio
 from asistente.infrastructure.meta.moderacion import ModeracionStore
 from asistente.infrastructure.telegram.client import TelegramClient
+from asistente.interfaces.admin_vistas import diagnostico_moderacion
 from asistente.interfaces.meta.http import create_app
-from test_comentarios import _comentario
+from dobles_comentarios import _comentario
 
 BASE = "https://prueba"
 TOKEN = "123456:ABC-token-secreto"
@@ -289,3 +291,122 @@ async def test_prueba_botones_desde_panel_envia_simulacion(panel, monkeypatch):
     assert 'prueba' in enviados[0][0].lower()
     assert len(enviados[0][1]) > 0
     assert llamadas['instagram'] == []
+
+
+# --- Aviso fallido, estado real y almacén compartido -----------------------------------------------------------
+
+
+async def _sembrar_aviso_fallido(url):
+    comentarios, avisos = ComentarioStore(url), ModeracionStore(url)
+    await comentarios.guardar([_comentario("c4", "x")])
+    await comentarios.marcar("c4", "moderation", "alert_failed")
+    await avisos.crear("c4", "P1", "Comentario cuatro", "insulto", "", "⚠️ aviso c4")
+    await avisos.transicion("c4", "pendiente", "aviso_fallido")
+    await comentarios.close()
+    await avisos.close()
+
+
+async def test_la_pantalla_lista_el_aviso_fallido_con_reintentar_y_las_acciones_normales(panel):
+    crear, url, _, _ = panel
+    await _sembrar_aviso_fallido(url)
+    async with crear() as http:
+        _, pagina = await entrar(http)
+        assert "Aviso no enviado a Telegram" in pagina.text
+        assert pagina.text.count('value="reintentar_aviso"') == 1
+        assert pagina.text.count('value="falsa_alarma"') == 2  # c1 pendiente y c4 fallido
+
+
+async def test_reintentar_aviso_desde_el_panel_reenvia_a_telegram_y_vuelve_a_pendiente(panel, monkeypatch):
+    crear, url, _, _ = panel
+    await _sembrar_aviso_fallido(url)
+
+    async def enviar_con_botones(self, texto, botones):
+        return 777, ""
+
+    monkeypatch.setattr(TelegramClient, "enviar_con_botones", enviar_con_botones)
+    async with crear(meta_instagram_access_token="") as http:  # reintentar no necesita Instagram
+        csrf, _ = await entrar(http)
+        r = await http.post("/admin/moderacion/accion",
+                            data={"csrf": csrf, "comentario_id": "c4", "accion": "reintentar_aviso"})
+        assert _mensaje(r, "aviso") == "Aviso reenviado por Telegram."
+    assert await estado_de(url, "c4") == "pendiente"
+
+
+async def test_reintentar_aviso_desde_el_panel_cuando_telegram_falla_lo_explica(panel, monkeypatch):
+    crear, url, _, _ = panel
+    await _sembrar_aviso_fallido(url)
+
+    async def enviar_con_botones(self, texto, botones):
+        return None, "http_400:400"
+
+    monkeypatch.setattr(TelegramClient, "enviar_con_botones", enviar_con_botones)
+    async with crear() as http:
+        csrf, _ = await entrar(http)
+        r = await http.post("/admin/moderacion/accion",
+                            data={"csrf": csrf, "comentario_id": "c4", "accion": "reintentar_aviso"})
+        assert "http_400:400" in _mensaje(r, "error")
+    assert await estado_de(url, "c4") == "aviso_fallido"
+
+
+async def test_ocultar_desde_el_panel_un_aviso_fallido_oculta_el_comentario(panel):
+    crear, url, llamadas, _ = panel
+    await _sembrar_aviso_fallido(url)
+    async with crear() as http:
+        csrf, _ = await entrar(http)
+        r = await http.post("/admin/moderacion/accion", data={"csrf": csrf, "comentario_id": "c4", "accion": "ocultar"})
+        assert _mensaje(r, "aviso") == "Comentario oculto."
+    assert llamadas["instagram"] == [("ocultar", "c4")] and await estado_de(url, "c4") == "oculto"
+
+
+async def test_el_panel_reutiliza_el_almacen_de_avisos_del_runtime(panel):
+    from types import SimpleNamespace
+
+    _, url, _, _ = panel
+    avisos, comentarios = ModeracionStore(url), ComentarioStore(url)
+    runtime = SimpleNamespace(avisos_moderacion=avisos, comentarios=comentarios, store=None, decisiones=None,
+                              cuentas={}, webhook_telegram_ok=True, webhook_telegram_motivo="")
+    app = create_app(Settings(_env_file=None, admin_token="t" * 40, database_url=url, meta_moderacion_enabled=True,
+                              meta_instagram_enabled=True, meta_instagram_access_token="tok",
+                              telegram_bot_token=TOKEN, telegram_chat_id="-100123"), runtime)
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as http:
+            _, pagina = await entrar(http)
+            assert pagina.status_code == 200 and "Sos un inútil" in pagina.text
+            assert getattr(app.state, "admin_moderacion", None) is None  # no creó un segundo almacén
+    finally:
+        await avisos.close()
+        await comentarios.close()
+
+
+async def test_la_pantalla_muestra_el_estado_real_de_la_moderacion_activa(panel):
+    crear, _, _, _ = panel
+    async with crear(meta_instagram_enabled=True) as http:
+        _, pagina = await entrar(http)
+        assert "Estado real: Webhook de Telegram sin registrar" in pagina.text
+
+
+# --- diagnóstico ----------------------------------------------------------------------------------------------
+
+AHORA = datetime(2026, 11, 20, 12, tzinfo=UTC)
+
+
+def _cfg(**cambios):
+    base = dict(_env_file=None, meta_instagram_enabled=True, meta_instagram_access_token="tok",
+                telegram_bot_token=TOKEN, telegram_chat_id="-100123")
+    return Settings(**{**base, **cambios})
+
+
+@pytest.mark.parametrize("cambios,webhook,ultimo,esperado", [
+    (dict(telegram_bot_token=""), True, AHORA, "Telegram sin configurar"),
+    (dict(telegram_chat_id=" "), True, AHORA, "Telegram sin configurar"),
+    (dict(meta_instagram_access_token=""), True, AHORA, "Sin token de Instagram"),
+    (dict(meta_instagram_enabled=False), True, AHORA, "Sin token de Instagram"),
+    ({}, False, AHORA, "Webhook de Telegram sin registrar (http_401)"),
+    ({}, None, AHORA, "Webhook de Telegram sin registrar (todavía no se intentó)"),
+    ({}, True, None, "No llegan comentarios hace 24 h: revisá la suscripción «comments» en la app de Meta."),
+    ({}, True, AHORA - timedelta(hours=25), "No llegan comentarios hace 24 h"),
+    ({}, True, AHORA - timedelta(hours=23), "activa"),
+])
+def test_diagnostico_cuando_falta_algo_dice_que_es_y_si_no_falta_nada_dice_activa(cambios, webhook, ultimo, esperado):
+    motivo = "http_401" if webhook is False else ""
+    assert esperado in diagnostico_moderacion(_cfg(**cambios), webhook, motivo, ultimo, AHORA)

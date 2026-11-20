@@ -60,6 +60,9 @@ class MetaRuntime:
     recursos_extra: tuple = ()  # clientes de moderación (IA, Telegram y su almacén) que hay que cerrar
     decisiones: object | None = None  # DecisionesModeracion: ejecuta lo que se decide en Telegram o en el panel
     webhook_telegram: str = ""  # a dónde Telegram manda las pulsaciones de los botones
+    webhook_telegram_ok: bool | None = None  # None = todavía no se intentó
+    webhook_telegram_motivo: str = ""
+    avisos_moderacion: object | None = None  # ModeracionStore compartido con el panel
 
     async def start(self):
         await self.store.inicializar()
@@ -71,7 +74,8 @@ class MetaRuntime:
             await self.comentarios.recuperar_interrumpidos()
             self.consumidor_comentarios.iniciar()
         if self.decisiones is not None and self.webhook_telegram:
-            await self.decisiones.registrar_webhook(self.webhook_telegram)
+            self.webhook_telegram_ok, self.webhook_telegram_motivo = await self.decisiones.registrar_webhook(
+                self.webhook_telegram)
 
     async def close(self):
         extras = (self.consumidor_comentarios, self.comentarios, self.disparadores, *self.recursos_extra)
@@ -160,6 +164,7 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
             runtime.decisiones = DecisionesModeracion(
                 almacen, runtime.comentarios, clientes["instagram"], telegram, autorizados
             )
+            runtime.avisos_moderacion = almacen
             runtime.webhook_telegram = f"{settings.public_base_url.rstrip('/')}/telegram/webhook"
             runtime.recursos_extra = tuple(dict.fromkeys(r for r in (*runtime.recursos_extra, llm, telegram, almacen) if r is not None))
             clasificador = ClasificadorMixto(ClasificadorModeracion(llm) if llm else None, extra, permitidas)

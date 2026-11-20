@@ -7,6 +7,7 @@ import logging
 import re
 import secrets
 import time
+from datetime import UTC, datetime
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from html import escape
 from urllib.parse import parse_qs, urlencode
@@ -460,22 +461,32 @@ def crear_router(settings: Settings) -> APIRouter:
         from asistente.infrastructure.meta.moderacion import ModeracionStore
 
         estado = request.app.state
-        if getattr(estado, "admin_moderacion", None) is None:
-            estado.admin_moderacion = ModeracionStore(settings.database_url)
+        runtime = getattr(estado, "runtime", None)
+        if getattr(runtime, "avisos_moderacion", None) is not None:
+            avisos = runtime.avisos_moderacion
+        else:
+            if getattr(estado, "admin_moderacion", None) is None:
+                estado.admin_moderacion = ModeracionStore(settings.database_url)
+            avisos = estado.admin_moderacion
         _, comentarios = bandejas(request)
         if comentarios is None:
             if getattr(estado, "admin_comentarios", None) is None:
                 estado.admin_comentarios = ComentarioStore(settings.database_url)
             comentarios = estado.admin_comentarios
-        return estado.admin_moderacion, comentarios
+        return avisos, comentarios
 
     @router.get("/admin/moderacion")
     async def moderacion(request: Request, aviso: str = "", error: str = ""):
         s = await exigir(request)
-        avisos, _ = almacenes_moderacion(request)
+        avisos, comentarios = almacenes_moderacion(request)
+        actual = vigente(request)
+        runtime = getattr(request.app.state, "runtime", None)
+        diagnostico = admin_vistas.diagnostico_moderacion(
+            actual, getattr(runtime, "webhook_telegram_ok", None), getattr(runtime, "webhook_telegram_motivo", ""),
+            await comentarios.ultimo_recibido(), datetime.now(UTC))
         vista = admin_vistas.vista_moderacion(type("SesionVista", (), s)(), await avisos.listar(),
-                       vigente(request).meta_moderacion_enabled, aviso, error,
-                       estadisticas=await avisos.estadisticas())
+                       actual.meta_moderacion_enabled, aviso, error,
+                       estadisticas=await avisos.estadisticas(), diagnostico=diagnostico)
         return HTMLResponse(vista)
 
     @router.post("/admin/moderacion/accion")
@@ -486,13 +497,13 @@ def crear_router(settings: Settings) -> APIRouter:
 
         destino = RUTA + "/moderacion?"
         accion, comentario_id = d.get("accion", ""), d.get("comentario_id", "")
-        if accion not in ("ocultar", "eliminar", "falsa_alarma", "mostrar") or not comentario_id:
+        if accion not in ("ocultar", "eliminar", "falsa_alarma", "mostrar", "reintentar_aviso") or not comentario_id:
             return RedirectResponse(destino + urlencode({"error": "Acción inválida."}), status_code=303)
         if accion == "eliminar" and d.get("confirmar") != "si":
             return RedirectResponse(destino + urlencode({"error": "Para eliminar hay que confirmar."}), status_code=303)
         avisos, comentarios = almacenes_moderacion(request)
         instagram, motivo = cliente_instagram(request)
-        if instagram is None:
+        if instagram is None and accion != "reintentar_aviso":
             return RedirectResponse(destino + urlencode({"error": motivo}), status_code=303)
         actual = vigente(request)
         telegram = None
@@ -502,7 +513,8 @@ def crear_router(settings: Settings) -> APIRouter:
             resultado = await DecisionesModeracion(avisos, comentarios, instagram, telegram).aplicar(
                 comentario_id, accion, f"panel:{s['usuario']}")
         finally:
-            await instagram.close()
+            if instagram is not None:
+                await instagram.close()
             if telegram is not None:
                 await telegram.close()
         log.info("Moderación (%s) por %s: %s", accion, s["usuario"], "ok" if resultado.ok else "sin cambios")

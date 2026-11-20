@@ -258,6 +258,12 @@ class ComentarioStore:
                     {f"{parte}_status": "uncertain", "status": "review", "codigo": f"{parte}_interrupted"}
                 ))
 
+    async def ultimo_recibido(self) -> datetime | None:
+        await self.inicializar()
+        async with self._engine.connect() as conn:
+            fecha = await conn.scalar(select(func.max(comentarios.c.occurred_at)))
+        return fecha if fecha is None or fecha.tzinfo else fecha.replace(tzinfo=UTC)
+
     async def recuentos(self) -> dict[str, int]:
         await self.inicializar()
         async with self._engine.connect() as conn:

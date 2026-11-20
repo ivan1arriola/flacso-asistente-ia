@@ -95,6 +95,8 @@ class Settings(BaseSettings):
         problemas = []
         if not self.meta_comentarios_enabled:
             problemas.append("Para moderar hay que activar «Atender comentarios de Instagram».")
+        if not (self.meta_instagram_enabled and self.meta_instagram_access_token.get_secret_value()):
+            problemas.append("Para moderar hay que activar Instagram y configurar su token de acceso: sin él no se puede ocultar.")
         if not (self.telegram_bot_token.get_secret_value() and self.telegram_chat_id.strip()):
             problemas.append("Para moderar hay que configurar Telegram (token del bot y chat): ahí llegan los avisos con botones.")
         if not self.public_base_url.strip().lower().startswith("https://"):
