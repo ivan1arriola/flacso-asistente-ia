@@ -14,7 +14,7 @@ from asistente.domain.conversacion import EstadoConversacion
 
 
 def test_todas_las_variables_del_ejemplo_corresponden_a_settings():
-    ejemplo = Path(__file__).parents[1] / '.env.example'
+    ejemplo = Path(__file__).parents[2] / '.env.example'
     nombres = {
         linea.split('=', 1)[0].strip().lower()
         for linea in ejemplo.read_text(encoding='utf-8').splitlines()
