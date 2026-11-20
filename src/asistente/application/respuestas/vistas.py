@@ -222,6 +222,11 @@ _MONEDA_O_ARANCEL = re.compile(
 _SOLO_NUMERAL = re.compile(r"\d{1,2}\.")
 _PREFIJO_LISTA = re.compile(r"^\s*\d{1,2}[.)\-]\s+")
 _FECHA_NUMERICA = re.compile(r"\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b")
+_ANIO = re.compile(r"\b(?:19|20)\d{2}\b")
+_MONEDA_EXPLICITA = re.compile(
+    r"(?:\$|u\$s|\b(?:usd|uyu))\s*\d+(?:[.,]\d+)*|\d+(?:[.,]\d+)*\s*(?:pesos?|d[oó]lar(?:es)?|usd|uyu)\b",
+    re.IGNORECASE,
+)
 _IMPORTE_NUMERICO = re.compile(r"\d+(?:[.,]\d+)*")
 
 
@@ -236,35 +241,57 @@ def _separar_oraciones(linea: str) -> list[str]:
     return oraciones
 
 
+def _tiene_importe(texto: str) -> bool:
+    if _MONEDA_EXPLICITA.search(texto):
+        return True
+    sin_fechas = _FECHA_NUMERICA.sub("", texto)
+    sin_anios = _ANIO.sub("", sin_fechas)
+    return bool(_IMPORTE_NUMERICO.search(sin_anios))
+
+
 def _oracion_con_arancel(oracion: str) -> bool:
     if not _MONEDA_O_ARANCEL.search(oracion):
         return False
-    sin_prefijo = _PREFIJO_LISTA.sub("", oracion)
-    sin_fechas = _FECHA_NUMERICA.sub("", sin_prefijo)
-    return bool(_IMPORTE_NUMERICO.search(sin_fechas))
+    return _tiene_importe(_PREFIJO_LISTA.sub("", oracion))
+
+
+def _parrafos(texto: str) -> list[list[str]]:
+    parrafos: list[list[str]] = []
+    actual: list[str] = []
+    for linea in texto.splitlines():
+        if linea.strip():
+            actual.append(linea)
+        elif actual:
+            parrafos.append(actual)
+            actual = []
+    if actual:
+        parrafos.append(actual)
+    return parrafos
+
+
+def _parrafo_con_arancel(lineas: list[str]) -> bool:
+    if len(lineas) == 1:
+        return any(_oracion_con_arancel(o) for o in _separar_oraciones(lineas[0]))
+    texto = "\n".join(_PREFIJO_LISTA.sub("", linea) for linea in lineas)
+    return bool(_MONEDA_O_ARANCEL.search(texto)) and _tiene_importe(texto)
 
 
 def _contiene_arancel(texto: str) -> bool:
-    return any(
-        _oracion_con_arancel(oracion)
-        for linea in texto.splitlines()
-        for oracion in _separar_oraciones(linea)
-    )
+    return any(_parrafo_con_arancel(parrafo) for parrafo in _parrafos(texto))
 
 
 def _contenido_publicado(texto: str) -> str:
     if not _contiene_arancel(texto):
         return texto
-    lineas_limpias: list[str] = []
-    for linea in texto.splitlines():
-        if not linea.strip():
-            if lineas_limpias and lineas_limpias[-1] != "":
-                lineas_limpias.append("")
-            continue
-        conservadas = [o for o in _separar_oraciones(linea) if not _oracion_con_arancel(o)]
-        if conservadas:
-            lineas_limpias.append(" ".join(conservadas))
-    limpio = "\n".join(lineas_limpias).strip()
+    bloques_limpios: list[str] = []
+    for parrafo in _parrafos(texto):
+        if not _parrafo_con_arancel(parrafo):
+            bloques_limpios.append("\n".join(parrafo))
+        elif len(parrafo) == 1:
+            conservadas = [o for o in _separar_oraciones(parrafo[0]) if not _oracion_con_arancel(o)]
+            if conservadas:
+                bloques_limpios.append(" ".join(conservadas))
+    limpio = "\n\n".join(bloques_limpios).strip()
     if not limpio:
         return _TEXTO_ARANCELES
     separador = "\n" if "\n" in limpio else " "

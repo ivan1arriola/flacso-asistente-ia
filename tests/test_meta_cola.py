@@ -123,7 +123,7 @@ async def test_atribucion_expira_y_se_limita_a_cuenta_y_conversacion():
 
 
 @pytest.mark.parametrize('desfase_ms', [-1000, 1])
-async def test_referral_tardio_no_se_asocia_a_un_segundo_mensaje(desfase_ms):
+async def test_referral_ignora_mensaje_terminado_y_se_asocia_al_pendiente(desfase_ms):
     store = MetaEventStore('sqlite+aiosqlite:///:memory:')
     primero = evento('primero')
     ref = replace(evento('ref'), occurred_at=primero.occurred_at + timedelta(milliseconds=desfase_ms),
@@ -135,7 +135,8 @@ async def test_referral_tardio_no_se_asocia_a_un_segundo_mensaje(desfase_ms):
         await store.preparar(primero.key, [])
         await store.guardar_eventos([ref, segundo])
         assert await store.estado(ref.key) == 'done'
-        assert await store.reclamar() == segundo
+        reclamado = await store.reclamar()
+        assert reclamado == replace(segundo, referencia_tipo='anuncio', referencia_id='123')
         assert not await store.reclamar()
     finally:
         await store.close()

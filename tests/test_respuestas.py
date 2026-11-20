@@ -399,6 +399,32 @@ async def test_censura_de_arancel_quita_solo_la_oracion_con_importe():
     assert any(o.plantilla == "pedir_informacion" for o in respuesta_faq.opciones)
 
 
+@pytest.mark.parametrize("bloque", [
+    "Arancel 2026:\nInscripción: 5.000\nCuota mensual: 9.000",
+    "Arancel vigente:\n12.500",
+])
+async def test_censura_de_arancel_quita_parrafo_con_rotulo_e_importe_en_lineas_separadas(bloque):
+    from asistente.application.respuestas import vistas
+
+    nombre = "Diploma en Docencia"
+    presentacion = f"Formación en docencia.\n\n{bloque}\n\nLa matrícula para la cohorte 2026 está abierta."
+    repo = RepoProgramas(
+        [resumen(1, nombre, "diploma")],
+        [oferta(1, nombre, "diploma", presentacion=presentacion)],
+    )
+    ficha, _ = await _responder(elegir("ficha_programa", programa=nombre), repo)
+    assert "Formación en docencia." in ficha.texto
+    assert "La matrícula para la cohorte 2026 está abierta." in ficha.texto
+    assert "5.000" not in ficha.texto
+    assert "9.000" not in ficha.texto
+    assert "12.500" not in ficha.texto
+    assert "Inscripción:" not in ficha.texto
+    assert "por correo" in ficha.texto
+    assert vistas._contenido_publicado("La matrícula para la cohorte 2026 está abierta.") == (
+        "La matrícula para la cohorte 2026 está abierta."
+    )
+
+
 async def test_resumen_historial_incluye_titulos_mostrados_y_respeta_tope():
     eventos = RepoEventos([
         evento("Charla sobre género y políticas públicas"),

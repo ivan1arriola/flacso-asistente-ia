@@ -5,11 +5,12 @@ if [ $# -lt 1 ] || [ -z "$1" ]; then
   echo "Uso: $0 <RELEASE_ID>" >&2
   exit 1
 fi
-RELEASE_ID="$1"
-case "$RELEASE_ID" in .|..|*[!A-Za-z0-9._-]*) echo "RELEASE_ID inválido" >&2; exit 1;; esac
+NUEVO="$1"
+unset RELEASE_ID
+case "$NUEVO" in .|..|*[!A-Za-z0-9._-]*) echo "RELEASE_ID inválido" >&2; exit 1;; esac
 
 cd /srv/apps/flacso-asistente-ia
-[ -d "releases/$RELEASE_ID" ] || { echo 'La versión indicada no existe' >&2; exit 1; }
+[ -d "releases/$NUEVO" ] || { echo 'La versión indicada no existe' >&2; exit 1; }
 # asistente-config usa creación exclusiva, sin flock.
 if ! (umask 077; set -C; : > .env.lock) 2>/dev/null; then
   echo 'No se pudo tomar .env.lock. Verificá si hay un despliegue o un cambio de configuración en curso.' >&2
@@ -28,8 +29,8 @@ rollback() {
   docker compose --env-file .env -f deploy/compose.production.yml up -d --no-deps api
 }
 trap 'rollback || echo "Falló la restauración" >&2; liberar_candado' EXIT
-sed -i "s/^RELEASE_ID=.*/RELEASE_ID=$RELEASE_ID/" .env
-ln -sfn "/srv/apps/flacso-asistente-ia/releases/$RELEASE_ID" current
+sed -i "s/^RELEASE_ID=.*/RELEASE_ID=$NUEVO/" .env
+ln -sfn "/srv/apps/flacso-asistente-ia/releases/$NUEVO" current
 docker compose --env-file .env -f deploy/compose.production.yml up -d --no-deps api
 verificar_ready() {
   respuesta=$(curl -sS --max-time 10 -w '\n%{http_code}' https://ia.flacso.edu.uy/ready) || return 1

@@ -245,7 +245,15 @@ class Agent:
             and not sesion.opciones and es_referencia_opcion(text)
         ):
             return self._cerrar(sesion, text, Salida(vistas.TEXTO_VOLVER_AL_MENU, vistas.MENU_INICIAL))
-        if directa is None and estado.informacion is not None and not con_referencia:
+        programa_pedido = estado.informacion.programa if estado.informacion is not None else None
+        foco_distinto = (
+            message.foco is not None
+            and (
+                programa_pedido is None
+                or (message.foco.categoria, message.foco.id) != (programa_pedido.categoria, programa_pedido.id)
+            )
+        )
+        if directa is None and estado.informacion is not None and not foco_distinto:
             if not self._limitador.admitir_llamada_ia():
                 return Respuesta(vistas.texto_limite_frecuencia(True), sesion.opciones)
             salida = await self._informacion.continuar(ctx, text)

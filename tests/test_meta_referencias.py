@@ -312,6 +312,36 @@ async def test_referral_independiente_atribuye_un_solo_turno(
     assert not await runtime.store.partes(atribucion.key)
 
 
+async def test_referral_ignora_mensaje_previo_terminado_y_vincula_al_pendiente(construir_runtime):
+    payload = cargar('instagram_anuncio_click_to_direct')
+    entrada = payload['entry'][0]['messaging'][0]
+    anuncio = entrada['message'].pop('referral')
+    anuncio['ads_context_data']['ad_title'] = SALUD
+    ts = entrada['timestamp']
+
+    m0 = {**entrada, 'timestamp': ts - 2000, 'message': {'mid': 'mid.m0', 'text': 'hola'}}
+    referral = {**entrada, 'timestamp': ts, 'referral': anuncio}
+    del referral['message']
+    m1 = {**entrada, 'timestamp': ts + 1000, 'message': {'mid': 'mid.m1', 'text': 'info'}}
+
+    _, runtime, cliente = construir_runtime(ScriptLLM(), entrada)
+
+    def normalizados(item):
+        payload['entry'][0]['messaging'] = [item]
+        return normalizar_eventos(payload, runtime.cuentas['instagram'])
+
+    await runtime.store.guardar_eventos(normalizados(m0))
+    assert await runtime.consumidor.paso()
+    assert await runtime.consumidor.paso()
+    cliente.enviados.clear()
+
+    await runtime.store.guardar_eventos(normalizados(referral))
+    await runtime.store.guardar_eventos(normalizados(m1))
+    assert await runtime.consumidor.paso()
+    assert await runtime.consumidor.paso()
+    assert any(SALUD in m.texto for _, m in cliente.enviados if hasattr(m, 'texto'))
+
+
 @pytest.mark.parametrize('falla_outbox', [False, True])
 async def test_referencia_preserva_la_opcion_previa_hasta_preparar_outbox(
     construir_runtime, monkeypatch, falla_outbox,

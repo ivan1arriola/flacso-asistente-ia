@@ -46,7 +46,7 @@ docker() {
     fi
     if [ -f .env.lock ]; then echo ocupado; else echo libre; fi >> actividad
     case "$6" in
-        up) return 0 ;;
+        up) [ -z "${RELEASE_ID+x}" ] || { echo "RELEASE_ID=$RELEASE_ID" >&2; return 1; } ;;
         exec) "$DEPLOY_PYTHON" -c "${!#}" || { : > ready-rechazado; return 1; } ;;
         *) return 1 ;;
     esac
@@ -110,3 +110,14 @@ def test_deploy_con_meta_activo_mantiene_candado_hasta_terminar_rollback(instala
     assert (tmp_path / "current").read_text() == "anterior"
     assert (tmp_path / "actividad").read_text() == "ocupado\nocupado\nocupado\n"
     assert not (tmp_path / ".env.lock").exists()
+
+
+def test_deploy_descarta_release_id_exportado_en_el_entorno(instalacion, tmp_path, monkeypatch):
+    monkeypatch.setenv("RELEASE_ID", "nueva")
+    monkeypatch.setenv("META_MESSENGER_ENABLED", "true")
+    resultado = instalacion()
+    assert resultado.returncode != 0
+    assert b"RELEASE_ID=" not in resultado.stderr
+    assert (tmp_path / ".env").read_text() == ENV_ANTERIOR
+    assert (tmp_path / "current").read_text() == "anterior"
+    assert (tmp_path / "actividad").read_text() == "ocupado\nocupado\nocupado\n"

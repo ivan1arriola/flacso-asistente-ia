@@ -117,11 +117,11 @@ async def _vincular_atribuciones(conn, nuevos: list[EventoMeta]) -> None:
         if evento.solo_atribucion:
             candidatas[evento.key] = evento
     for evento in sorted(candidatas.values(), key=lambda e: e.occurred_at, reverse=True):
-        mensaje = (await conn.execute(select(
-            inbox.c.event_key, inbox.c.status, inbox.c.referencia_tipo,
-        ).where(
+        mensaje = (await conn.execute(select(inbox.c.event_key).where(
             *_conversacion(evento), inbox.c.codigo != _ATRIBUCION,
             inbox.c.event_id.not_like('local-referral-%'),
+            inbox.c.status == 'pending',
+            inbox.c.referencia_tipo == '',
             inbox.c.occurred_at.between(
                 evento.occurred_at - _TOLERANCIA_ATRIBUCION, evento.occurred_at + _TOLERANCIA_ATRIBUCION,
             ),
@@ -129,10 +129,9 @@ async def _vincular_atribuciones(conn, nuevos: list[EventoMeta]) -> None:
         if mensaje is None:
             continue
         filtro = inbox.c.event_key == evento.key
-        if mensaje['status'] == 'pending' and not mensaje['referencia_tipo']:
-            referencia = select(*(inbox.c[campo] for campo in _CAMPOS_REFERENCIA)).where(filtro)
-            valores = (await conn.execute(referencia)).mappings().one()
-            await conn.execute(inbox.update().where(inbox.c.event_key == mensaje['event_key']).values(**valores))
+        referencia = select(*(inbox.c[campo] for campo in _CAMPOS_REFERENCIA)).where(filtro)
+        valores = (await conn.execute(referencia)).mappings().one()
+        await conn.execute(inbox.update().where(inbox.c.event_key == mensaje['event_key']).values(**valores))
         await conn.execute(inbox.update().where(filtro).values(status='done', text='', **_SIN_REFERENCIA))
 
 

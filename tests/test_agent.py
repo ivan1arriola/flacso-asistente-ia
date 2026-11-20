@@ -161,6 +161,33 @@ async def test_el_selector_recibe_el_contexto_y_la_fecha_de_hoy():
     assert (await sesion_de(store)).history[-2].text == "¿y la de pan?"
 
 
+async def test_pedido_abierto_con_referencia_sin_foco_distinto_continua_y_redacta_datos():
+    from asistente.domain.programas import Categoria, Foco
+    from helpers import interpretar
+
+    foco_genero = Foco(Categoria.OFERTA, 1, "Diploma en Género")
+    repo = RepoProgramas(
+        [resumen(1, "Diploma en Género", "diploma")],
+        [oferta(1, "Diploma en Género", "diploma")],
+    )
+    llm = ScriptLLM(
+        elegir("pedir_informacion", programa="Diploma en Género"),
+        interpretar(nombre="Ana", apellido="Pérez", correo="ana@example.com"),
+    )
+    agente, store, _ = armar(llm, repo)
+    await agente.responder(mensaje("quiero precios del diploma en género"))
+    msg_con_ref = replace(
+        mensaje("Soy Ana Pérez, mi correo es ana@example.com"),
+        foco=foco_genero,
+        origen="(respondió a la historia de «Diploma en Género»)",
+    )
+    await agente.responder(msg_con_ref)
+    sesion = await sesion_de(store)
+    assert sesion.estado.informacion.datos.nombre == "Ana"
+    assert sesion.estado.informacion.datos.correo == "ana@example.com"
+    assert all("Ana Pérez" not in m.text and "ana@example.com" not in m.text for m in sesion.history)
+
+
 # --- Concurrencia y utilidades ---------------------------------------------------------------
 
 
