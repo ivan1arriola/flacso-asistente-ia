@@ -284,3 +284,20 @@ async def test_configuracion_organiza_secciones_en_paneles_desplegables(app_con_
     assert '<summary class="seccion-cabecera"' in pagina.text
     assert 'name="v__gemini_model"' in pagina.text
     assert 'Aplicar cambios' in pagina.text
+
+
+async def test_iniciar_cuando_la_configuracion_es_invalida_arranca_sin_integracion(tmp_path):
+    url = f"sqlite+aiosqlite:///{tmp_path / 'invalida.db'}"
+
+    def construir(_):
+        raise ValueError("Falta el token de Instagram para moderar.")
+
+    estado_app = SimpleNamespace()
+    config_viva = ConfiguracionViva(estado_app, Settings(_env_file=None, database_url=url),
+                                    ConfiguracionStore(url), construir=construir)
+    await config_viva.iniciar()
+    try:
+        assert estado_app.runtime is None
+        assert estado_app.settings == config_viva.base
+    finally:
+        await config_viva.cerrar()

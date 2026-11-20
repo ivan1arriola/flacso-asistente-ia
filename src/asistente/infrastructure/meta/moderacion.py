@@ -79,6 +79,16 @@ class ModeracionStore:
             ).values(valores))
             return r.rowcount == 1
 
+    async def recuperar_interrumpidos(self) -> int:
+        """Tras un reinicio, lo que quedó en «procesando» vuelve a poder decidirse (o reenviarse si no hubo aviso)."""
+        await self.inicializar()
+        async with self._lock, self._engine.begin() as conn:
+            sin_aviso = await conn.execute(avisos.update().where(
+                avisos.c.estado == "procesando", avisos.c.mensaje_id.is_(None)).values(estado="aviso_fallido"))
+            con_aviso = await conn.execute(avisos.update().where(
+                avisos.c.estado == "procesando").values(estado="pendiente"))
+            return sin_aviso.rowcount + con_aviso.rowcount
+
     async def listar(self, limite: int = 50) -> list[dict]:
         await self.inicializar()
         async with self._engine.connect() as conn:

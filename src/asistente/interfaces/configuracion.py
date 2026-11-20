@@ -64,7 +64,12 @@ class ConfiguracionViva:
             # Sin la base o con un valor guardado inválido se arranca con el .env: nunca más permisivo.
             log.warning("No se pudo cargar la configuración del panel (%s); se usa el .env", type(exc).__name__)
             ajustes, efectivos = {}, self.base
-        runtime = self._construir(efectivos)
+        try:
+            runtime = self._construir(efectivos)
+        except ValueError as exc:
+            # Configuración incompleta (p. ej. moderación sin token): el panel sigue accesible para corregirla.
+            log.error("No se pudo armar la integración con Meta: %s", exc)
+            runtime = None
         if runtime is not None:
             await runtime.start()
         self.ajustes = ajustes

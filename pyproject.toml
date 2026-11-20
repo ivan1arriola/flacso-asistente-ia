@@ -20,6 +20,7 @@ dev = [
     "pytest>=8",
     "pytest-asyncio>=0.24",
     "aiosqlite>=0.20",
+    "pytest-cov>=5",
 ]
 
 [project.scripts]
@@ -40,5 +41,5 @@ where = ["src"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-# El umbral sube a 90 al cerrar los siguientes bloques del plan.
-addopts = "--cov=asistente --cov-branch --cov-report=term-missing:skip-covered --cov-fail-under=89"
+# El umbral global (--cov-fail-under) lo exigen CI y docker compose; sube a 90 al cerrar los bloques del plan.
+addopts = "--cov=asistente --cov-branch --cov-report=term-missing:skip-covered"

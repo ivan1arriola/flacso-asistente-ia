@@ -282,3 +282,24 @@ async def test_crear_un_aviso_que_ya_existe_devuelve_falso(tmp_path):
         assert await store.crear("c1", "P1", "texto", "insulto", "", "aviso") is False
     finally:
         await store.close()
+
+
+async def test_recuperar_interrumpidos_cuando_quedo_procesando_vuelve_a_poder_decidirse(tmp_path):
+    from asistente.infrastructure.meta.moderacion import ModeracionStore
+
+    store = ModeracionStore(f"sqlite+aiosqlite:///{tmp_path / 'a.db'}")
+    try:
+        await store.crear("sin_aviso", "P1", "t", "insulto", "", "aviso")
+        await store.crear("con_aviso", "P1", "t", "insulto", "", "aviso")
+        await store.fijar_mensaje("con_aviso", 7)
+        await store.crear("decidido", "P1", "t", "insulto", "", "aviso")
+        for c in ("sin_aviso", "con_aviso"):
+            await store.transicion(c, "pendiente", "procesando")
+        await store.transicion("decidido", "pendiente", "oculto", "ana")
+
+        assert await store.recuperar_interrumpidos() == 2
+        assert (await store.obtener("sin_aviso"))["estado"] == "aviso_fallido"
+        assert (await store.obtener("con_aviso"))["estado"] == "pendiente"
+        assert (await store.obtener("decidido"))["estado"] == "oculto"
+    finally:
+        await store.close()

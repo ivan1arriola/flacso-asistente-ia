@@ -72,6 +72,8 @@ class MetaRuntime:
             await self.comentarios.inicializar()
             await self.comentarios.recuperar_interrumpidos()
             self.consumidor_comentarios.iniciar()
+        if self.avisos_moderacion is not None:
+            await self.avisos_moderacion.recuperar_interrumpidos()
         if self.decisiones is not None and self.webhook_telegram:
             self.webhook_telegram_ok, self.webhook_telegram_motivo = await self.decisiones.registrar_webhook(
                 self.webhook_telegram)
