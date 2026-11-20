@@ -30,7 +30,7 @@ def test_texto_privado_con_acciones_las_numera_y_pide_responder_con_el_numero():
 # --- bucle y cierre ------------------------------------------------------------------------------------------
 
 
-async def test_iniciar_cuando_ya_hay_una_tarea_no_crea_otra_y_close_la_cancela(tmp_path):
+async def test_iniciar_cuando_ya_hay_una_tarea_no_crea_otra_y_close_la_termina_sin_cancelar(tmp_path):
     consumidor, store, sesiones = await _armar(tmp_path, ClienteFalso(), GENERO)
     try:
         consumidor.pausa = 0.01
@@ -39,7 +39,7 @@ async def test_iniciar_cuando_ya_hay_una_tarea_no_crea_otra_y_close_la_cancela(t
         consumidor.iniciar()
         assert consumidor._tarea is primera
         await consumidor.close()
-        assert consumidor._tarea is None and primera.cancelled()
+        assert consumidor._tarea is None and primera.done() and not primera.cancelled()
         await consumidor.close()  # sin tarea no hace nada
     finally:
         await store.close()

@@ -67,6 +67,7 @@ class ConsumidorMeta:
         self.enviar, self.ahora, self.pausa = enviar, ahora, pausa
         self._tarea = None
         self._recuperacion_pendiente = False
+        self._cerrando = False
         self.procesamiento_timeout = procesamiento_timeout
         self.disparadores, self.programas = disparadores, programas
         self.sesiones = sesiones
@@ -76,6 +77,7 @@ class ConsumidorMeta:
 
     def iniciar(self):
         if self._tarea is None:
+            self._cerrando = False
             self._tarea = asyncio.create_task(self._bucle())
 
     def activo(self) -> bool:
@@ -170,7 +172,7 @@ class ConsumidorMeta:
             """Lo vinculado a esa publicación o reel (con id numérico); de paso, se pregunta por ella si era nueva."""
             if self.publicaciones is None or evento.referencia_tipo not in ('publicacion', 'reel'):
                 return Vinculos()
-            await self.publicaciones.registrar_interaccion(media_id)
+            await self.publicaciones.registrar_interaccion(media_id, verificar=True)
             return await self.publicaciones.vinculos(media_id)
 
         decision = await resolver_publicacion(
@@ -238,7 +240,7 @@ class ConsumidorMeta:
                 return
 
     async def _bucle(self):
-        while True:
+        while not self._cerrando:
             try:
                 hubo_trabajo = await self.paso()
             except Exception as exc:
@@ -247,11 +249,12 @@ class ConsumidorMeta:
             if not hubo_trabajo:
                 await asyncio.sleep(self.pausa)
 
-    async def close(self):
+    async def close(self, espera: float = 10):
+        """Deja terminar el paso en curso hasta `espera` s; si no termina lo cancela y, al reiniciar, queda en revisión."""
         if self._tarea is not None:
-            self._tarea.cancel()
-            try:
-                await self._tarea
-            except asyncio.CancelledError:
-                pass
+            self._cerrando = True
+            hechas, _ = await asyncio.wait({self._tarea}, timeout=espera)
+            if not hechas:
+                self._tarea.cancel()
+                await asyncio.wait({self._tarea})
             self._tarea = None

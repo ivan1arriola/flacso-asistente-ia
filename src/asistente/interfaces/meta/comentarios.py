@@ -47,9 +47,11 @@ class ConsumidorComentarios:
         self.ventana = timedelta(hours=ventana_horas)
         self._tarea = None
         self._recuperacion_pendiente = False
+        self._cerrando = False
 
     def iniciar(self):
         if self._tarea is None:
+            self._cerrando = False
             self._tarea = asyncio.create_task(self._bucle())
 
     def _vigente(self, comentario) -> bool:
@@ -138,7 +140,7 @@ class ConsumidorComentarios:
                 return
 
     async def _bucle(self):
-        while True:
+        while not self._cerrando:
             try:
                 hubo_trabajo = await self.paso()
             except Exception as exc:
@@ -147,11 +149,12 @@ class ConsumidorComentarios:
             if not hubo_trabajo:
                 await asyncio.sleep(self.pausa)
 
-    async def close(self):
+    async def close(self, espera: float = 10):
+        """Deja terminar el paso en curso hasta `espera` s; si no termina lo cancela y, al reiniciar, queda en revisión."""
         if self._tarea is not None:
-            self._tarea.cancel()
-            try:
-                await self._tarea
-            except asyncio.CancelledError:
-                pass
+            self._cerrando = True
+            hechas, _ = await asyncio.wait({self._tarea}, timeout=espera)
+            if not hechas:
+                self._tarea.cancel()
+                await asyncio.wait({self._tarea})
             self._tarea = None

@@ -8,7 +8,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 
 from asistente.config import Settings, get_settings
 from asistente.infrastructure.storage.configuracion import ConfiguracionStore
@@ -100,7 +100,7 @@ def create_app(
 
     @app.get('/')
     async def index():
-        return {'service': 'Asistente FLACSO Uruguay', 'health': '/health', 'readiness': '/ready'}
+        return RedirectResponse('/admin', status_code=302)
 
     def cuenta(canal):
         activo = app.state.runtime

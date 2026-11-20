@@ -11,7 +11,7 @@ from collections.abc import Awaitable, Callable
 
 from pydantic import ValidationError
 
-from asistente.config import EDITABLES, Settings, con_ajustes
+from asistente.config import EDITABLES, RIESGO, Settings, con_ajustes
 from asistente.infrastructure.storage.configuracion import ConfiguracionStore
 from asistente.meta_container import build_meta_runtime
 
@@ -77,7 +77,7 @@ class ConfiguracionViva:
         self._estado.runtime = runtime
 
     async def aplicar(self, valores: dict[str, str], restaurar: list[str], usuario: str,
-                      confirmo_envios: bool = False) -> str | None:
+                      confirmacion: str = "") -> str | None:
         """Devuelve un motivo de rechazo, o None si quedó aplicado. Los mensajes nunca incluyen valores."""
         ajenas = sorted((set(valores) | set(restaurar)) - set(EDITABLES))
         if ajenas:
@@ -96,8 +96,10 @@ class ConfiguracionViva:
             except ValidationError as exc:
                 variables = sorted({str(e["loc"][0]) for e in exc.errors() if e.get("loc")})
                 return "Valor inválido en: " + ", ".join(variables) + "."
-            if nuevos.meta_send_enabled and not anteriores.meta_send_enabled and not confirmo_envios:
-                return "Para activar los envíos reales hay que marcar la confirmación."
+            # Comparar lo efectivo (no lo enviado) cubre también «volver al valor del .env».
+            riesgosas = [v for v in RIESGO if getattr(nuevos, v) != getattr(anteriores, v)]
+            if riesgosas and confirmacion.strip() != "CONFIRMAR":
+                return "Para cambiar " + ", ".join(riesgosas) + " hay que escribir CONFIRMAR en la zona de riesgo."
             if nuevos.entorno == "produccion" and (problemas := nuevos.problemas_produccion()):
                 return " ".join(problemas)
 

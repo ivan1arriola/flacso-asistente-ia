@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 
+from pydantic import SecretStr
+
 from asistente.config import Settings
 from asistente.container import build_application
 from asistente.application.comentarios import AtenderComentario
@@ -108,7 +110,7 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
         raise ValueError('Configurar el proveedor del asistente antes de habilitar Meta.')
     # El modo de ensayo tampoco debe disparar el registro institucional real.
     efectivos = settings if settings.meta_send_enabled else settings.model_copy(
-        update={'flacso_inquiries_token': ''}
+        update={'flacso_inquiries_token': SecretStr('')}
     )
     app = build_application(efectivos)
     store = MetaEventStore(

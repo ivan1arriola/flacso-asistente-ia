@@ -260,10 +260,8 @@ def _build_llm(settings: Settings) -> LLMClient:
 
 
 def build_registro(settings: Settings) -> RegistroConsultas:
-    if settings.flacso_inquiries_token:
-        return WordPressRegistroConsultas(
-            settings.wordpress_base_url, settings.flacso_inquiries_token
-        )
+    if token := settings.flacso_inquiries_token.get_secret_value():
+        return WordPressRegistroConsultas(settings.wordpress_base_url, token)
     return SimuladorRegistroConsultas()
 
 

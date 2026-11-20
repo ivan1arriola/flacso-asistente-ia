@@ -112,8 +112,9 @@ def test_no_arranca_moderando_sin_telegram_y_el_motivo_no_incluye_valores():
 
 def test_lo_necesario_es_editable_desde_el_panel_y_los_secretos_no_se_muestran():
     assert EDITABLES["telegram_bot_token"].tipo == "secreto"
-    for variable in ("telegram_chat_id", "telegram_usuarios_autorizados", "public_base_url"):
+    for variable in ("telegram_chat_id", "telegram_usuarios_autorizados"):
         assert EDITABLES[variable].grupo == "Telegram"
+    assert EDITABLES["public_base_url"].grupo == "Servidor"
     assert EDITABLES["meta_moderacion_enabled"].grupo == "Instagram"
     assert "meta_moderacion_ocultar" not in EDITABLES  # la decisión es siempre humana
     assert valor_visible(_config(), "telegram_bot_token") == "configurada"

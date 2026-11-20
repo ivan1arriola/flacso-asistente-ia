@@ -102,11 +102,13 @@ class PublicacionStore:
                 publicaciones.c.publicacion_id == publicacion_id))).mappings().first()
             return dict(fila) if fila else None
 
-    async def listar(self, estado: str | None = None, limite: int = 200) -> list[dict]:
+    async def listar(self, estado: str | tuple[str, ...] | None = None, limite: int = 200) -> list[dict]:
+        """Las más nuevas primero; el filtro por estado (uno o varios) se aplica antes del límite."""
         await self.inicializar()
         consulta = select(publicaciones).order_by(publicaciones.c.creado_en.desc()).limit(limite)
         if estado:
-            consulta = consulta.where(publicaciones.c.estado == estado)
+            estados = (estado,) if isinstance(estado, str) else tuple(estado)
+            consulta = consulta.where(publicaciones.c.estado.in_(estados))
         async with self._engine.connect() as conn:
             return [dict(f) for f in (await conn.execute(consulta)).mappings()]
 

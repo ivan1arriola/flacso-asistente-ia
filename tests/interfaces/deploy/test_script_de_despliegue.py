@@ -9,11 +9,11 @@ from pathlib import Path
 
 import pytest
 
-DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
+DEPLOY = Path(__file__).resolve().parents[3] / "deploy"
 ENV_ANTERIOR = "RELEASE_ID=anterior\nGEMINI_API_KEY=clave-de-prueba\n"
 
 
-def test_compose_solo_confia_en_los_rangos_de_proxy_previstos():
+def test_compose_cuando_se_arma_solo_confia_en_los_rangos_de_proxy_previstos():
     compose = (DEPLOY / "compose.production.yml").read_text(encoding="utf-8")
     linea = next(linea for linea in compose.splitlines() if '"--forwarded-allow-ips"' in linea)
     comando = json.loads(linea.partition(": ")[2])
@@ -67,7 +67,7 @@ docker() {
     return ejecutar
 
 
-def test_deploy_rechaza_el_candado_de_asistente_config(instalacion, tmp_path):
+def test_deploy_cuando_asistente_config_tiene_el_candado_lo_rechaza(instalacion, tmp_path):
     candado = tmp_path / ".env.lock"
     descriptor = os.open(candado, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     os.close(descriptor)
@@ -80,7 +80,7 @@ def test_deploy_rechaza_el_candado_de_asistente_config(instalacion, tmp_path):
 
 
 @pytest.mark.parametrize("release", ["faltante", ".", ".."])
-def test_deploy_rechaza_release_invalida_sin_tocar_instalacion(instalacion, tmp_path, release):
+def test_deploy_cuando_la_release_es_invalida_la_rechaza_sin_tocar_la_instalacion(instalacion, tmp_path, release):
     assert instalacion(release).returncode != 0
     assert (tmp_path / ".env").read_text() == ENV_ANTERIOR
     assert (tmp_path / "current").read_text() == "anterior"
@@ -90,7 +90,7 @@ def test_deploy_rechaza_release_invalida_sin_tocar_instalacion(instalacion, tmp_
 
 
 @pytest.mark.parametrize("banderas", [None, "false"], ids=["omitidas", "desactivadas"])
-def test_deploy_sano_con_meta_desactivado_borra_respaldo(instalacion, tmp_path, monkeypatch, banderas):
+def test_deploy_cuando_esta_sano_con_meta_desactivado_borra_el_respaldo(instalacion, tmp_path, monkeypatch, banderas):
     if banderas:
         monkeypatch.setenv("META_INSTAGRAM_ENABLED", banderas)
         monkeypatch.setenv("META_MESSENGER_ENABLED", banderas)
@@ -103,7 +103,7 @@ def test_deploy_sano_con_meta_desactivado_borra_respaldo(instalacion, tmp_path, 
     assert not (tmp_path / ".env.lock").exists()
 
 
-def test_deploy_con_meta_activo_mantiene_candado_hasta_terminar_rollback(instalacion, tmp_path, monkeypatch):
+def test_deploy_cuando_meta_esta_activo_mantiene_el_candado_hasta_terminar_el_rollback(instalacion, tmp_path, monkeypatch):
     monkeypatch.setenv("META_MESSENGER_ENABLED", "true")
     assert instalacion().returncode != 0
     assert (tmp_path / ".env").read_text() == ENV_ANTERIOR
@@ -112,7 +112,7 @@ def test_deploy_con_meta_activo_mantiene_candado_hasta_terminar_rollback(instala
     assert not (tmp_path / ".env.lock").exists()
 
 
-def test_deploy_descarta_release_id_exportado_en_el_entorno(instalacion, tmp_path, monkeypatch):
+def test_deploy_cuando_el_entorno_exporta_release_id_lo_descarta(instalacion, tmp_path, monkeypatch):
     monkeypatch.setenv("RELEASE_ID", "nueva")
     monkeypatch.setenv("META_MESSENGER_ENABLED", "true")
     resultado = instalacion()

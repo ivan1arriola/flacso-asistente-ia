@@ -83,7 +83,7 @@ async def test_modo_ensayo_no_usa_token_de_registro_institucional(tmp_path, monk
         pass
 
     def construir(settings):
-        vistos.append(settings.flacso_inquiries_token)
+        vistos.append(settings.flacso_inquiries_token.get_secret_value())
         return SimpleNamespace(agent=ChatFicticio(), start=noop, close=noop, store=None, api=None)
 
     monkeypatch.setattr(meta_container, 'build_application', construir)

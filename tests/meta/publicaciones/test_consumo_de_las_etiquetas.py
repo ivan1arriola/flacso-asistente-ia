@@ -342,15 +342,23 @@ async def test_un_disparador_explicito_de_la_publicacion_gana_sobre_las_etiqueta
     assert any(SALUD in t for t in textos) and not any(MAESTRIA in t for t in textos)
 
 
+def _instagram_con_la_propia():
+    from asistente.infrastructure.meta.models import PublicacionMeta
+
+    instagram = InstagramFalso()
+    instagram.por_id[MEDIA_ID] = PublicacionMeta(MEDIA_ID, "Convocatoria", "https://www.instagram.com/p/X/", "", "")
+    return instagram
+
+
 async def test_un_dm_sobre_una_publicacion_desconocida_la_registra_y_avisa_por_telegram(dm):
-    m = await dm(_payload())
+    m = await dm(_payload(), instagram=_instagram_con_la_propia())
     await _correr(m)
     await asyncio.gather(*m.e.servicio._tareas)
     assert (await m.e.store.obtener(MEDIA_ID))["estado"] == "preguntada" and len(m.e.telegram.mensajes) == 1
 
 
 async def test_un_dm_sobre_un_reel_con_id_numerico_tambien_se_registra(dm):
-    m = await dm(_payload("ig_reel"))
+    m = await dm(_payload("ig_reel"), instagram=_instagram_con_la_propia())
     await _correr(m)
     await asyncio.gather(*m.e.servicio._tareas)
     assert await m.e.store.obtener(MEDIA_ID) is not None
@@ -363,7 +371,8 @@ async def test_un_dm_que_llega_por_un_enlace_se_registra_con_el_id_que_da_graph(
     from asistente.infrastructure.meta.models import PublicacionMeta
 
     instagram = InstagramFalso()
-    instagram.por_id["COD111"] = PublicacionMeta("456", "Epígrafe", "https://www.instagram.com/p/COD111/", "", "")
+    instagram.por_id["COD111"] = instagram.por_id["456"] = PublicacionMeta(
+        "456", "Epígrafe", "https://www.instagram.com/p/COD111/", "", "")
     m = await dm(payload, instagram=instagram)
     await _correr(m)
     await asyncio.gather(*m.e.servicio._tareas)
@@ -424,3 +433,10 @@ def test_validar_disparador_explica_por_que_no_se_puede_guardar(disparador, moti
     from asistente.application.comentarios import validar_disparador
 
     assert validar_disparador(disparador) == motivo
+
+
+async def test_un_dm_que_comparte_una_publicacion_ajena_no_se_registra_ni_avisa(dm):
+    m = await dm(_payload())
+    await _correr(m)
+    await asyncio.gather(*m.e.servicio._tareas)
+    assert await m.e.store.obtener(MEDIA_ID) is None and m.e.telegram.mensajes == []
