@@ -73,11 +73,20 @@ class AdminUsuarioStore:
             await conn.execute(usuarios.insert().values(usuario=usuario, hash_clave=calculado, rol=rol, activo=True))
             return True
 
-    async def cambiar_clave(self, usuario: str, clave: str) -> bool:
+    async def cambiar_clave(
+        self, usuario: str, clave: str, *, hash_previo: str | None = None, reactivar: bool = False,
+    ) -> bool:
         await self.inicializar()
         calculado = await asyncio.to_thread(hash_clave, clave)
+        consulta = update(usuarios).where(usuarios.c.usuario == usuario).values(hash_clave=calculado)
+        if reactivar:
+            consulta = consulta.values(activo=True)
+        else:
+            consulta = consulta.where(usuarios.c.activo.is_(True))
+        if hash_previo is not None:
+            consulta = consulta.where(usuarios.c.hash_clave == hash_previo)
         async with self._engine.begin() as conn:
-            r = await conn.execute(update(usuarios).where(usuarios.c.usuario == usuario).values(hash_clave=calculado, activo=True))
+            r = await conn.execute(consulta)
             return r.rowcount == 1
 
     async def desactivar(self, usuario: str) -> bool:

@@ -8,7 +8,9 @@ import httpx
 import pytest
 
 from asistente.config import Settings
+from asistente.infrastructure.meta import admin_usuarios
 from asistente.infrastructure.meta.admin_usuarios import AdminUsuarioStore
+from asistente.interfaces import admin
 from asistente.interfaces.meta.http import create_app
 
 BASE = "https://prueba"
@@ -34,15 +36,26 @@ async def app_panel(tmp_path):
         await app.state.admin_disparadores.close()
 
 
-async def test_cinco_fallos_bloquean_al_usuario_pero_otro_puede_entrar(app_panel):
+@pytest.fixture
+def reloj_admin(monkeypatch):
+    reloj = [1000.0]
+    monkeypatch.setattr(admin, "time", SimpleNamespace(monotonic=lambda: reloj[0], time=time.time))
+    return reloj
+
+
+async def test_cinco_fallos_bloquean_al_usuario_pero_otro_puede_entrar(app_panel, reloj_admin):
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app_panel, client=("10.0.0.1", 12345)),
         base_url=BASE,
     ) as http_bloqueado:
-        ultima = None
-        for _ in range(5):
-            ultima = await http_bloqueado.post("/admin/entrar", data={"usuario": "admin", "clave": "incorrecta"})
-        assert ultima is not None and "Demasiados intentos" in ultima.text
+        for intento, espera in enumerate((2, 4, 8, 16, 32), start=1):
+            ahora = reloj_admin[0]
+            fallo = await http_bloqueado.post("/admin/entrar", data={"usuario": "admin", "clave": "incorrecta"})
+            assert "Usuario o clave incorrectos" in fallo.text
+            assert admin._fallos["u:admin"][:2] == (intento, ahora + espera)
+            assert admin._fallos["i:10.0.0.1"][:2] == (intento, ahora + espera)
+            if intento < 5:
+                reloj_admin[0] += espera + 0.5
 
         con_clave_correcta = await http_bloqueado.post(
             "/admin/entrar",
@@ -107,47 +120,73 @@ async def test_tras_cambiar_la_clave_de_arranque_el_admin_token_no_sirve_para_en
             await app.state.admin_disparadores.close()
 
 
-async def test_fallos_no_conserva_entradas_vencidas(app_panel, monkeypatch):
-    import asistente.interfaces.admin as admin
-    from asistente.interfaces.admin import _fallos
-
-    reloj = [1000.0]
-    # Solo el `time` de admin: parchear el módulo global congela el reloj de asyncio y cuelga el sleep.
-    monkeypatch.setattr(admin, "time", SimpleNamespace(monotonic=lambda: reloj[0], time=time.time))
-
+async def test_fallos_se_reinician_tras_quince_minutos_sin_fallos(app_panel, reloj_admin):
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app_panel, client=("10.0.0.1", 12345)),
         base_url=BASE,
     ) as c1:
         await c1.post("/admin/entrar", data={"usuario": "viejo", "clave": "incorrecta"})
-    assert "u:viejo" in _fallos and "i:10.0.0.1" in _fallos
 
-    reloj[0] = 1001.0
+        reloj_admin[0] = 1002.5
+        await c1.post("/admin/entrar", data={"usuario": "viejo", "clave": "incorrecta"})
+
+        reloj_admin[0] = 1902
+        fallo = await c1.post("/admin/entrar", data={"usuario": "viejo", "clave": "incorrecta"})
+        assert "Usuario o clave incorrectos" in fallo.text
+        assert admin._fallos["u:viejo"][:2] == (3, 1910)
+
+        reloj_admin[0] = 2802
+        fallo = await c1.post("/admin/entrar", data={"usuario": "viejo", "clave": "incorrecta"})
+        assert "Usuario o clave incorrectos" in fallo.text
+        assert admin._fallos["u:viejo"] == admin._fallos["i:10.0.0.1"] == (1, 2804, 2802)
+
+    reloj_admin[0] = 3702
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app_panel, client=("10.0.0.2", 12345)),
         base_url=BASE,
     ) as c2:
         await c2.post("/admin/entrar", data={"usuario": "reciente", "clave": "incorrecta"})
-    assert "u:reciente" in _fallos and "i:10.0.0.2" in _fallos
+    assert set(admin._fallos) == {"u:reciente", "i:10.0.0.2"}
 
-    # A los 1002.5 s vencieron las entradas de t=1000 (hasta=1002), pero siguen vigentes las de t=1001 (hasta=1003).
-    reloj[0] = 1002.5
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app_panel, client=("10.0.0.3", 12345)),
-        base_url=BASE,
-    ) as c3:
-        r = await c3.post(
-            "/admin/entrar",
-            data={"usuario": "editora", "clave": "clave-editora-suficientemente-larga"},
-        )
-        assert r.status_code == 303
-        assert "u:viejo" not in _fallos and "i:10.0.0.1" not in _fallos
-        assert "u:reciente" in _fallos and "i:10.0.0.2" in _fallos
 
-        reloj[0] = 1005.0
-        r2 = await c3.post(
-            "/admin/entrar",
-            data={"usuario": "editora", "clave": "clave-editora-suficientemente-larga"},
+@pytest.mark.parametrize("baja", [True, False], ids=["baja", "otra-clave"])
+async def test_cambio_de_clave_respeta_un_cambio_concurrente(app_panel, monkeypatch, baja):
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app_panel), base_url=BASE) as http:
+        clave_actual = "clave-editora-suficientemente-larga"
+        clave_nueva = "clave-definitiva-larga"
+        clave_concurrente = "clave-del-reinicio"
+        ingreso = await http.post("/admin/entrar", data={"usuario": "editora", "clave": clave_actual})
+        assert ingreso.status_code == 303
+        pagina = await http.get("/admin/clave")
+        csrf = re.search(r"""name=['"]csrf['"] value=['"]([^'"]+)['"]""", pagina.text)
+        assert csrf is not None
+
+        usuarios = app_panel.state.admin_usuarios
+        to_thread = admin_usuarios.asyncio.to_thread
+
+        async def calcular_con_cambio_concurrente(funcion, clave):
+            calculado = await to_thread(funcion, clave)
+            if clave == clave_nueva:
+                if baja:
+                    assert await usuarios.desactivar("editora")
+                else:
+                    assert await usuarios.cambiar_clave("editora", clave_concurrente)
+            return calculado
+
+        monkeypatch.setattr(admin_usuarios, "asyncio", SimpleNamespace(to_thread=calcular_con_cambio_concurrente))
+        respuesta = await http.post(
+            "/admin/clave",
+            data={
+                "csrf": csrf.group(1),
+                "actual": clave_actual,
+                "nueva": clave_nueva,
+                "repetir": clave_nueva,
+            },
         )
-        assert r2.status_code == 303
-        assert _fallos == {}
+
+        despues = await usuarios.obtener("editora")
+        assert despues["activo"] == (not baja)
+        assert admin_usuarios.verificar_clave(clave_actual if baja else clave_concurrente, despues["hash_clave"])
+        assert respuesta.status_code == 303
+        assert respuesta.headers["location"] == "/admin/entrar"
+        assert "set-cookie" not in respuesta.headers

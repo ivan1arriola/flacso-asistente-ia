@@ -33,7 +33,8 @@ DURACION = 8 * 3600
 RUTA = "/admin"
 _PARAMETRO = {"ficha_programa": "programa", "contacto": "programa", "buscar_programas": "consulta", "eventos": "consulta", "preguntas_frecuentes": "consulta", "convenios": "institucion"}
 _CON_TIPO = {"ficha_programa", "buscar_programas", "proximas_convocatorias", "contacto"}
-_fallos: dict[str, tuple[int, float]] = {}
+_RETENCION_FALLOS = 15 * 60
+_fallos: dict[str, tuple[int, float, float]] = {}
 
 
 def _codigo_de_publicacion(texto: str) -> str:
@@ -163,11 +164,12 @@ def crear_router(settings: Settings) -> APIRouter:
         datos = await _leer_form(request)
         nombre, clave = datos.get("usuario", "").strip(), datos.get("clave", "")
         ip = request.client.host if request.client else "desconocida"
+        llaves = ("u:" + nombre.casefold(), "i:" + ip)
         ahora = time.monotonic()
-        for llave in [k for k, (_, hasta) in _fallos.items() if hasta < ahora]:
+        for llave in [k for k, (_, _, ultimo_fallo) in _fallos.items() if ahora - ultimo_fallo >= _RETENCION_FALLOS]:
             del _fallos[llave]
-        for llave in ("u:" + nombre.casefold(), "i:" + ip):
-            n, hasta = _fallos.get(llave, (0, 0))
+        for llave in llaves:
+            _, hasta, _ = _fallos.get(llave, (0, 0, 0))
             if ahora < hasta:
                 return _pagina("Entrar", "<p>Demasiados intentos. Esperá un momento.</p>")
         cuenta = await usuarios.obtener(nombre)
@@ -179,13 +181,16 @@ def crear_router(settings: Settings) -> APIRouter:
             valido, bootstrap = True, True
         if not valido:
             logging.getLogger("asistente.admin").warning("login fallido")
-            for llave in ("u:" + nombre.casefold(), "i:" + ip):
-                n, _ = _fallos.get(llave, (0, 0)); n += 1
+            ahora = time.monotonic()
+            for llave in llaves:
+                n, _, _ = _fallos.get(llave, (0, 0, 0))
+                n += 1
                 espera = min(300, 2 ** min(n, 8))
-                _fallos[llave] = (n, ahora + espera)
+                _fallos[llave] = (n, ahora + espera, ahora)
             await asyncio.sleep(0.15)
             return HTMLResponse(admin_vistas.vista_login("Usuario o clave incorrectos."))
-        _fallos.pop("u:" + nombre.casefold(), None); _fallos.pop("i:" + ip, None)
+        for llave in llaves:
+            _fallos.pop(llave, None)
         if not bootstrap:
             await usuarios.registrar_ingreso(nombre)
         return cookie(nombre, cuenta["rol"], bootstrap)
@@ -204,10 +209,14 @@ def crear_router(settings: Settings) -> APIRouter:
     async def clave_post(request: Request):
         s, d = await formulario(request); usuarios, _ = persistente(request)
         cuenta = await usuarios.obtener(s['usuario'])
-        if not await asyncio.to_thread(verificar_clave, d.get('actual',''), cuenta['hash_clave']) or len(d.get('nueva','')) < MIN_CLAVE or d.get('nueva') != d.get('repetir') or (token and hmac.compare_digest(d.get('nueva','').encode(), token.encode())):
+        if cuenta is None or not cuenta["activo"]:
+            return RedirectResponse(RUTA + "/entrar", status_code=303)
+        hash_previo = cuenta["hash_clave"]
+        if not await asyncio.to_thread(verificar_clave, d.get('actual',''), hash_previo) or len(d.get('nueva','')) < MIN_CLAVE or d.get('nueva') != d.get('repetir') or (token and hmac.compare_digest(d.get('nueva','').encode(), token.encode())):
             html = admin_vistas.vista_cambiar_clave(type("SesionVista", (), s)(), f"La clave debe tener al menos {MIN_CLAVE} caracteres y coincidir.")
             return HTMLResponse(html, status_code=400)
-        await usuarios.cambiar_clave(s['usuario'], d['nueva'])
+        if not await usuarios.cambiar_clave(s["usuario"], d["nueva"], hash_previo=hash_previo):
+            return RedirectResponse(RUTA + "/entrar", status_code=303)
         return cookie(s['usuario'], s['rol'])
 
     async def publicaciones(request: Request, espera: float = 20) -> tuple[list, str]:
@@ -582,7 +591,8 @@ def crear_router(settings: Settings) -> APIRouter:
     async def usuarios_reiniciar(request: Request):
         _,d=await formulario(request,'admin'); users,_=persistente(request)
         if len(d.get('clave',''))<MIN_CLAVE: raise HTTPException(400)
-        await users.cambiar_clave(d.get('usuario',''),d['clave']); return RedirectResponse('/admin/usuarios',status_code=303)
+        await users.cambiar_clave(d.get("usuario", ""), d["clave"], reactivar=True)
+        return RedirectResponse("/admin/usuarios", status_code=303)
 
     @router.get('/admin/api/programas')
     async def api_programas(request: Request, q: str=''):
