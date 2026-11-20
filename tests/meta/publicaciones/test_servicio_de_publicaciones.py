@@ -430,3 +430,80 @@ async def test_vinculos_de_una_publicacion_no_etiquetada_es_vacio(construir, est
 @pytest.mark.parametrize("identificador", ["999", "", "historia"])
 async def test_vinculos_de_una_publicacion_desconocida_o_sin_id_numerico_es_vacio(construir, identificador):
     assert await construir().servicio.vinculos(identificador) == Vinculos()
+
+
+# --- Correcciones de la revisión del bloque B ----------------------------------------------------------
+
+
+def test_segundos_hasta_la_proxima_corrida_en_el_dia_del_cambio_de_hora_cuenta_horas_reales():
+    nueva_york = ZoneInfo("America/New_York")  # el 1/11/2026 termina el horario de verano: de 10:00 EDT a 9:00 EST son 24 h reales
+    assert segundos_hasta_la_proxima_corrida(datetime(2026, 10, 31, 14, 0, tzinfo=UTC), nueva_york) == 24 * 3600
+
+
+async def test_close_cierra_tambien_el_almacen(construir):
+    e = construir()
+    cerrados = []
+    original = e.store.close
+
+    async def espia():
+        cerrados.append(True)
+        await original()
+
+    e.store.close = espia
+    await e.servicio.close()
+    assert cerrados == [True]
+
+
+async def test_registrar_interaccion_verificando_una_publicacion_ajena_no_la_guarda_ni_avisa(construir):
+    e = construir()
+    await e.servicio.registrar_interaccion("999", verificar=True)
+    await esperar_segundo_plano(e)
+    assert await e.store.obtener("999") is None and e.telegram.mensajes == []
+
+
+async def test_registrar_interaccion_verificando_una_propia_la_guarda_con_enlace_y_epigrafe_y_avisa(construir):
+    e = construir()
+    e.instagram.por_id["111"] = publicacion(111, f"Abrimos  {MAESTRIA}")
+    await e.servicio.registrar_interaccion("111", verificar=True)
+    await esperar_segundo_plano(e)
+    fila = await e.store.obtener("111")
+    assert fila["enlace"] == "https://www.instagram.com/p/COD111/" and fila["epigrafe"] == f"Abrimos {MAESTRIA}"
+    assert len(e.telegram.mensajes) == 1
+
+
+async def test_registrar_interaccion_verificando_una_ya_conocida_no_consulta_graph(construir):
+    e = construir()
+    await e.store.insertar("111", estado="etiquetada")
+    e.instagram.obtener_publicacion = None  # si se llamara, fallaría
+    await e.servicio.registrar_interaccion("111", verificar=True)
+    assert e.telegram.mensajes == []
+
+
+async def test_avisar_si_se_resolvio_en_el_panel_mientras_se_enviaba_cierra_el_aviso(construir):
+    e = construir()
+    await e.store.insertar("111", "https://www.instagram.com/p/COD111/", f"Abrimos {MAESTRIA}")
+    enviar = e.telegram.enviar_con_botones
+
+    async def enviar_y_resolver(texto, botones):
+        await e.store.guardar("111", {"programas": [1], "seminarios": [], "eventos": []}, "ana")
+        return await enviar(texto, botones)
+
+    e.telegram.enviar_con_botones = enviar_y_resolver
+    assert await e.servicio.avisar("111") is True
+    assert (await e.store.obtener("111"))["estado"] == "etiquetada"
+    mensaje_id, texto, botones = e.telegram.ediciones[-1]
+    assert mensaje_id == 1001 and texto.endswith("Ya resuelta en el panel.") and botones is None
+
+
+async def test_vinculos_con_un_evento_que_ya_paso_lo_descarta(construir):
+    e = construir()
+    await e.store.insertar("111")
+    await e.store.guardar("111", {"programas": [], "seminarios": [], "eventos": [50, 77]}, "ana")
+    assert await e.servicio.vinculos("111") == Vinculos((), (50,))
+
+
+async def test_vinculos_con_los_eventos_caidos_conserva_los_guardados(construir):
+    e = construir(eventos=EventosCaidos())
+    await e.store.insertar("111")
+    await e.store.guardar("111", {"programas": [], "seminarios": [], "eventos": [50, 77]}, "ana")
+    assert await e.servicio.vinculos("111") == Vinculos((), (50, 77))

@@ -53,7 +53,7 @@ def segundos_hasta_la_proxima_corrida(ahora: datetime, zona: ZoneInfo) -> float:
     objetivo = datetime.combine(local.date(), HORA, zona)
     if objetivo <= local:
         objetivo = datetime.combine(local.date() + timedelta(days=1), HORA, zona)
-    return (objetivo - local).total_seconds()
+    return (objetivo - ahora).total_seconds()  # aware de distinta zona: resta real, también con horario de verano
 
 
 def _fecha(texto: str) -> datetime | None:
@@ -113,6 +113,7 @@ class Publicaciones:
                 tarea.cancel()
         await asyncio.gather(*(t for t in (self._diaria, *self._tareas) if t is not None), return_exceptions=True)
         self._diaria = None
+        await self.store.close()
 
     # --- Detección -----------------------------------------------------------------------------------
 
@@ -151,10 +152,18 @@ class Publicaciones:
             enviados += await self.avisar(fila["publicacion_id"])
         return enviados
 
-    async def registrar_interaccion(self, publicacion_id: str) -> None:
-        """Alguien comentó o escribió sobre esta publicación: si no la conocíamos, se pregunta por ella."""
+    async def registrar_interaccion(self, publicacion_id: str, verificar: bool = False) -> None:
+        """Alguien comentó o escribió sobre esta publicación: si no la conocíamos, se pregunta por ella.
+
+        `verificar`: en un DM se puede compartir una publicación ajena; solo se registra si Graph la reconoce
+        como de la cuenta (si no, cualquiera podría llenar el chat de Telegram de avisos)."""
         if not es_media_id(publicacion_id):
             return
+        if verificar and await self.store.obtener(publicacion_id) is None:
+            publicacion = await self.instagram.obtener_publicacion(publicacion_id)
+            if publicacion is None:
+                return
+            await self.store.insertar(publicacion_id, publicacion.permalink, " ".join(publicacion.titulo.split()))
         await self.store.insertar(publicacion_id)
         fila = await self.store.obtener(publicacion_id)
         if fila and fila["estado"] == "pendiente":
@@ -218,6 +227,10 @@ class Publicaciones:
             return False
         self.ultimo_error = ""
         await self.store.avisada(publicacion_id, mensaje_id)
+        fila = await self.store.obtener(publicacion_id)
+        if fila["estado"] != "preguntada":
+            # Se resolvió en el panel mientras se enviaba: el aviso no debe quedar con botones.
+            await self._cerrar_aviso(fila, "Ya resuelta en el panel.", mensaje_id)
         return True
 
     # --- Decisiones (Telegram y panel) ---------------------------------------------------------------
@@ -283,4 +296,12 @@ class Publicaciones:
         catalogo = await self.catalogo.listar() if fila["programas"] or fila["seminarios"] else []
         claves = [(Categoria.OFERTA, i) for i in fila["programas"]] + [(Categoria.SEMINARIO, i) for i in fila["seminarios"]]
         nombres = tuple(p.nombre for clave in claves for p in catalogo if (p.categoria, p.id) == clave)
-        return Vinculos(nombres, tuple(fila["eventos"]))
+        eventos = tuple(fila["eventos"])
+        if eventos:
+            # Los eventos ya realizados no cuentan: sin vigentes, la respuesta sigue por el epígrafe o la IA.
+            try:
+                vigentes = {e.id for e in await self.eventos.listar(texto=None, desde=self.ahora(), limite=100)}
+            except Exception:
+                vigentes = set(eventos)
+            eventos = tuple(i for i in eventos if i in vigentes)
+        return Vinculos(nombres, eventos)
