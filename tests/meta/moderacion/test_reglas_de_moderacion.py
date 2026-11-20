@@ -55,7 +55,7 @@ def test_un_correo_escrito_en_el_comentario_no_se_toma_por_un_enlace():
     assert marcado("escribime a juan@mail.com o entrá a https://estafa.xyz/promo")  # el enlace de verdad sí
 
 
-def test_la_motivo_dice_que_encontro_y_por_que():
+def test_motivo_cuando_hay_insulto_dice_que_encontro_y_por_que():
     v = evaluar_reglas("SOS UN PELOTUDO!!!")
     assert "insulto «pelotudo»" in v.motivo and "dirigido a alguien" in v.motivo
     assert "mayúsculas" in v.motivo and "signos repetidos" in v.motivo

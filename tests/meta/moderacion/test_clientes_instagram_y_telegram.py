@@ -20,7 +20,7 @@ def _meta(manejador):
 
 
 @pytest.mark.parametrize("ocultar,valor", [(True, "true"), (False, "false")])
-async def test_ocultar_usa_hide_en_el_comentario(ocultar, valor):
+async def test_ocultar_cuando_se_pide_llama_hide_en_el_comentario(ocultar, valor):
     pedidos = []
 
     def manejador(request):
@@ -33,7 +33,7 @@ async def test_ocultar_usa_hide_en_el_comentario(ocultar, valor):
     assert p.url.params["hide"] == valor and p.headers["authorization"] == "Bearer token-ficticio"
 
 
-async def test_eliminar_usa_delete_sobre_el_comentario():
+async def test_eliminar_cuando_se_pide_llama_delete_sobre_el_comentario():
     pedidos = []
 
     def manejador(request):

@@ -428,7 +428,7 @@ def test_normaliza_tres_rutas_de_anuncio_y_conserva_ids(ruta):
     assert normalizar_eventos(payload, cuenta) == [evento]
 
 
-def test_reel_de_instagram_en_messenger_sin_texto():
+def test_reel_compartido_en_messenger_cuando_no_tiene_texto_es_referencia():
     payload = cargar('messenger_reel_instagram_compartido')
     cuenta = MetaCuenta('messenger', payload['entry'][0]['id'], '', '', '', '')
     [evento] = normalizar_eventos(payload, cuenta)
@@ -437,7 +437,7 @@ def test_reel_de_instagram_en_messenger_sin_texto():
     assert evento.text == ''
 
 
-def test_adjunto_con_solo_url_es_una_referencia():
+def test_adjunto_cuando_trae_solo_url_es_publicacion_sin_id_ni_titulo():
     payload = cargar('instagram_publicacion_compartida')
     entrada = payload['entry'][0]['messaging'][0]
     entrada['message']['attachments'] = [{'type': 'share', 'payload': {'url': 'https://cdn.example.test/recurso'}}]

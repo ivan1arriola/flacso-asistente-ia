@@ -71,7 +71,7 @@ def test_un_disparador_inactivo_no_cuenta():
     assert resolver("género", "P1", [apagado]).accion == "ignorar"
 
 
-def test_validacion_de_disparadores():
+def test_validar_disparador_cuando_es_invalido_dice_por_que():
     assert validar_disparador(GENERO) is None
     assert "una de" in validar_disparador(Disparador("x", ("a",), "pedir_informacion"))
     assert "parámetros" in validar_disparador(Disparador("x", ("a",), "ficha_programa", {"aspecto": "nada"}))
@@ -196,7 +196,7 @@ def test_en_otra_publicacion_ese_mismo_pedido_solo_pregunta():
     assert resolver("Me interesa", "P2", [LISTA_INAU]).accion == "aclarar"
 
 
-def test_validacion_de_la_lista_de_propuestas():
+def test_validar_lista_de_propuestas_cuando_tiene_menos_de_dos_o_sin_lista_rechaza():
     assert validar_disparador(LISTA_INAU) is None
     una = Disparador("x", (), "elegir_programa", {"programas": ["Solo una"]}, publicacion="P1")
     assert "parámetros" in validar_disparador(una)

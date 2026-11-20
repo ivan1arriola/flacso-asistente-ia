@@ -54,7 +54,7 @@ async def test_busca_media_por_id_y_cachea_por_cuenta():
     assert pedidos[0].headers['Authorization'] != pedidos[1].headers['Authorization']
 
 
-async def test_lookup_graph_corta_una_peticion_colgada_y_cachea_el_fallo():
+async def test_lookup_graph_cuando_la_peticion_se_cuelga_corta_y_cachea_el_fallo():
     pedidos = []
 
     async def manejador(request):
