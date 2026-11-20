@@ -18,6 +18,7 @@ log = logging.getLogger(__name__)
 TTL_SEGUNDOS = 300
 MAX_STALE_SEGUNDOS = 86400
 ENFRIAMIENTO_SEGUNDOS = 60
+MAX_CLAVES = 500
 
 _metadata = MetaData()
 wordpress_cache = Table(
@@ -81,6 +82,7 @@ class WordPressApi:
 
         async def obtener() -> Any:
             todos: list[Any] = []
+            vistos: set[Any] = set()
             for pagina in range(1, max_paginas + 1):
                 datos, headers = await self._pedir(
                     path, {**base, "page": pagina}, vacio=(404,) if pagina == 1 else (400, 404)
@@ -89,7 +91,12 @@ class WordPressApi:
                     return todos or None
                 if not isinstance(datos, list):
                     return datos
-                todos.extend(datos)
+                nuevos = [d for d in datos if _id(d) is None or _id(d) not in vistos]
+                vistos.update(_id(d) for d in nuevos if _id(d) is not None)
+                todos.extend(nuevos)
+                # Un plugin que ignora `page` repite la primera página: sin ítems nuevos, se terminó.
+                if datos and not nuevos:
+                    break
                 total = _total_paginas(headers)
                 # Sin el header, una página corta marca el final.
                 ultima = pagina >= total if total else len(datos) < por_pagina
@@ -106,11 +113,12 @@ class WordPressApi:
     ) -> tuple[Any, Mapping[str, str]]:
         try:
             response = await self._http.get(path, params=params)
-            if response.status_code in vacio:
+            if response.status_code in vacio and not _sin_ruta(response):
                 return None, response.headers
             response.raise_for_status()
             return response.json(), response.headers
-        except (httpx.HTTPError, ValueError) as error:
+        except (httpx.HTTPError, ValueError, RuntimeError) as error:
+            # RuntimeError: cliente ya cerrado durante un cambio de configuración.
             raise FuenteNoDisponible(path) from error
 
     async def _con_cache(
@@ -127,7 +135,7 @@ class WordPressApi:
                 self._enfriando_hasta[clave] = ahora + self._enfriamiento
             else:
                 if datos is not None:
-                    self._cache[clave] = (ahora, datos)
+                    self._recordar(clave, ahora, datos)
                     if persistir:
                         await self._guardar(clave, datos)
                 return datos
@@ -136,6 +144,18 @@ class WordPressApi:
         if persistir and (copia := await self._leer_copia(clave)) is not None:
             return copia
         raise FuenteNoDisponible(clave)
+
+    def _recordar(self, clave: str, ahora: float, datos: Any) -> None:
+        # Acotada: sin esto crecería sin fin con cada búsqueda de texto libre.
+        self._cache.pop(clave, None)
+        self._cache[clave] = (ahora, datos)
+        for vieja in [c for c, (t, _) in self._cache.items() if ahora - t > self._max_stale]:
+            del self._cache[vieja]
+            self._enfriando_hasta.pop(vieja, None)
+        while len(self._cache) > MAX_CLAVES:
+            vieja = next(iter(self._cache))
+            del self._cache[vieja]
+            self._enfriando_hasta.pop(vieja, None)
 
     async def _preparar(self) -> AsyncEngine | None:
         if self._engine is None:
@@ -207,3 +227,15 @@ def _total_paginas(headers: Mapping[str, str]) -> int:
         return int(headers.get("X-WP-TotalPages", 0))
     except ValueError:
         return 0
+
+
+def _id(item: Any) -> Any:
+    return item.get("id") if isinstance(item, dict) else None
+
+
+def _sin_ruta(response: httpx.Response) -> bool:
+    """404 de WordPress porque la ruta no existe (plugin desactivado): es una caída, no «sin datos»."""
+    try:
+        return response.json().get("code") == "rest_no_route"
+    except (ValueError, AttributeError):
+        return False

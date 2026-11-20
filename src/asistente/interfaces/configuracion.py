@@ -117,6 +117,8 @@ class ConfiguracionViva:
                 return f"{exc} No se cambió nada."
 
             viejo = self._estado.runtime
+            # Mientras se reemplaza, nadie debe usar el runtime que se está cerrando.
+            self._estado.runtime = None
             if viejo is not None:
                 await viejo.close()
             try:

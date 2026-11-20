@@ -192,3 +192,48 @@ async def test_instancia_compartida_cuando_se_inyecta_la_aplicacion_expone_la_mi
         Settings(_env_file=None, gemini_api_key="x"), llm=ScriptLLM(lambda *a, **k: None), api=api
     )
     assert app.api is api
+
+
+async def test_404_por_ruta_inexistente_cuando_hay_copia_se_sirve_la_copia(crear_api, sitio, relojes):
+    api = crear_api()
+    assert await api.get_json(RUTA) == {"version": 1}
+    sitio.estado, sitio.cuerpo = 404, {"code": "rest_no_route"}
+    relojes.avanzar(301)
+    assert await api.get_json(RUTA) == {"version": 1}
+
+
+async def test_404_por_ruta_inexistente_sin_copia_no_esta_disponible(crear_api, sitio):
+    sitio.estado, sitio.cuerpo = 404, {"code": "rest_no_route"}
+    with pytest.raises(FuenteNoDisponible):
+        await crear_api().get_json(RUTA)
+
+
+async def test_404_con_cuerpo_que_no_es_objeto_devuelve_none(crear_api, sitio):
+    sitio.estado, sitio.cuerpo = 404, ["no", "es", "objeto"]
+    assert await crear_api().get_json(RUTA) is None
+
+
+async def test_cliente_cerrado_cuando_se_pide_no_esta_disponible(crear_api):
+    api = crear_api()
+    await api._http.aclose()
+    with pytest.raises(FuenteNoDisponible):
+        await api.get_json(RUTA)
+
+
+async def test_memoria_cuando_una_entrada_pasa_las_24_horas_se_descarta_al_escribir(crear_api, sitio, relojes):
+    api = crear_api()
+    await api.get_json(RUTA, {"search": "vieja"})
+    relojes.avanzar(86401)
+    await api.get_json(RUTA, {"search": "nueva"})
+    assert all("vieja" not in clave for clave in api._cache)
+
+
+async def test_memoria_cuando_supera_el_tope_de_claves_descarta_las_mas_viejas(crear_api, sitio, monkeypatch):
+    from asistente.infrastructure.wordpress import api as modulo
+
+    monkeypatch.setattr(modulo, "MAX_CLAVES", 2)
+    api = crear_api()
+    for texto in ("a", "b", "c"):
+        await api.get_json(RUTA, {"search": texto})
+    assert len(api._cache) == 2
+    assert all("'a'" not in clave for clave in api._cache)

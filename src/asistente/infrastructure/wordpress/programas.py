@@ -17,7 +17,7 @@ from asistente.infrastructure.wordpress.api import WordPressApi
 log = logging.getLogger(__name__)
 
 _CATEGORIAS = {"offer": Categoria.OFERTA, "seminar": Categoria.SEMINARIO}
-_POR_PAGINA = 100  # tope de la REST de WordPress
+_POR_PAGINA = 200  # tope del plugin flacso/v1 (hoy ignora `page`)
 
 
 def _con_id(filas: Any) -> list[dict[str, Any]]:

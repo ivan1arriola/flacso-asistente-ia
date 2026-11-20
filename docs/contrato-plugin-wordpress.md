@@ -32,8 +32,8 @@ se filtra en el asistente).
 | `id` | entero | requerido | Si falta o no es numérico, el ítem se descarta y se registra. |
 | `titulo`, `inicio`, `modalidad`, `duracion_minutos`, `lugar_nombre`, `direccion`, `descripcion`, `evento_permalink` / `post_permalink` | | ya existen | Sin cambios. |
 | `inscripcion` | objeto `{abierta: bool, url: string}` | **nuevo** | Si `abierta` y hay `url`, el botón del chat lleva ahí. |
-| `estado` | string | **nuevo** | Con `cancelado` el evento no se ofrece. |
-| `gratuito` | bool (`true`/`"1"`) | **nuevo** | El chat agrega «Gratuito.». |
+| `estado` | string (`programado`, `reprogramado`, `cancelado`) | ya existe | Con `cancelado` el evento no se ofrece. |
+| `gratuito` | bool (`true`/`"1"`) | ya existe | El chat agrega «Gratuito.». |
 
 ```json
 {
@@ -47,7 +47,7 @@ se filtra en el asistente).
         "duracion_minutos": 90,
         "evento_permalink": "https://flacso.edu.uy/charlas/genero/",
         "inscripcion": {"abierta": true, "url": "https://formularios.flacso.edu.uy/f/charla-genero/"},
-        "estado": "publicado",
+        "estado": "programado",
         "gratuito": true
       }
     ]
@@ -74,7 +74,7 @@ El formulario observado en la página de un evento sigue el patrón
 
 ## `/wp-json/flacso/v1/ofertas`, `/cohortes` y `/ediciones`
 
-Listas paginadas (`per_page` hasta 100, `page`, y `parent_id` en cohortes y ediciones).
+Listas (`per_page` hasta 200 y `parent_id` en cohortes y ediciones). **Hoy el plugin ignora `page`**: hay que soportarlo junto con `X-WP-TotalPages`; mientras tanto el asistente pide 200 y corta si una página repite ítems.
 
 | Campo | Tipo | Estado | Uso |
 |---|---|---|---|

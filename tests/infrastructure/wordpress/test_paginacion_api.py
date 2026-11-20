@@ -89,3 +89,17 @@ async def test_paginado_cuando_se_reinicia_sirve_la_lista_consolidada_de_la_base
     relojes.avanzar(400)
     sitio.manejador = lambda request: httpx.Response(503)
     assert await crear_api(url_db).get_json_paginado(RUTA, {"per_page": 2}) == [1, 2, 3]
+
+
+async def test_paginado_cuando_el_plugin_ignora_page_no_duplica_y_se_detiene(crear_api, sitio):
+    _paginas(sitio, [[{"id": 1}, {"id": 2}]] * 5)
+    sitio_manejador = sitio.manejador
+    sitio.manejador = lambda r: sitio_manejador(httpx.Request("GET", str(r.url.copy_set_param("page", "1"))))
+    assert await crear_api().get_json_paginado(RUTA, {"per_page": 2}) == [{"id": 1}, {"id": 2}]
+    assert len(sitio.pedidos) == 2
+
+
+async def test_paginado_cuando_una_pagina_repite_algunos_ids_se_quitan_los_repetidos(crear_api, sitio):
+    _paginas(sitio, [[{"id": 1}, {"id": 2}], [{"id": 2}, {"id": 3}], [{"id": 4}]])
+    assert await crear_api().get_json_paginado(RUTA, {"per_page": 2}) == [
+        {"id": 1}, {"id": 2}, {"id": 3}, {"id": 4}]
