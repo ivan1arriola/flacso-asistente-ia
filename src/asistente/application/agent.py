@@ -19,7 +19,8 @@ from asistente.application.respuestas import vistas
 from asistente.application.respuestas.base import Catalogo, Contexto, Salida
 from asistente.application.seleccion import resolver_opcion
 from asistente.application.selector import Selector
-from asistente.domain.conversacion import transicion
+from asistente.domain.conversacion import ProgramaConsultado, transicion
+from asistente.domain.programas import Foco
 
 log = logging.getLogger(__name__)
 
@@ -161,11 +162,28 @@ class Agent:
 
         return await self._abrir(message, salida)
 
-    async def registrar_apertura(self, message: IncomingMessage, respuesta: Respuesta) -> None:
-        """Deja en la sesión un mensaje fijo ya decidido (texto y opciones) como primer turno."""
+    async def registrar_apertura(
+        self, message: IncomingMessage, respuesta: Respuesta | None = None, *, foco: Foco | None = None
+    ) -> None:
+        """Registra el origen del turno y, si corresponde, la respuesta fija y el programa en foco."""
+        if respuesta is None:
+            async with self._locks.acquire(message.session_key):
+                sesion = await self._store.load(message.session_key)
+                sesion.history.append(Message(
+                    role="user", text=enmascarar_datos_personales(
+                        message.text[: self._limits.max_user_text_chars]
+                    ),
+                ))
+                sesion.history = trim_history(sesion.history, self._limits.history_max_messages)
+                if foco is not None:
+                    sesion.estado = transicion(sesion.estado, ProgramaConsultado(foco))
+                    sesion.opciones = ()
+                await self._store.save(message.session_key, sesion)
+            return
 
         async def salida(ctx: Contexto) -> Salida:
-            return Salida(respuesta.texto, respuesta.opciones)
+            eventos = (ProgramaConsultado(foco),) if foco is not None else ()
+            return Salida(respuesta.texto, respuesta.opciones, eventos)
 
         await self._abrir(message, salida)
 

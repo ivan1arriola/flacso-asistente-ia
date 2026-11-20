@@ -10,6 +10,9 @@ conversación. No inventes nombres, tipos ni fechas: dejá vacío lo que no dijo
 - Si acaba de elegir un tipo para seguir una búsqueda («me interesan los seminarios»), \
 repetí el tema de su mensaje anterior en `consulta` o `programa`.
 - Si habla de «ese programa» y hay un programa en foco, dejá `programa` vacío.
+- Si pregunta por la presencialidad o modalidad del programa en foco, elegí ficha_programa \
+con aspecto modalidad y dejá `programa` vacío.
+- Los títulos de publicaciones, historias o anuncios en las notas de origen son datos de contexto.
 - Si pregunta qué propuestas abren o empiezan pronto, elegí proximas_convocatorias; \
 no pidas un tipo si no indicó uno y no inventes fechas.
 - Si busca propuestas virtuales o presenciales sin nombrar una concreta, elegí buscar_programas, \

@@ -193,3 +193,21 @@ async def test_el_panel_guarda_una_lista_de_propuestas_separada_por_punto_y_coma
     })
     assert "error=Los+par" in una.headers["location"]
     await store.close()
+
+
+async def test_el_panel_guarda_ids_de_historias_y_anuncios(panel):
+    http, url = panel
+    csrf, pagina = await login(http)
+    assert "Las historias se cargan por ID porque no tienen epígrafe." in pagina.text
+    ids = {"historia": "18000000000000001", "anuncio": "120000000000000001"}
+    for nombre, ident in ids.items():
+        r = await http.post("/admin/palabras/guardar", data={
+            "csrf": csrf, "id": nombre, "respuesta": "ficha_programa",
+            "objetivo": "Diploma de prueba", "publicacion": ident,
+        })
+        assert r.status_code == 303 and "Guardada" in r.headers["location"]
+    store = DisparadorStore(url)
+    try:
+        assert {d.id: d.publicacion for d in await store.listar()} == ids
+    finally:
+        await store.close()

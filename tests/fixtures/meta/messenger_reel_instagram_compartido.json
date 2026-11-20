@@ -1,0 +1,22 @@
+{
+  "object": "page",
+  "entry": [{
+    "id": "102000000000001",
+    "time": 1780000003000,
+    "messaging": [{
+      "sender": {"id": "290000000000001"},
+      "recipient": {"id": "102000000000001"},
+      "timestamp": 1780000002900,
+      "message": {
+        "mid": "m_fixture_reel_1",
+        "attachments": [{
+          "type": "ig_reel",
+          "payload": {
+            "title": "Conocé la propuesta académica",
+            "url": "https://cdn.example.test/reel.mp4"
+          }
+        }]
+      }
+    }]
+  }]
+}

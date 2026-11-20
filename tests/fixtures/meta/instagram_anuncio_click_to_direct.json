@@ -1,0 +1,26 @@
+{
+  "object": "instagram",
+  "entry": [{
+    "id": "17841400000000001",
+    "time": 1780000004000,
+    "messaging": [{
+      "sender": {"id": "34000000000000001"},
+      "recipient": {"id": "17841400000000001"},
+      "timestamp": 1780000003900,
+      "message": {
+        "mid": "ig-fixture-ad-1",
+        "text": "Quiero información sobre el diploma.",
+        "referral": {
+          "ref": "convocatoria_diploma",
+          "ad_id": "120000000000000001",
+          "source": "ADS",
+          "type": "OPEN_THREAD",
+          "ads_context_data": {
+            "ad_title": "Inscripciones al diploma",
+            "photo_url": "https://cdn.example.test/anuncio.jpg"
+          }
+        }
+      }
+    }]
+  }]
+}

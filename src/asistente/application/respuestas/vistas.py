@@ -275,3 +275,22 @@ TEXTO_RESPONDER_CON_NUMERO = "Responda con el número de la opción."
 TEXTO_COMENTARIO_PUBLICO = "Le enviamos un mensaje privado con la información."
 # Queda en el historial de la conversación en lugar del comentario de la persona.
 TEXTO_COMENTARIO_ORIGEN = "(comentario en una publicación)"
+
+
+TEXTO_REFERENCIA_ACLARAR = "¿Sobre qué programa o tema le gustaría consultar?"
+
+_ORIGEN_REFERENCIA = {
+    "historia": "respondió a la historia",
+    "mencion_historia": "mencionó a FLACSO en una historia",
+    "publicacion": "compartió la publicación",
+    "reel": "compartió el reel",
+    "anuncio": "llegó desde el anuncio",
+}
+
+
+def origen_referencia(tipo: str, titulo: str) -> str:
+    origen = _ORIGEN_REFERENCIA[tipo]
+    if not titulo:
+        return f"({origen})"
+    nexo = " " if tipo == "anuncio" else " de "
+    return f"({origen}{nexo}«{titulo}»)"

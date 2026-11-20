@@ -36,6 +36,11 @@ class EventoMeta:
     user_id: str
     text: str
     occurred_at: datetime
+    referencia_tipo: str = ""
+    referencia_id: str = ""
+    referencia_titulo: str = ""
+    referencia_post_id: str = ""
+    referencia_ref: str = ""
 
     @property
     def conversation_id(self) -> str:

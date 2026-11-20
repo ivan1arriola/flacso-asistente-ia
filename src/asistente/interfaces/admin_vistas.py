@@ -1776,9 +1776,11 @@ def vista_palabras(
         '<p id="publicacion-error" class="alerta error" role="alert" hidden></p>'
         '<ul id="lista-publicaciones" class="sugerencias" role="listbox" hidden></ul>'
         "</div>"
-        '<label for="campo-publicacion">ID o enlace de la publicación'
+        '<label for="campo-publicacion">ID de publicación, historia o anuncio, o enlace de publicación'
         '<span class="ayuda-campo">Se completa solo al elegir una; también podés pegar el enlace '
         "(instagram.com/p/…) o el ID numérico.</span>"
+        '<span class="ayuda-campo">Las historias se cargan por ID porque no tienen epígrafe. '
+        'Para los anuncios, ingresá su ID numérico.</span>'
         '<span class="ayuda-campo">Vacío = vale para todas las publicaciones.</span>'
         '<input id="campo-publicacion" type="text" name="publicacion">'
         "</label>"

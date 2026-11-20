@@ -26,7 +26,7 @@ from asistente.application.respuestas.programas import (
     PlantillaFichaPrograma,
     PlantillaProximasConvocatorias,
 )
-from asistente.domain.comentarios import Disparador, resolver
+from asistente.domain.comentarios import Decision, Disparador, resolver
 
 # Solo respuestas de lectura. «pedir_informacion» no: pide datos personales y la persona
 # todavía no escribió nada en privado.
@@ -62,6 +62,58 @@ class RepositorioDisparadores(Protocol):
     async def activos(self) -> list[Disparador]: ...
 
 
+async def resolver_publicacion(
+    texto: str,
+    publicacion: str,
+    disparadores: list[Disparador],
+    clasificar: Callable[[str], Awaitable[list[str]]] | None,
+    *,
+    desde_mensaje: bool = False,
+    ids_alternativos: tuple[str, ...] = (),
+    por_titulo: Callable[[], Awaitable[list[str]]] | None = None,
+) -> Decision:
+    if desde_mensaje:
+        # Un DM concreto puede heredar el programa por defecto de la referencia sin usar
+        # la respuesta configurada para el comentario público.
+        disparadores = [
+            d for d in disparadores
+            if d.parametros.get('programa') or d.respuesta == 'elegir_programa'
+        ]
+        for ident in dict.fromkeys(i for i in (publicacion, *ids_alternativos) if i):
+            propios = [d for d in disparadores if d.publicacion == ident]
+            decision = resolver(texto, ident, propios)
+            if decision.disparador or (decision.accion == 'aclarar' and not decision.pedido_generico):
+                return decision
+            por_defecto = resolver('información', ident, [d for d in propios if not d.palabras])
+            if por_defecto.disparador:
+                return por_defecto
+        decision = resolver(texto, '', disparadores)
+        if decision.disparador or (decision.accion == 'aclarar' and not decision.pedido_generico):
+            return decision
+    else:
+        decision = resolver(texto, publicacion, disparadores)
+        if decision.accion != 'aclarar' or not decision.pedido_generico:
+            return decision
+
+    programas = []
+    if por_titulo is not None:
+        try:
+            programas = await por_titulo()
+        except Exception:
+            pass
+    if not programas and clasificar is not None and publicacion:
+        try:
+            programas = await clasificar(publicacion)
+        except Exception:
+            pass
+    programas = list(dict.fromkeys(programas))[:10]
+    if len(programas) == 1:
+        return Decision('responder', Disparador('automatico', (), 'ficha_programa', {'programa': programas[0]}))
+    if programas:
+        return Decision('responder', Disparador('automatico', (), 'elegir_programa', {'programas': programas}))
+    return decision
+
+
 @dataclass(frozen=True)
 class Comentario:
     comentario_id: str
@@ -86,21 +138,11 @@ class AtenderComentario:
 
     async def ejecutar(self, comentario: Comentario) -> Atencion | None:
         """None = no corresponde abrir una conversación (felicitaciones, debates, otros)."""
-        decision = resolver(
-            comentario.texto, comentario.publicacion_id, await self._disparadores.activos()
+        decision = await resolver_publicacion(
+            comentario.texto, comentario.publicacion_id, await self._disparadores.activos(), self._clasificar,
         )
         if decision.accion == "ignorar":
             return None
-        if decision.accion == "aclarar" and decision.pedido_generico and self._clasificar:
-            try:
-                programas = list(dict.fromkeys(await self._clasificar(comentario.publicacion_id)))[:10]
-            except Exception:
-                programas = []
-            if programas:
-                nombre = 'ficha_programa' if len(programas) == 1 else 'elegir_programa'
-                parametros = {'programa': programas[0]} if len(programas) == 1 else {'programas': programas}
-                from asistente.domain.comentarios import Decision
-                decision = Decision('responder', Disparador('automatico', (), nombre, parametros))
         mensaje = IncomingMessage(
             conversation_id=comentario.conversation_id,
             user_id=comentario.user_id,

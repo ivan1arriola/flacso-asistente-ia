@@ -1,0 +1,23 @@
+{
+  "object": "instagram",
+  "entry": [{
+    "id": "17841400000000001",
+    "time": 1780000002000,
+    "messaging": [{
+      "sender": {"id": "34000000000000001"},
+      "recipient": {"id": "17841400000000001"},
+      "timestamp": 1780000001900,
+      "message": {
+        "mid": "ig-fixture-post-1",
+        "attachments": [{
+          "type": "ig_post",
+          "payload": {
+            "ig_post_media_id": "18100000000000001",
+            "title": "Convocatoria a la próxima cohorte",
+            "url": "https://cdn.example.test/publicacion.jpg"
+          }
+        }]
+      }
+    }]
+  }]
+}

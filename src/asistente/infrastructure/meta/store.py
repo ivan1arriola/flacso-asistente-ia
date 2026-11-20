@@ -3,12 +3,15 @@
 import asyncio
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, Column, DateTime, Integer, MetaData, String, Table, Text, func, select
+from sqlalchemy import JSON, Column, DateTime, Integer, MetaData, String, Table, Text, func, inspect, select
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from asistente.infrastructure.meta.models import EventoMeta
 
 _metadata = MetaData()
+_CAMPOS_REFERENCIA = (
+    'referencia_tipo', 'referencia_id', 'referencia_titulo', 'referencia_post_id', 'referencia_ref',
+)
 inbox = Table(
     'meta_inbox', _metadata,
     Column('orden', Integer, primary_key=True, autoincrement=True),
@@ -21,6 +24,7 @@ inbox = Table(
     Column('occurred_at', DateTime(timezone=True), nullable=False),
     Column('status', String(20), nullable=False, index=True),
     Column('codigo', String(64), nullable=False, default=''),
+    *(Column(campo, Text, nullable=False, server_default='') for campo in _CAMPOS_REFERENCIA),
 )
 outbox = Table(
     'meta_outbox', _metadata,
@@ -36,6 +40,14 @@ class ColaLlena(Exception):
     pass
 
 
+def _inicializar(conn) -> None:
+    _metadata.create_all(conn)
+    columnas = {c['name'] for c in inspect(conn).get_columns(inbox.name)}
+    for campo in _CAMPOS_REFERENCIA:
+        if campo not in columnas:
+            conn.exec_driver_sql(f"ALTER TABLE meta_inbox ADD COLUMN {campo} TEXT NOT NULL DEFAULT ''")
+
+
 def _evento(row) -> EventoMeta:
     fecha = row['occurred_at']
     if fecha.tzinfo is None:
@@ -43,7 +55,7 @@ def _evento(row) -> EventoMeta:
     return EventoMeta(
         key=row['event_key'], event_id=row['event_id'], channel=row['channel'],
         account_id=row['account_id'], user_id=row['user_id'], text=row['text'],
-        occurred_at=fecha,
+        occurred_at=fecha, **{campo: row[campo] for campo in _CAMPOS_REFERENCIA},
     )
 
 
@@ -60,7 +72,7 @@ class MetaEventStore:
         async with self._lock:
             if not self._ready:
                 async with self._engine.begin() as conn:
-                    await conn.run_sync(_metadata.create_all)
+                    await conn.run_sync(_inicializar)
                 self._ready = True
 
     async def guardar_eventos(self, eventos: list[EventoMeta]) -> int:
@@ -85,6 +97,7 @@ class MetaEventStore:
                     event_key=e.key, event_id=e.event_id, channel=e.channel,
                     account_id=e.account_id, user_id=e.user_id, text=e.text,
                     occurred_at=e.occurred_at, status='pending', codigo='',
+                    **{campo: getattr(e, campo) for campo in _CAMPOS_REFERENCIA},
                 ))
             return len(nuevos)
 

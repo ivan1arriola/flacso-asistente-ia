@@ -7,6 +7,65 @@ import json
 
 from asistente.infrastructure.meta.models import EventoMeta, MetaCuenta
 
+_TIPOS_ADJUNTO = {
+    'ig_post': 'publicacion', 'share': 'publicacion',
+    'ig_reel': 'reel', 'reel': 'reel', 'story_mention': 'mencion_historia',
+}
+
+
+def _objeto(valor: Any) -> dict[str, Any]:
+    return valor if isinstance(valor, dict) else {}
+
+
+def _texto(valor: Any) -> str:
+    return valor.strip() if isinstance(valor, str) else ''
+
+
+def _id(valor: Any) -> str:
+    return str(valor) if type(valor) is int else _texto(valor)
+
+
+def _referencia_media(mensaje: dict) -> tuple[str, str, str]:
+    historia = _objeto(_objeto(mensaje.get('reply_to')).get('story'))
+    historia_id = _id(historia.get('id'))
+    if historia_id or _texto(historia.get('url')):
+        return 'historia', historia_id, ''
+
+    adjuntos = mensaje.get('attachments')
+    referencia = ('', '', '')
+    if isinstance(adjuntos, list):
+        for adjunto in adjuntos:
+            adjunto = _objeto(adjunto)
+            tipo = _texto(adjunto.get('type'))
+            if tipo not in _TIPOS_ADJUNTO:
+                continue
+            datos = _objeto(adjunto.get('payload'))
+            media_id = next((ident for clave in (
+                'ig_post_media_id', 'ig_reel_media_id', 'story_id', 'video_id', 'media_id', 'id',
+            ) if (ident := _id(datos.get(clave)))), '')
+            titulo = _texto(datos.get('title'))
+            if not (media_id or titulo or _texto(datos.get('url'))):
+                continue
+            candidata = (_TIPOS_ADJUNTO[tipo], media_id, titulo)
+            # Durante la transición Meta podía entregar share e ig_post para la misma publicación.
+            if tipo == 'ig_post':
+                return candidata
+            if not referencia[0]:
+                referencia = candidata
+    return referencia
+
+
+def _referencia_anuncio(*referrals: Any) -> tuple[str, str, str, str] | None:
+    for entrada in referrals:
+        referral = _objeto(entrada)
+        contexto = _objeto(referral.get('ads_context_data'))
+        anuncio_id = _id(referral.get('ad_id'))
+        post_id = _id(contexto.get('post_id'))
+        titulo = _texto(contexto.get('ad_title'))
+        if referral.get('source') == 'ADS' or anuncio_id or post_id or titulo:
+            return anuncio_id, post_id, _texto(referral.get('ref')), titulo
+    return None
+
 
 def normalizar_eventos(payload: dict[str, Any], cuenta: MetaCuenta) -> list[EventoMeta]:
     """Convierte un payload de webhook de Meta en una lista de eventos normalizados.
@@ -15,10 +74,10 @@ def normalizar_eventos(payload: dict[str, Any], cuenta: MetaCuenta) -> list[Even
     - Objeto 'page' para Messenger, 'instagram' para Instagram.
     - entry.id y recipient.id deben ser la cuenta configurada.
     - sender.id no puede ser la cuenta configurada.
-    - Solo procesa mensajes de texto, quick_reply.payload y postback.payload.
+    - Procesa texto, quick replies, postbacks y referencias a contenido o anuncios.
     - Exige message.mid para mensajes y timestamp en ms válido para todo evento.
-    - Los postbacks sin ID usan una huella local de sus campos estables.
-    - Descarta ecos, recibos de entrega/lectura/reacciones, standby y adjuntos sin texto.
+    - Los postbacks y referrals independientes sin ID usan una huella local.
+    - Descarta ecos, recibos de entrega/lectura/reacciones, standby e imágenes/audio sin texto.
     - Ignora entradas mal formadas sin lanzar excepciones ni registrar contenido privado.
     """
     if not isinstance(payload, dict):
@@ -103,6 +162,14 @@ def _procesar_item(item: Any, cuenta: MetaCuenta) -> EventoMeta | None:
         return None
 
     postback_dict = item.get("postback")
+    tipo_ref, id_ref, titulo_ref = _referencia_media(_objeto(msg_dict))
+    anuncio = _referencia_anuncio(
+        _objeto(msg_dict).get('referral'), item.get('referral'), _objeto(postback_dict).get('referral'),
+    )
+    post_id, ref = '', ''
+    if not tipo_ref and anuncio is not None:
+        anuncio_id, post_id, ref, ad_title = anuncio
+        tipo_ref, id_ref, titulo_ref = 'anuncio', anuncio_id or post_id or ref, ad_title
     texto: str | None = None
     tipo: str = ""
     mid: str = ""
@@ -118,30 +185,37 @@ def _procesar_item(item: Any, cuenta: MetaCuenta) -> EventoMeta | None:
         elif isinstance(msg_dict.get("text"), str) and msg_dict["text"]:
             texto = msg_dict["text"]
             tipo = "message"
-        else:
-            # Adjuntos sin texto u otros tipos no soportados
-            texto = None
+        elif tipo_ref:
+            texto = ""
+            tipo = "message"
 
-    # Caso 2: postback
+    # El payload del postback de un anuncio puede ser un código de inicio, no una pregunta.
+    payload_postback = ''
     if isinstance(postback_dict, dict):
         postback_mid = str(postback_dict.get("mid") or mid).strip()
         payload_val = postback_dict.get("payload")
-        if isinstance(payload_val, str) and payload_val.strip():
+        if _texto(payload_val) or tipo_ref == 'anuncio':
             mid = postback_mid
-            texto = payload_val
+            payload_postback = payload_val if _texto(payload_val) else ''
+            texto = (texto or '') if tipo_ref == 'anuncio' else payload_postback
             tipo = "postback"
 
-    if not tipo or texto is None or (not mid and tipo != 'postback'):
+    if not tipo and tipo_ref == 'anuncio':
+        texto, tipo = '', 'referral'
+
+    if texto is None or (not mid and tipo == 'message'):
         return None
 
     # Clave acotada aun si Meta entrega un mid largo. La identidad original queda en event_id.
     identidad = [cuenta.channel, cuenta.account_id, tipo, mid]
     if tipo == 'postback':
         # El mid puede identificar el mensaje con botones, no cada pulsación.
-        identidad.extend([sender_id, ts_ms, texto])
+        identidad.extend([sender_id, ts_ms, payload_postback])
+    elif tipo == 'referral':
+        identidad.extend([sender_id, ts_ms, id_ref])
     key = hashlib.sha256(json.dumps(identidad).encode()).hexdigest()
     if not mid:
-        mid = 'local-postback-' + key
+        mid = f'local-{tipo}-{key}'
 
     return EventoMeta(
         key=key,
@@ -151,4 +225,9 @@ def _procesar_item(item: Any, cuenta: MetaCuenta) -> EventoMeta | None:
         user_id=sender_id,
         text=texto,
         occurred_at=occurred_at,
+        referencia_tipo=tipo_ref,
+        referencia_id=id_ref,
+        referencia_titulo=titulo_ref,
+        referencia_post_id=post_id,
+        referencia_ref=ref,
     )

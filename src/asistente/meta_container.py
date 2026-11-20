@@ -101,9 +101,28 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
     app = build_application(efectivos)
     store = MetaEventStore(settings.database_url, settings.meta_max_pending_events)
     clientes = {canal: MetaClient(cuenta) for canal, cuenta in cuentas.items()}
+    disparadores = DisparadorStore(settings.database_url)
+    api_publicaciones = WordPressApi(settings.wordpress_base_url)
+    catalogo_publicaciones = WordPressProgramasRepository(api_publicaciones)
+
+    async def clasificar(publicacion_id: str) -> list[str]:
+        instagram = clientes.get('instagram')
+        if instagram is None:
+            return []
+        publicaciones, error = await instagram.listar_publicaciones()
+        if error:
+            return []
+        publicacion = next((p for p in publicaciones if p.id == publicacion_id), None)
+        if publicacion is None or not publicacion.titulo:
+            return []
+        programas = await catalogo_publicaciones.listar()
+        return [p.nombre for p in clasificar_publicacion(publicacion.titulo, programas)]
+
     consumidor = ConsumidorMeta(app.agent, store, clientes, enviar=settings.meta_send_enabled,
-                               procesamiento_timeout=settings.meta_processing_timeout_seconds)
-    runtime = MetaRuntime(app, store, cuentas, clientes, consumidor)
+                               procesamiento_timeout=settings.meta_processing_timeout_seconds,
+                               disparadores=disparadores, programas=catalogo_publicaciones, clasificar=clasificar)
+    runtime = MetaRuntime(app, store, cuentas, clientes, consumidor,
+                          disparadores=disparadores, recursos_extra=(api_publicaciones,))
     # Avisos de salud de la IA (cae / se recupera). Sin Telegram configurado solo quedan en el log y en /estado-ia.
     avisos = None
     salud = getattr(app, 'salud', None)
@@ -118,23 +137,9 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
                 log.warning('No se pudo avisar por Telegram el estado de la IA (%s)', motivo)
 
         salud.avisar = avisar
-        runtime.recursos_extra = (avisos,)
+        runtime.recursos_extra = (*runtime.recursos_extra, avisos)
     if settings.meta_comentarios_enabled and 'instagram' in cuentas:
-        runtime.disparadores = DisparadorStore(settings.database_url)
         runtime.comentarios = ComentarioStore(settings.database_url, settings.meta_max_pending_events)
-        api_publicaciones = WordPressApi(settings.wordpress_base_url)
-        catalogo_publicaciones = WordPressProgramasRepository(api_publicaciones)
-        runtime.recursos_extra = (*runtime.recursos_extra, api_publicaciones)
-
-        async def clasificar(publicacion_id: str) -> list[str]:
-            publicaciones, error = await clientes['instagram'].listar_publicaciones()
-            if error:
-                return []
-            publicacion = next((p for p in publicaciones if p.id == publicacion_id), None)
-            if publicacion is None or not publicacion.titulo:
-                return []
-            programas = await catalogo_publicaciones.listar()
-            return [p.nombre for p in clasificar_publicacion(publicacion.titulo, programas)]
         moderacion = None
         if settings.meta_moderacion_enabled:
             from asistente.application.moderacion import ClasificadorMixto, ClasificadorModeracion
@@ -158,7 +163,7 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
             clasificador = ClasificadorMixto(ClasificadorModeracion(llm) if llm else None, extra, permitidas)
             moderacion = Moderacion(clasificador, telegram, almacen)
         runtime.consumidor_comentarios = ConsumidorComentarios(
-            AtenderComentario(app.agent, runtime.disparadores, clasificar), runtime.comentarios, clientes,
+            AtenderComentario(app.agent, disparadores, clasificar), runtime.comentarios, clientes,
             enviar=settings.meta_send_enabled, ventana_horas=settings.meta_comentarios_ventana_horas,
             procesamiento_timeout=settings.meta_processing_timeout_seconds, moderacion=moderacion,
         )

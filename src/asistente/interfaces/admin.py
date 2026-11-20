@@ -288,12 +288,14 @@ def crear_router(settings: Settings) -> APIRouter:
         elif clave and d.get('objetivo','').strip(): parametros[clave]=d['objetivo'].strip()
         if respuesta in _CON_TIPO and d.get('tipo','cualquiera')!='cualquiera': parametros['tipo']=d['tipo']
         publicacion = d.get('publicacion','').strip()
-        if publicacion and not publicacion.isdigit():  # un enlace o el código de la URL: se busca entre las de la cuenta
+        # Los IDs de publicaciones, historias y anuncios se guardan directamente.
+        if publicacion and not re.fullmatch(r"[0-9]+", publicacion):
             codigo = _codigo_de_publicacion(publicacion)
             lista, _ = await publicaciones(request)
             hallada = next((p for p in lista if codigo and f"/{codigo}/" in p.permalink), None)
             if hallada is None:
-                return volver(error='No encontré esa publicación entre las de la cuenta: elegila de la lista o escribí su ID numérico.')
+                return volver(error='No encontré esa publicación entre las de la cuenta. Elegila de la lista '
+                                    'o escribí el ID numérico de la publicación, historia o anuncio.')
             publicacion = hallada.id
         item=Disparador(d.get('id','').strip(), tuple(x.strip() for x in d.get('palabras','').split(',') if x.strip()), respuesta, parametros, publicacion)
         if motivo:=validar_disparador(item): return volver(error=motivo)

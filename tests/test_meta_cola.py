@@ -1,3 +1,6 @@
+import sqlite3
+from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -12,6 +15,39 @@ def evento(id='m1', user='u1', account='p1'):
         account_id=account, user_id=user, text='consulta ficticia',
         occurred_at=datetime.now(UTC),
     )
+
+
+async def test_inicializacion_actualiza_bandeja_vieja_y_es_idempotente(tmp_path):
+    archivo = tmp_path / 'meta.db'
+    with closing(sqlite3.connect(archivo)) as conn, conn:
+        conn.executescript("""
+            CREATE TABLE meta_inbox (
+                orden INTEGER PRIMARY KEY, event_key VARCHAR(512) UNIQUE NOT NULL,
+                event_id TEXT NOT NULL, channel VARCHAR(20) NOT NULL, account_id VARCHAR(128) NOT NULL,
+                user_id VARCHAR(128) NOT NULL, text TEXT NOT NULL, occurred_at DATETIME NOT NULL,
+                status VARCHAR(20) NOT NULL, codigo VARCHAR(64) NOT NULL
+            );
+            INSERT INTO meta_inbox VALUES
+                (1, 'clave-vieja', 'mid-viejo', 'instagram', '1', '2', 'hola',
+                '2026-11-01 12:00:00', 'pending', '');
+        """)
+
+    url = f'sqlite+aiosqlite:///{archivo}'
+    nuevo = replace(evento(), referencia_tipo='anuncio', referencia_id='123',
+                    referencia_titulo='Diploma', referencia_post_id='456', referencia_ref='campaña')
+    store = MetaEventStore(url)
+    try:
+        anterior = await store.reclamar()
+        assert anterior.event_id == 'mid-viejo'
+        assert (anterior.referencia_tipo, anterior.referencia_id, anterior.referencia_titulo) == ('', '', '')
+        assert await store.guardar_eventos([nuevo]) == 1
+    finally:
+        await store.close()
+    store = MetaEventStore(url)
+    try:
+        assert await store.reclamar() == nuevo
+    finally:
+        await store.close()
 
 
 async def test_eventos_duplicados_y_orden_persisten_tras_reabrir(tmp_path):
