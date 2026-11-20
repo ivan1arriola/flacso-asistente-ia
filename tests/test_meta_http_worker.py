@@ -22,9 +22,9 @@ class ChatFicticio:
         self.llamadas = []
         self.texto = texto
 
-    async def responder(self, mensaje):
+    async def responder(self, mensaje, *, preparar):
         self.llamadas.append(mensaje)
-        return Respuesta(self.texto)
+        await preparar(Respuesta(self.texto), None)
 
 
 class TransporteFicticio:
@@ -162,7 +162,7 @@ async def test_chat_colgado_no_bloquea_el_consumidor_indefinidamente():
     import asyncio
 
     class ChatColgado:
-        async def responder(self, mensaje):
+        async def responder(self, mensaje, *, preparar):
             await asyncio.Event().wait()
 
     store = MetaEventStore('sqlite+aiosqlite:///:memory:')

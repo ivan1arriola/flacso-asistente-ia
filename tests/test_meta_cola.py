@@ -173,3 +173,72 @@ async def test_cierre_operativo_libera_cupo_sin_reenviar_y_conserva_dedupe():
         assert await store.estado(e.key) == 'resolved'
     finally:
         await store.close()
+
+
+@pytest.mark.parametrize('estado', ['done', 'simulated', 'expired', 'resolved'])
+async def test_cuerpos_terminales_se_vacian_al_cerrar_y_al_reabrir(tmp_path, estado):
+    archivo = tmp_path / 'meta.db'
+    url = f'sqlite+aiosqlite:///{archivo}'
+    e = evento()
+    store = MetaEventStore(url)
+    try:
+        await store.guardar_eventos([e])
+        assert await store.reclamar() == e
+        await store.preparar(e.key, [{'texto': 'Datos personales'}])
+        if estado in ('done', 'simulated'):
+            await store.reservar_parte(e.key, 0)
+            await store.resultado_parte(e.key, 0, 'enviada' if estado == 'done' else 'simulada', 'remote1')
+        elif estado == 'expired':
+            await store.marcar(e.key, 'expired', 'outside_window')
+        else:
+            await store.marcar(e.key, 'review', 'processing_failed')
+            assert await store.cerrar_revision(e.key)
+        partes = await store.partes(e.key)
+        assert partes[0]['mensaje'] == {}
+        with closing(sqlite3.connect(archivo)) as conn, conn:
+            assert conn.execute('SELECT status, text FROM meta_inbox').fetchone() == (estado, '')
+            conn.execute('UPDATE meta_inbox SET text = ?', (e.text,))
+            conn.execute("UPDATE meta_outbox SET mensaje = '{\"texto\":\"Datos personales\"}'")
+    finally:
+        await store.close()
+    store = MetaEventStore(url)
+    try:
+        assert await store.estado(e.key) == estado
+        assert await store.partes(e.key) == partes
+        assert await store.guardar_eventos([e]) == 0
+        with closing(sqlite3.connect(archivo)) as conn:
+            assert conn.execute('SELECT text FROM meta_inbox').fetchone() == ('',)
+    finally:
+        await store.close()
+
+
+async def test_review_conserva_cuerpos_hasta_vencer_el_plazo_si_se_habilita(tmp_path):
+    archivo = tmp_path / 'meta.db'
+    url = f'sqlite+aiosqlite:///{archivo}'
+    ahora = datetime.now(UTC)
+    viejo = replace(evento('viejo'), occurred_at=ahora - timedelta(days=8))
+    reciente = replace(evento('reciente'), occurred_at=ahora)
+    store = MetaEventStore(url)
+    try:
+        await store.guardar_eventos([viejo, reciente])
+        for e in (viejo, reciente):
+            assert await store.reclamar() == e
+            await store.preparar(e.key, [{'texto': 'Datos personales'}])
+            await store.marcar(e.key, 'review', 'send_uncertain')
+        assert await store.reclamar(ahora) is None
+        assert (await store.partes(viejo.key))[0]['mensaje'] == {'texto': 'Datos personales'}
+    finally:
+        await store.close()
+    store = MetaEventStore(url, retencion_revision=timedelta(days=7))
+    try:
+        assert await store.estado(viejo.key) == 'review'
+        assert (await store.partes(viejo.key))[0]['mensaje'] == {}
+        assert (await store.partes(reciente.key))[0]['mensaje'] == {'texto': 'Datos personales'}
+        assert await store.reclamar(ahora + timedelta(days=8)) is None
+        assert (await store.partes(reciente.key))[0]['mensaje'] == {}
+        with closing(sqlite3.connect(archivo)) as conn:
+            assert conn.execute('SELECT status, text FROM meta_inbox ORDER BY orden').fetchall() == [
+                ('review', ''), ('review', ''),
+            ]
+    finally:
+        await store.close()

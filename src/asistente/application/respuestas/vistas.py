@@ -2,6 +2,7 @@
 datos reales y siempre igual para los mismos datos. Trato de usted, tono institucional.
 """
 
+import re
 from datetime import date, datetime
 
 from asistente.application.formato import enmascarar_datos_personales
@@ -9,6 +10,7 @@ from asistente.application.respuestas.base import Salida
 from asistente.application.respuesta import Opcion
 from asistente.application.use_cases.programas import FichaPrograma, Resolucion
 from asistente.domain.conversacion import BusquedaRealizada, DerivacionOfrecida
+from asistente.domain.institucional import PreguntaFrecuente
 from asistente.domain.programas import (
     TIPOS,
     TIPOS_SINGULAR,
@@ -202,6 +204,33 @@ def sin_pregunta_frecuente(correo: str) -> Salida:
     )
 
 
+_TEXTO_ARANCELES = "Puede pedir información sobre los aranceles por correo."
+_MONEDA_O_ARANCEL = re.compile(
+    r"\$|\b(?:usd|uyu|pesos?|d[oó]lar(?:es)?|arancel(?:es)?|matr[ií]culas?|cuotas?|precios?|costos?|importes?)\b",
+    re.IGNORECASE,
+)
+
+
+def _contiene_arancel(texto: str) -> bool:
+    return any(c.isdecimal() for c in texto) and bool(_MONEDA_O_ARANCEL.search(texto))
+
+
+def _contenido_publicado(texto: str) -> str:
+    return _TEXTO_ARANCELES if _contiene_arancel(texto) else texto
+
+
+def pregunta_frecuente(mejor: PreguntaFrecuente, otras: list[PreguntaFrecuente]) -> Salida:
+    contenido = f"{mejor.pregunta}\n\n{mejor.respuesta}"
+    if _contiene_arancel(contenido):
+        return Salida(_TEXTO_ARANCELES, (PEDIR_INFORMACION,))
+    opciones = tuple(
+        Opcion(p.pregunta, p.pregunta, detalle="Pregunta frecuente",
+               plantilla="preguntas_frecuentes", parametros={"consulta": p.pregunta})
+        for p in otras if not _contiene_arancel(p.pregunta)
+    )
+    return Salida(contenido, opciones, resumen_historial=f"(pregunta frecuente: {recortar(mejor.pregunta, 110)})")
+
+
 # --- Ficha de un programa ------------------------------------------------------------
 
 _ESTADO_INSCRIPCION = {
@@ -226,7 +255,7 @@ def _convocatoria(f: FichaPrograma) -> str:
     c = f.convocatoria
     if c is None:
         return ""
-    nombre = c.nombre  # Cohorte.nombre ya numera en romanos
+    nombre = _contenido_publicado(c.nombre)  # Cohorte.nombre ya numera en romanos
     partes = [nombre]
     if c.fecha_inicio:
         partes.append(f"inicio el {fecha(c.fecha_inicio)}")
@@ -237,7 +266,7 @@ def _convocatoria(f: FichaPrograma) -> str:
 
 def _sin_dato(f: FichaPrograma, que: str, correo: str) -> str:
     return (
-        f"No hay información publicada sobre {que} de «{f.programa.nombre}». "
+        f"No hay información publicada sobre {que} de «{_contenido_publicado(f.programa.nombre)}». "
         f"Para consultarlo, {escribir_a(correo)}."
     )
 
@@ -246,22 +275,22 @@ def ficha(f: FichaPrograma, aspecto: str, correo_general: str) -> str:
     """Texto de la ficha. `aspecto` elige qué parte (o «general» para un resumen)."""
     p, c = f.programa, f.convocatoria
     correo = p.correo or correo_general
-    encabezado = f"{p.nombre}"
+    encabezado = _contenido_publicado(p.nombre)
     tipo = singular(getattr(p, "tipo", "seminario") or "seminario")
 
     if aspecto == "requisitos":
         if isinstance(p, Oferta) and (p.requisitos_ingreso or p.perfil_ingreso):
             partes = []
             if p.requisitos_ingreso:
-                partes.append(f"Requisitos de ingreso:\n{recortar(p.requisitos_ingreso, 900)}")
+                partes.append(f"Requisitos de ingreso:\n{recortar(_contenido_publicado(p.requisitos_ingreso), 900)}")
             if p.perfil_ingreso:
-                partes.append(f"Perfil de ingreso:\n{recortar(p.perfil_ingreso, 600)}")
+                partes.append(f"Perfil de ingreso:\n{recortar(_contenido_publicado(p.perfil_ingreso), 600)}")
             return f"{encabezado}\n\n" + "\n\n".join(partes)
         return _sin_dato(f, "los requisitos", correo)
 
     if aspecto == "modalidad":
         if c is not None and c.modalidad:
-            return f"{encabezado}\n\nModalidad: {c.modalidad}"
+            return f"{encabezado}\n\nModalidad: {_contenido_publicado(c.modalidad)}"
         return _sin_dato(f, "la modalidad", correo)
 
     if aspecto == "fechas":
@@ -289,12 +318,12 @@ def ficha(f: FichaPrograma, aspecto: str, correo_general: str) -> str:
     # general
     partes = [f"{encabezado}\n{tipo}"]
     if p.presentacion:
-        partes.append(recortar(p.presentacion, 500))
+        partes.append(recortar(_contenido_publicado(p.presentacion), 500))
     linea = _datos_de_cursada(p)
     if linea:
         partes.append(linea)
     if c is not None and c.modalidad:
-        partes.append(f"Modalidad: {c.modalidad}")
+        partes.append(f"Modalidad: {_contenido_publicado(c.modalidad)}")
     detalle = _convocatoria(f)
     if detalle:
         partes.append(detalle)

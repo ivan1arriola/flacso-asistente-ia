@@ -237,6 +237,6 @@ class ResolverPrograma:
             return Resolucion("varios_tipos", encontrados, conteo)
         if not encontrados:
             return Resolucion("ninguno", parciales=resultado.parciales)
-        if len(encontrados) == 1:
+        if len(encontrados) == 1 and not resultado.aproximadas:
             return Resolucion("unico", encontrados, conteo)
         return Resolucion("varios", encontrados, conteo, aproximadas=resultado.aproximadas)

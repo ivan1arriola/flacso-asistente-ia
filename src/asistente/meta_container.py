@@ -3,6 +3,7 @@
 import logging
 import re
 from dataclasses import dataclass
+from datetime import timedelta
 
 from asistente.config import Settings
 from asistente.container import build_application
@@ -99,7 +100,11 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
         update={'flacso_inquiries_token': ''}
     )
     app = build_application(efectivos)
-    store = MetaEventStore(settings.database_url, settings.meta_max_pending_events)
+    store = MetaEventStore(
+        settings.database_url, settings.meta_max_pending_events,
+        retencion_revision=timedelta(days=settings.meta_review_retention_days)
+        if settings.meta_review_retention_enabled else None,
+    )
     clientes = {canal: MetaClient(cuenta) for canal, cuenta in cuentas.items()}
     disparadores = DisparadorStore(settings.database_url)
     api_publicaciones = WordPressApi(settings.wordpress_base_url)
@@ -117,7 +122,7 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
 
     consumidor = ConsumidorMeta(app.agent, store, clientes, enviar=settings.meta_send_enabled,
                                procesamiento_timeout=settings.meta_processing_timeout_seconds,
-                               disparadores=disparadores, programas=catalogo_publicaciones)
+                               disparadores=disparadores, programas=catalogo_publicaciones, sesiones=app.store)
     runtime = MetaRuntime(app, store, cuentas, clientes, consumidor,
                           disparadores=disparadores, recursos_extra=(api_publicaciones,))
     # Avisos de salud de la IA (cae / se recupera). Sin Telegram configurado solo quedan en el log y en /estado-ia.

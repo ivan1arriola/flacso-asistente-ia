@@ -60,7 +60,14 @@ def a_dict(sesion: Sesion) -> dict[str, Any]:
     informacion = sesion.estado.informacion
     return {
         "v": VERSION,
-        "opciones": [asdict(o) for o in sesion.opciones],
+        "opciones": [
+            {"titulo": o.titulo, "valor": o.valor, "url": o.url, "detalle": o.detalle, "corto": o.corto}
+            for o in sesion.opciones
+        ],
+        "acciones_opciones": {
+            str(i): {"plantilla": o.plantilla, "parametros": o.parametros}
+            for i, o in enumerate(sesion.opciones) if o.plantilla or o.parametros
+        },
         "estado": {
             "etapa": sesion.estado.etapa.value,
             "foco": _foco_a_dict(sesion.estado.foco),
@@ -130,5 +137,8 @@ def desde_dict(data: dict[str, Any]) -> Sesion:
         )
         for m in data["history"]
     ]
-    opciones = tuple(Opcion(**o) for o in data.get("opciones", []))
+    acciones = data.get("acciones_opciones", {})
+    opciones = tuple(
+        Opcion(**(o | acciones.get(str(i), {}))) for i, o in enumerate(data.get("opciones", []))
+    )
     return Sesion(history=history, estado=estado, opciones=opciones)

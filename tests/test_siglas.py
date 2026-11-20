@@ -233,7 +233,7 @@ async def test_el_respaldo_prioriza_mas_coincidencias_y_reconoce_el_plural_en_es
         resumen(2, "Diploma en Gestión Cultural", "diploma"),
     ])))
     resultado = await resolver.ejecutar("diplomatura en gestión y temas culturales")
-    assert resultado.estado == "unico"
+    assert resultado.estado == "varios" and resultado.aproximadas
     assert [p.id for p in resultado.programas] == [2]
 
 

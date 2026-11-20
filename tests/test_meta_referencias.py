@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,8 +21,9 @@ from asistente.domain.programas import Categoria, Foco
 from asistente.infrastructure.meta.eventos import normalizar_eventos
 from asistente.infrastructure.meta.models import MetaCuenta, PublicacionMeta
 from asistente.infrastructure.meta.publicaciones import codigo_de_publicacion
+from asistente.infrastructure.storage.sql import SqlSessionStore
 from asistente.interfaces.meta.http import create_app
-from helpers import CORREO, RepoProgramas, ScriptLLM, armar, elegir, oferta, resumen
+from helpers import CORREO, DATOS, RepoProgramas, ScriptLLM, armar, elegir, interpretar, oferta, resumen
 from test_meta_http_worker import TransporteFicticio
 
 MAESTRIA = 'Maestría en Educación, Sociedad y Política'
@@ -44,8 +46,11 @@ async def construir_runtime(tmp_path, monkeypatch):
     async def noop():
         pass
 
-    def construir(llm, evento, publicaciones=()):
-        agente, sesiones, _ = armar(llm, programas, correo=CORREO)
+    def construir(llm, evento, publicaciones=(), *, abierta=True):
+        url = f'sqlite+aiosqlite:///{tmp_path / "meta.db"}'
+        sesiones = SqlSessionStore(url)
+        programas._ofertas[2] = oferta(2, SALUD, 'diploma', abierta=abierta)
+        agente, _, _ = armar(llm, programas, correo=CORREO, store=sesiones)
         cliente = TransporteFicticio()
 
         async def obtener_publicacion(identificador, *, por_codigo=False):
@@ -57,10 +62,10 @@ async def construir_runtime(tmp_path, monkeypatch):
         monkeypatch.setattr(meta_container, 'MetaClient', lambda _: cliente)
         monkeypatch.setattr(meta_container, 'WordPressProgramasRepository', lambda _: programas)
         monkeypatch.setattr(meta_container, 'build_application', lambda _: SimpleNamespace(
-            agent=agente, start=noop, close=noop, sesiones=sesiones,
+            agent=agente, start=noop, close=sesiones.close, store=sesiones, sesiones=sesiones,
         ))
         settings = Settings(
-            _env_file=None, database_url=f'sqlite+aiosqlite:///{tmp_path / "meta.db"}',
+            _env_file=None, database_url=url,
             gemini_api_key='ficticia', meta_instagram_enabled=True, meta_graph_api_version='v26.0',
             meta_instagram_account_id=evento['recipient']['id'], meta_instagram_app_secret='secreto-ficticio',
             meta_verify_token='verify-ficticio', meta_instagram_access_token='token-ficticio',
@@ -192,6 +197,31 @@ async def test_precio_con_referencia_inicia_pedido_por_correo(construir_runtime,
     assert turns[-1].text.startswith(texto + '\n')
 
 
+@pytest.mark.parametrize('abierta', [True, False])
+async def test_pedido_desde_historia_muestra_carta_solo_con_inscripcion_abierta(construir_runtime, abierta):
+    payload = cargar('instagram_respuesta_historia')
+    entrada = payload['entry'][0]['messaging'][0]
+    entrada['message']['text'] = 'precios'
+    llm = ScriptLLM(elegir('pedir_informacion', **DATOS), interpretar('confirmar'))
+    _, runtime, cliente = construir_runtime(llm, entrada, abierta=abierta)
+    historia_id = entrada['message']['reply_to']['story']['id']
+    await runtime.disparadores.guardar(Disparador('historia', (), 'ficha_programa', {'programa': SALUD}, historia_id))
+    [evento] = normalizar_eventos(payload, runtime.cuentas['instagram'])
+    confirmacion = replace(evento, key=f'{evento.key}-confirmar', event_id='confirmar', text='Sí, confirmo el envío',
+                           referencia_tipo='')
+    await runtime.store.guardar_eventos([evento, confirmacion])
+    assert await runtime.consumidor.paso()
+    assert await runtime.consumidor.paso()
+    cliente.enviados.clear()
+    assert await runtime.consumidor.paso()
+    assert await runtime.consumidor.paso()
+    assert any('quedó registrada' in m.texto for _, m in cliente.enviados)
+    enlaces = [o.url for _, m in cliente.enviados for o in getattr(m, 'opciones', ()) if o.url]
+    assert enlaces == ([
+        'https://flacso.edu.uy/2/carta?utm_source=instagram&utm_medium=dm&utm_campaign=asistente_ia&utm_content=carta'
+    ] if abierta else [])
+
+
 @pytest.mark.parametrize('referral_primero', [True, False])
 @pytest.mark.parametrize('referencia_en_mensaje', [True, False])
 async def test_referral_independiente_atribuye_un_solo_turno(
@@ -250,10 +280,13 @@ async def test_referencia_preserva_la_opcion_previa_hasta_preparar_outbox(
     )
     await sesiones.save(evento.conversation_id, anterior)
     if falla_outbox:
-        async def fallar(*args):
-            raise RuntimeError('no se pudo preparar')
+        guardar_en = sesiones.guardar_en
 
-        monkeypatch.setattr(runtime.store, 'preparar', fallar)
+        async def fallar_despues_de_guardar(conn, clave, sesion):
+            await guardar_en(conn, clave, sesion)
+            raise RuntimeError('interrupción antes de confirmar el turno')
+
+        monkeypatch.setattr(sesiones, 'guardar_en', fallar_despues_de_guardar)
     await runtime.store.guardar_eventos(eventos)
     assert await runtime.consumidor.paso()
     [(_, _, turns)] = llm.llamadas
@@ -262,11 +295,13 @@ async def test_referencia_preserva_la_opcion_previa_hasta_preparar_outbox(
         assert await runtime.store.estado(evento.key) == 'review'
         assert await sesiones.load(evento.conversation_id) == anterior
         assert not await runtime.store.partes(evento.key)
+        assert not await runtime.consumidor.paso()
         assert not cliente.enviados
     else:
         assert turns[-1].text.startswith(CONSERVACION + '\n')
         assert f'Programa en foco: «{SALUD}»' in turns[-1].text
         assert await runtime.store.estado(evento.key) == 'prepared'
+        assert (await sesiones.load(evento.conversation_id)).history[-1].role == 'assistant'
 
 
 @pytest.mark.parametrize('ruta', ['p', 'reel', 'tv'])

@@ -86,18 +86,7 @@ class PlantillaPreguntasFrecuentes(Plantilla):
             claves = palabras_clave(params.consulta)
             aspecto = next((a for a, palabras in self._ASPECTOS.items() if claves & palabras), "general")
             return await self._ficha.por_id(foco.categoria, foco.id, aspecto)
-        mejor, otras = encontradas[0], encontradas[1:]
-        opciones = tuple(
-            Opcion(
-                p.pregunta, p.pregunta, detalle="Pregunta frecuente",
-                plantilla=self.name, parametros={"consulta": p.pregunta},
-            )
-            for p in otras
-        )
-        return Salida(
-            f"{mejor.pregunta}\n\n{mejor.respuesta}", opciones,
-            resumen_historial=f"(pregunta frecuente: {vistas.recortar(mejor.pregunta, 110)})",
-        )
+        return vistas.pregunta_frecuente(encontradas[0], encontradas[1:])
 
 
 class PlantillaConvenios(Plantilla):

@@ -70,6 +70,8 @@ en `Settings`; no se guardan en la cola.
 | `META_MAX_BODY_BYTES` | Límite de cuerpo recibido: 1048576 bytes. |
 | `META_MAX_PENDING_EVENTS` | Capacidad local de trabajo no resuelto: 1000. Si se agota, responde 503 para permitir reentrega. |
 | `META_PROCESSING_TIMEOUT_SECONDS` | Máximo de procesamiento del chat: 180 segundos. Al vencer pasa a revisión, sin repetir acciones externas. |
+| `META_REVIEW_RETENTION_ENABLED` | Habilita el vaciado de los cuerpos de mensajes en revisión al arrancar y durante el consumo. Desactivado por defecto. |
+| `META_REVIEW_RETENTION_DAYS` | Antigüedad del evento a partir de la cual se vacían los cuerpos si la política está habilitada. Por defecto, 7 días. |
 
 No usar tokens de Facebook Login como si fueran tokens de Instagram Login. El adaptador
 Instagram de esta entrega usa `graph.instagram.com`; Messenger usa `graph.facebook.com`.
@@ -124,6 +126,9 @@ El inbox guarda `pending`, `processing`, `prepared`, `done`, `simulated`, `expir
 `rejected` o `uncertain`.
 
 - Una redelivery no llama otra vez al chat ni vuelve a enviar partes confirmadas.
+- La sesión, las partes del outbox y el estado `prepared` del inbox se guardan en una misma transacción SQL.
+- Al cerrar un evento se vacían los cuerpos de ambas bandejas. El arranque aplica la misma limpieza
+  a eventos ya cerrados y conserva las claves de deduplicación, los estados y los IDs de envío.
 - Un envío solo se confirma si Graph devuelve un `message_id` de texto válido.
 - Rechazos, timeout, respuesta inválida o resultado incierto no se reenvían a ciegas.
 - Ante reinicio o fallo al persistir el resultado, un trabajo interrumpido pasa a revisión;

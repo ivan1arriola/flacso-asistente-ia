@@ -82,6 +82,8 @@ class Settings(BaseSettings):
     meta_max_body_bytes: int = Field(default=1048576, gt=0)
     meta_max_pending_events: int = Field(default=1000, gt=0)
     meta_processing_timeout_seconds: float = Field(default=180, gt=0)
+    meta_review_retention_enabled: bool = False
+    meta_review_retention_days: int = Field(default=7, gt=0)
 
     # «produccion» hace que el arranque falle ante configuraciones de prueba (ver problemas_produccion).
     entorno: Literal["desarrollo", "produccion"] = "desarrollo"

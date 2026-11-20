@@ -1,6 +1,8 @@
 """Pruebas de login, bloqueo por intentos y limpieza de fallos del panel."""
 
+import asyncio
 import re
+import threading
 import time
 from types import SimpleNamespace
 
@@ -147,6 +149,53 @@ async def test_fallos_se_reinician_tras_quince_minutos_sin_fallos(app_panel, rel
     ) as c2:
         await c2.post("/admin/entrar", data={"usuario": "reciente", "clave": "incorrecta"})
     assert set(admin._fallos) == {"u:reciente", "i:10.0.0.2"}
+
+
+async def test_login_reserva_cuenta_e_ip_y_limita_verificaciones(app_panel, monkeypatch):
+    en_consulta, cuatro, cinco = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    consultar = asyncio.Event()
+    terminar = threading.Event()
+    loop = asyncio.get_running_loop()
+    llamadas = []
+
+    async def obtener(self, nombre):
+        if nombre == "primera":
+            en_consulta.set()
+            await consultar.wait()
+        return {"activo": True, "hash_clave": nombre}
+
+    def verificar(clave, nombre):
+        llamadas.append(nombre)
+        if len(llamadas) == 4:
+            loop.call_soon_threadsafe(cuatro.set)
+        if len(llamadas) == 5:
+            loop.call_soon_threadsafe(cinco.set)
+        terminar.wait(5)
+        return False
+
+    async def entrar(nombre, ip):
+        transport = httpx.ASGITransport(app=app_panel, client=(ip, 12345))
+        async with httpx.AsyncClient(transport=transport, base_url=BASE) as http:
+            return await http.post("/admin/entrar", data={"usuario": nombre, "clave": "incorrecta"})
+
+    monkeypatch.setattr(AdminUsuarioStore, "obtener", obtener)
+    monkeypatch.setattr(admin, "verificar_clave", verificar)
+    primera = asyncio.create_task(entrar("primera", "10.0.0.1"))
+    otros = []
+    try:
+        await asyncio.wait_for(en_consulta.wait(), 2)
+        for nombre, ip in (("PRIMERA", "10.0.0.2"), ("otra", "10.0.0.1")):
+            assert "Demasiados intentos" in (await entrar(nombre, ip)).text
+        consultar.set()
+        otros = [asyncio.create_task(entrar(f"usuario{i}", f"10.0.1.{i}")) for i in range(4)]
+        await asyncio.wait_for(cuatro.wait(), 2)
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(cinco.wait(), 0.05)
+    finally:
+        consultar.set()
+        terminar.set()
+        await asyncio.gather(primera, *otros)
+    assert len(llamadas) == 5
 
 
 @pytest.mark.parametrize("baja", [True, False], ids=["baja", "otra-clave"])

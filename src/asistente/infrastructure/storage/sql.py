@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from sqlalchemy import JSON, Column, DateTime, MetaData, String, Table, select
 from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
 from asistente.application.ports import Sesion
 from asistente.application.retencion import (
@@ -75,7 +75,11 @@ class SqlSessionStore:
 
     async def save(self, session_key: str, sesion: Sesion) -> None:
         await self._ensure_schema()
-        insert = pg_insert if self._engine.dialect.name == "postgresql" else sqlite_insert
+        async with self._engine.begin() as conn:
+            await self.guardar_en(conn, session_key, sesion)
+
+    async def guardar_en(self, conn: AsyncConnection, session_key: str, sesion: Sesion) -> None:
+        insert = pg_insert if conn.dialect.name == "postgresql" else sqlite_insert
         ahora_utc = a_utc(self._ahora()) or datetime.now(UTC)
         values = {
             "session_key": session_key,
@@ -87,8 +91,7 @@ class SqlSessionStore:
             index_elements=["session_key"],
             set_={"data": stmt.excluded.data, "updated_at": stmt.excluded.updated_at},
         )
-        async with self._engine.begin() as conn:
-            await conn.execute(stmt)
+        await conn.execute(stmt)
 
     async def purge_older_than(
         self, cutoff: datetime, *, preservar_inciertos_hasta: datetime | None = None

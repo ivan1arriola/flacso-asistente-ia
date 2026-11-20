@@ -94,6 +94,23 @@ async def test_con_el_nombre_exacto_identifica_el_programa_y_pide_los_datos():
     assert sesion.estado.foco.id == 17 and sesion.estado.informacion.programa.id == 17
 
 
+async def test_una_coincidencia_aproximada_exige_elegir_antes_de_pedir_datos():
+    nombre = "Diploma en Archivística"
+    repo = RepoProgramas([resumen(17, nombre, "diploma")], [oferta(17, nombre, "diploma")])
+    llm = ScriptLLM(elegir("pedir_informacion", programa="Archivística jurídica"))
+    agente, store, registro = armar(llm, repo)
+    respuesta = await agente.responder(mensaje("Precio de Archivística jurídica"))
+    assert respuesta.texto.startswith("¿Se refiere")
+    assert [o.titulo for o in respuesta.opciones] == [nombre]
+    proceso = await _proceso(store)
+    assert proceso.etapa is EtapaInformacion.ELIGIENDO_PROGRAMA and proceso.programa is None
+    assert "necesitamos estos datos" not in respuesta.texto
+
+    assert "necesitamos estos datos" in await agente.reply(mensaje("1"))
+    assert (await _proceso(store)).programa.id == 17
+    assert llm.cantidad == 1 and not registro.consultas
+
+
 async def test_el_recorrido_de_cambio_climatico_pregunta_el_tipo_luego_elige_y_pide_los_datos():
     repo = RepoProgramas(
         [

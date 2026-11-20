@@ -1,11 +1,14 @@
+from dataclasses import make_dataclass
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from asistente.application.llm import Message, ToolCall, ToolResult
 from asistente.application.ports import Sesion
+from asistente.application.respuesta import Opcion
 from asistente.domain.conversacion import EstadoConversacion, Etapa, Foco
 from asistente.domain.programas import Categoria
+from asistente.infrastructure.storage.serialization import a_dict, desde_dict
 from asistente.infrastructure.storage.sql import SqlSessionStore
 
 
@@ -32,6 +35,21 @@ def _sesion() -> Sesion:
 
 async def test_sesion_inexistente_es_vacia(store):
     assert await store.load("nadie") == Sesion()
+
+
+def test_opciones_de_sesion_compatibles_con_rollback():
+    opcion_anterior = make_dataclass("OpcionAnterior", [(campo, str) for campo in (
+        "titulo", "valor", "url", "detalle", "corto",
+    )])
+    sesion = Sesion(opciones=(
+        Opcion("Ver", "ver"),
+        Opcion("Pedir", plantilla="pedir_informacion", parametros={"programa": "Diploma"}),
+    ))
+    datos = a_dict(sesion)
+    assert [opcion_anterior(**o).titulo for o in datos["opciones"]] == ["Ver", "Pedir"]
+    assert desde_dict(datos) == sesion
+    anterior = {k: datos[k] for k in ("v", "opciones", "estado", "history")}
+    assert desde_dict(anterior).opciones == (Opcion("Ver", "ver"), Opcion("Pedir"))
 
 
 async def test_guarda_y_recupera_sin_perder_nada(store):

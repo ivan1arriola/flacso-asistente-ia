@@ -22,7 +22,7 @@ from asistente.application.selector import Selector
 from asistente.domain.conversacion import ProgramaConsultado, transicion
 
 log = logging.getLogger(__name__)
-PrepararRespuesta = Callable[[Respuesta], Awaitable[None]]
+PrepararRespuesta = Callable[[Respuesta, Sesion | None], Awaitable[None]]
 
 FALLBACK_REPLY = (
     "No pudimos completar su consulta en este momento. Intente nuevamente en unos minutos "
@@ -114,14 +114,14 @@ class Agent:
     async def responder(
         self, message: IncomingMessage, *, preparar: PrepararRespuesta | None = None,
     ) -> Respuesta:
-        """Texto y opciones elegibles; el canal decide cómo dibujarlas."""
+        """Devuelve texto y opciones. Si se indica `preparar`, ese callback persiste el turno."""
         if (
             self._limits.max_en_espera_por_sesion > 0
             and self._locks.en_espera(message.session_key) >= self._limits.max_en_espera_por_sesion
         ):
             respuesta = Respuesta(vistas.TEXTO_LIMITE_FRECUENCIA)
             if preparar is not None:
-                await preparar(respuesta)
+                await preparar(respuesta, None)
             return respuesta
 
         async with self._locks.acquire(message.session_key):
@@ -141,7 +141,7 @@ class Agent:
                 log.info("Límite de frecuencia alcanzado para sesión")
                 respuesta = Respuesta(vistas.texto_limite_frecuencia(pedido_activo), sesion.opciones)
                 if preparar is not None:
-                    await preparar(respuesta)
+                    await preparar(respuesta, None)
                 return respuesta
             else:
                 if elegida is not None:
@@ -182,10 +182,12 @@ class Agent:
         self, message: IncomingMessage, sesion: Sesion, respuesta: Respuesta,
         preparar: PrepararRespuesta | None,
     ) -> None:
-        if preparar is not None:
-            await preparar(respuesta)
         sesion.history = trim_history(sesion.history, self._limits.history_max_messages)
-        await self._store.save(message.session_key, sesion)
+        if preparar is None:
+            await self._store.save(message.session_key, sesion)
+        else:
+            # El adaptador guarda el turno junto con la respuesta que va a entregar.
+            await preparar(respuesta, sesion)
 
     async def _abrir(self, message: IncomingMessage, producir, preparar: PrepararRespuesta | None) -> Respuesta:
         async with self._locks.acquire(message.session_key):

@@ -7,6 +7,7 @@ from asistente.application.agent import Agent
 from asistente.application.guardrails import Limits
 from asistente.application.llm import LLMReply, Message, ToolCall, ToolSpec
 from asistente.application.messages import IncomingMessage
+from asistente.application.ports import SessionStore
 from asistente.application.selector import Selector
 from asistente.container import ensamblar_catalogo
 from asistente.domain.consulta_informacion import ConsultaInformacion, ResultadoRegistro
@@ -207,7 +208,7 @@ def armar(
     eventos: RepoEventos | None = None,
     institucional: RepoInstitucional | None = None,
     correo: str = "",
-    store: InMemorySessionStore | None = None,
+    store: SessionStore | None = None,
     limits: Limits | None = None,
     reloj=None,
 ):

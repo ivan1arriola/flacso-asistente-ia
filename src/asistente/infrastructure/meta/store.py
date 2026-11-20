@@ -1,10 +1,11 @@
 """Bandejas durables del adaptador. Operación restringida a una instancia."""
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import JSON, Column, DateTime, Integer, MetaData, String, Table, Text, func, inspect, or_, select
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy import JSON, Column, DateTime, Integer, MetaData, String, Table, Text, cast, func, inspect, or_, select
+from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
 from asistente.application.formato import enmascarar_datos_personales
 from asistente.infrastructure.meta.models import EventoMeta
@@ -17,6 +18,8 @@ _SIN_REFERENCIA = dict.fromkeys(_CAMPOS_REFERENCIA, '')
 _VENTANA_ATRIBUCION = timedelta(minutes=5)
 _ATRIBUCION = 'ad_referral'
 _ESTADOS_ACTIVOS = ('pending', 'processing', 'prepared', 'review', 'attribution')
+_ESTADOS_TERMINALES = ('done', 'simulated', 'expired', 'resolved')
+_PARTES_ENTREGADAS = ('sent', 'simulated')
 inbox = Table(
     'meta_inbox', _metadata,
     Column('orden', Integer, primary_key=True, autoincrement=True),
@@ -74,6 +77,14 @@ def _evento(row) -> EventoMeta:
     )
 
 
+async def _vaciar_cuerpos(conn: AsyncConnection, filtro) -> None:
+    claves = select(inbox.c.event_key).where(filtro)
+    await conn.execute(outbox.update().where(
+        outbox.c.event_key.in_(claves), cast(outbox.c.mensaje, Text) != '{}',
+    ).values(mensaje={}))
+    await conn.execute(inbox.update().where(filtro, inbox.c.text != '').values(text=''))
+
+
 def _conversacion(evento: EventoMeta):
     return (
         inbox.c.channel == evento.channel, inbox.c.account_id == evento.account_id,
@@ -109,24 +120,36 @@ async def _vincular_atribuciones(conn, nuevos: list[EventoMeta]) -> None:
             referencia = select(*(inbox.c[campo] for campo in _CAMPOS_REFERENCIA)).where(filtro)
             valores = (await conn.execute(referencia)).mappings().one()
             await conn.execute(inbox.update().where(inbox.c.event_key == mensaje['event_key']).values(**valores))
-        await conn.execute(inbox.update().where(filtro).values(status='done', **_SIN_REFERENCIA))
+        await conn.execute(inbox.update().where(filtro).values(status='done', text='', **_SIN_REFERENCIA))
 
 
 class MetaEventStore:
-    def __init__(self, url: str, max_pendientes: int = 1000) -> None:
+    def __init__(self, url: str, max_pendientes: int = 1000, *, retencion_revision: timedelta | None = None) -> None:
         if not url or ':memory:' in url and not url.startswith('sqlite'):
             raise ValueError('Se requiere una base SQL para la bandeja Meta.')
         self._engine = create_async_engine(url, pool_pre_ping=True)
         self._max = max_pendientes
         self._ready = False
         self._lock = asyncio.Lock()
+        self._retencion_revision = retencion_revision
+        self._proxima_limpieza: datetime | None = None
 
     async def inicializar(self) -> None:
         async with self._lock:
             if not self._ready:
                 async with self._engine.begin() as conn:
                     await conn.run_sync(_inicializar)
+                    await _vaciar_cuerpos(conn, inbox.c.status.in_(_ESTADOS_TERMINALES))
+                    await conn.execute(outbox.update().where(
+                        outbox.c.status.in_(_PARTES_ENTREGADAS), cast(outbox.c.mensaje, Text) != '{}',
+                    ).values(mensaje={}))
+                    await self._limpiar_revisiones(conn, datetime.now(UTC))
                 self._ready = True
+
+    async def _limpiar_revisiones(self, conn: AsyncConnection, ahora: datetime) -> None:
+        if self._retencion_revision is not None:
+            filtro = (inbox.c.status == 'review') & (inbox.c.occurred_at <= ahora - self._retencion_revision)
+            await _vaciar_cuerpos(conn, filtro)
 
     async def guardar_eventos(self, eventos: list[EventoMeta]) -> int:
         await self.inicializar()
@@ -160,29 +183,41 @@ class MetaEventStore:
 
     async def reclamar(self, ahora: datetime | None = None) -> EventoMeta | None:
         await self.inicializar()
+        limpiar = False
         async with self._lock, self._engine.begin() as conn:
             if ahora is not None:
+                if self._retencion_revision is not None and (
+                    self._proxima_limpieza is None or ahora >= self._proxima_limpieza
+                ):
+                    await self._limpiar_revisiones(conn, ahora)
+                    limpiar = True
                 await conn.execute(inbox.update().where(
                     inbox.c.status == 'attribution', inbox.c.occurred_at < ahora - _VENTANA_ATRIBUCION,
-                ).values(status='expired', **_SIN_REFERENCIA))
+                ).values(status='expired', text='', **_SIN_REFERENCIA))
             row = (await conn.execute(select(inbox).where(
                 inbox.c.status == 'pending'
             ).order_by(inbox.c.orden).limit(1))).mappings().first()
-            if row is None:
-                return None
-            await conn.execute(inbox.update().where(inbox.c.event_key == row['event_key']).values(
-                status='processing'
-            ))
-            return _evento(row)
+            if row is not None:
+                await conn.execute(inbox.update().where(inbox.c.event_key == row['event_key']).values(
+                    status='processing'
+                ))
+        if limpiar:
+            self._proxima_limpieza = ahora + timedelta(hours=1)
+        return _evento(row) if row is not None else None
 
-    async def preparar(self, key: str, mensajes: list[dict]) -> None:
+    async def preparar(
+        self, key: str, mensajes: list[dict], *, guardar_sesion: Callable[[AsyncConnection], Awaitable[None]] | None = None,
+    ) -> None:
         async with self._lock, self._engine.begin() as conn:
             for numero, mensaje in enumerate(mensajes):
                 await conn.execute(outbox.insert().values(
                     event_key=key, parte=numero, mensaje=mensaje, status='pending', remote_id='',
                 ))
+            if guardar_sesion is not None:
+                await guardar_sesion(conn)
             await conn.execute(inbox.update().where(inbox.c.event_key == key).values(
                 status='prepared' if mensajes else 'done', **_SIN_REFERENCIA,
+                **({} if mensajes else {'text': ''}),
             ))
 
     async def siguiente_preparado(self) -> EventoMeta | None:
@@ -211,27 +246,31 @@ class MetaEventStore:
         estados = {'enviada': 'sent', 'rechazada': 'rejected', 'incierta': 'uncertain', 'simulada': 'simulated'}
         status = estados[estado]
         async with self._lock, self._engine.begin() as conn:
+            valores = {'mensaje': {}} if status in _PARTES_ENTREGADAS else {}
             await conn.execute(outbox.update().where(
                 outbox.c.event_key == key, outbox.c.parte == parte
-            ).values(status=status, remote_id=remote_id))
+            ).values(status=status, remote_id=remote_id, **valores))
             if status in ('rejected', 'uncertain'):
                 await conn.execute(inbox.update().where(inbox.c.event_key == key).values(
                     status='review', codigo='send_' + status, **_SIN_REFERENCIA,
                 ))
             else:
                 sin_terminar = await conn.scalar(select(func.count()).select_from(outbox).where(
-                    outbox.c.event_key == key, outbox.c.status.not_in(['sent', 'simulated'])
+                    outbox.c.event_key == key, outbox.c.status.not_in(_PARTES_ENTREGADAS)
                 ))
                 if not sin_terminar:
                     await conn.execute(inbox.update().where(inbox.c.event_key == key).values(
-                        status='simulated' if status == 'simulated' else 'done', **_SIN_REFERENCIA,
+                        status='simulated' if status == 'simulated' else 'done', text='', **_SIN_REFERENCIA,
                     ))
 
     async def marcar(self, key: str, status: str, codigo: str) -> None:
+        filtro = inbox.c.event_key == key
         async with self._lock, self._engine.begin() as conn:
-            await conn.execute(inbox.update().where(inbox.c.event_key == key).values(
+            await conn.execute(inbox.update().where(filtro).values(
                 status=status, codigo=codigo, **_SIN_REFERENCIA,
             ))
+            if status in _ESTADOS_TERMINALES:
+                await _vaciar_cuerpos(conn, filtro)
 
     async def estado(self, key: str) -> str | None:
         await self.inicializar()
@@ -263,6 +302,8 @@ class MetaEventStore:
             result = await conn.execute(inbox.update().where(
                 inbox.c.event_key == key, inbox.c.status == 'review'
             ).values(status='resolved', codigo='operator_resolved', **_SIN_REFERENCIA))
+            if result.rowcount == 1:
+                await _vaciar_cuerpos(conn, inbox.c.event_key == key)
             return result.rowcount == 1
 
     async def revisiones(self) -> list[dict]:

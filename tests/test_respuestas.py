@@ -235,7 +235,7 @@ def catalogo_auditoria():
     )
 
 
-async def test_costos_de_infancias_resuelve_el_diploma_aunque_la_persona_diga_diplomado(catalogo_auditoria):
+async def test_costos_de_infancias_permite_elegir_el_diploma_si_la_persona_dice_diplomado(catalogo_auditoria):
     agente, store, registro = armar(ScriptLLM(elegir(
         "pedir_informacion", programa="diplomado en políticas públicas para las infancias",
         tipo="diplomado", pais="Ecuador",
@@ -243,6 +243,9 @@ async def test_costos_de_infancias_resuelve_el_diploma_aunque_la_persona_diga_di
     r = await agente.responder(mensaje(
         "El diplomado en políticas públicas para las infancias. ¿Es gratuito? ¿Cuál es el costo? Soy de Ecuador"
     ))
+    assert r.texto.startswith("¿Se refiere")
+    assert [o.titulo for o in r.opciones] == ["Diploma en Infancias, Derechos y Políticas públicas"]
+    r = await agente.responder(mensaje("1"))
     assert r.texto.startswith("Para enviarle más información de «Diploma en Infancias, Derechos y Políticas públicas»")
     pedido = (await store.load("consola:u1")).estado.informacion
     assert pedido.datos.pais == "Ecuador"
@@ -339,6 +342,23 @@ async def test_preguntas_frecuentes_responde_con_la_del_sitio_y_ofrece_las_parec
     assert [o.titulo for o in r.opciones] == ["¿Dónde veo mis certificados anteriores?"]
     r, _ = await _responder(elegir("preguntas_frecuentes", consulta="astronomía"), institucional=faq)
     assert r.texto.startswith("No encontramos una respuesta a esa consulta")
+
+
+@pytest.mark.parametrize("importe", ["$ 1.200", "USD 1200", "U$S 1200", "1200 pesos",
+                                     "Arancel para residentes: 1200", "Matrícula: 1200", "Cuota: 1200"])
+async def test_ficha_y_faq_derivan_los_importes_al_pedido_por_correo(importe):
+    nombre = "Diploma en Docencia"
+    repo = RepoProgramas([resumen(1, nombre, "diploma")],
+                         [oferta(1, nombre, "diploma", presentacion=f"Docencia. {importe}.")])
+    faq = RepoInstitucional(preguntas=[pregunta(1, "¿Cómo se aplican las becas?", importe)])
+    agente, _, _ = armar(ScriptLLM(elegir("preguntas_frecuentes", consulta="becas")), repo, institucional=faq)
+    ficha = await agente.abrir(mensaje("Publicación compartida"), "ficha_programa", {"programa": nombre})
+    respuesta_faq = await agente.responder(mensaje("¿Hay becas?"))
+    for respuesta in (ficha, respuesta_faq):
+        assert "1200" not in respuesta.texto and "1.200" not in respuesta.texto
+        assert "por correo" in respuesta.texto
+        assert any(o.plantilla == "pedir_informacion" for o in respuesta.opciones)
+    assert "necesitamos estos datos" in await agente.reply(mensaje(respuesta_faq.opciones[0].texto_al_elegir))
 
 
 async def test_convenios_nunca_afirma_que_la_persona_califica():

@@ -194,6 +194,20 @@ por defecto).
 - Si el proveedor falla, `Agent` registra el error y responde `FALLBACK_REPLY`.
 - **Panel `/admin` y avisos:** El panel web local permite gestionar disparadores de palabras clave para comentarios y publicaciones de Instagram, moderar intervenciones, ajustar la configuración en caliente (credenciales, modelos y parámetros sin reiniciar), administrar cuentas y probar respuestas en un chat integrado. Además, cuenta con avisos por Telegram para alertas operativas y decisiones de moderación asistida.
 
+- **Publicaciones, historias y anuncios de Meta:** `eventos.py` lee `reply_to.story`, adjuntos
+  `ig_post`/`share`/`ig_reel`/`story_mention` y `referral` de anuncios Click-to-Message. El programa se
+  resuelve por disparador del panel (historias y anuncios se cargan por id: no tienen epígrafe), por el
+  epígrafe o por la media en Graph (con caché y 2,5 s de tope). Adjunto sin texto o pedido genérico abre
+  la ficha sin IA; precios siempre van a `pedir_informacion`. Los cuerpos de la cola se vacían al
+  terminar el evento. Campos confirmados con la documentación de Meta, **pendiente validar con
+  tráfico real**. No agrupa mensajes partidos.
+- **Búsqueda tolerante:** el paso por palabras ignora palabras vacías; sin resultados reintenta sin
+  tipo y luego ordena por palabras en común (Diploma/Diplomado tolerados solo ahí). Una coincidencia
+  aproximada siempre se confirma con la persona. Fichas y FAQ ocultan importes copiados de WordPress.
+- **Tokens:** elegir una opción por número o botón no llama a Gemini; el historial guarda resúmenes de
+  fichas y listas; prefijo de system y herramientas estable (fecha y foco van en el último mensaje);
+  `max_output_tokens=256`. Medir con `scripts/medir_prompt.py`.
+
 ## Pendientes, en orden sugerido
 
 1. **Activar y verificar Meta con cuentas de prueba:** la capa de DMs Instagram/Messenger está

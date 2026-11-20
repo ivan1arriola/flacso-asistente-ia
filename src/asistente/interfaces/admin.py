@@ -36,6 +36,24 @@ _PARAMETRO = {"ficha_programa": "programa", "contacto": "programa", "buscar_prog
 _CON_TIPO = {"ficha_programa", "buscar_programas", "proximas_convocatorias", "contacto"}
 _RETENCION_FALLOS = 15 * 60
 _fallos: dict[str, tuple[int, float, float]] = {}
+_intentos_en_curso: set[str] = set()
+_verificaciones = asyncio.Semaphore(4)
+
+
+async def _verificar_clave_limitada(clave: str, almacenado: str) -> bool:
+    await _verificaciones.acquire()
+    try:
+        calculo = asyncio.get_running_loop().run_in_executor(None, verificar_clave, clave, almacenado)
+    except Exception:
+        _verificaciones.release()
+        raise
+    # Un pedido HTTP cancelado no detiene el hilo que calcula scrypt.
+    calculo.add_done_callback(lambda _: _verificaciones.release())
+    try:
+        return await asyncio.shield(calculo)
+    except asyncio.CancelledError:
+        await asyncio.shield(calculo)
+        raise
 
 
 async def _leer_form(request: Request) -> dict[str, str]:
@@ -163,30 +181,34 @@ def crear_router(settings: Settings) -> APIRouter:
             del _fallos[llave]
         for llave in llaves:
             _, hasta, _ = _fallos.get(llave, (0, 0, 0))
-            if ahora < hasta:
+            if llave in _intentos_en_curso or ahora < hasta:
                 return _pagina("Entrar", "<p>Demasiados intentos. Esperá un momento.</p>")
-        cuenta = await usuarios.obtener(nombre)
-        valido = bool(cuenta and cuenta["activo"] and await asyncio.to_thread(verificar_clave, clave, cuenta["hash_clave"]))
-        bootstrap = bool(valido and nombre == "admin" and token and hmac.compare_digest(clave.encode(), token.encode()))
-        if not valido and not cuenta and nombre == "admin" and token and await usuarios.cantidad() == 0 and hmac.compare_digest(clave.encode(), token.encode()):
-            await usuarios.crear("admin", token, "admin")
-            cuenta = await usuarios.obtener("admin")
-            valido, bootstrap = True, True
-        if not valido:
-            logging.getLogger("asistente.admin").warning("login fallido")
-            ahora = time.monotonic()
+        _intentos_en_curso.update(llaves)
+        try:
+            cuenta = await usuarios.obtener(nombre)
+            valido = bool(cuenta and cuenta["activo"] and await _verificar_clave_limitada(clave, cuenta["hash_clave"]))
+            bootstrap = bool(valido and nombre == "admin" and token and hmac.compare_digest(clave.encode(), token.encode()))
+            if not valido and not cuenta and nombre == "admin" and token and await usuarios.cantidad() == 0 and hmac.compare_digest(clave.encode(), token.encode()):
+                await usuarios.crear("admin", token, "admin")
+                cuenta = await usuarios.obtener("admin")
+                valido, bootstrap = True, True
+            if not valido:
+                logging.getLogger("asistente.admin").warning("login fallido")
+                ahora = time.monotonic()
+                for llave in llaves:
+                    n, _, _ = _fallos.get(llave, (0, 0, 0))
+                    n += 1
+                    espera = min(300, 2 ** min(n, 8))
+                    _fallos[llave] = (n, ahora + espera, ahora)
+                await asyncio.sleep(0.15)
+                return HTMLResponse(admin_vistas.vista_login("Usuario o clave incorrectos."))
             for llave in llaves:
-                n, _, _ = _fallos.get(llave, (0, 0, 0))
-                n += 1
-                espera = min(300, 2 ** min(n, 8))
-                _fallos[llave] = (n, ahora + espera, ahora)
-            await asyncio.sleep(0.15)
-            return HTMLResponse(admin_vistas.vista_login("Usuario o clave incorrectos."))
-        for llave in llaves:
-            _fallos.pop(llave, None)
-        if not bootstrap:
-            await usuarios.registrar_ingreso(nombre)
-        return cookie(nombre, cuenta["rol"], bootstrap)
+                _fallos.pop(llave, None)
+            if not bootstrap:
+                await usuarios.registrar_ingreso(nombre)
+            return cookie(nombre, cuenta["rol"], bootstrap)
+        finally:
+            _intentos_en_curso.difference_update(llaves)
 
     @router.post("/admin/salir")
     async def salir(request: Request):
@@ -205,7 +227,7 @@ def crear_router(settings: Settings) -> APIRouter:
         if cuenta is None or not cuenta["activo"]:
             return RedirectResponse(RUTA + "/entrar", status_code=303)
         hash_previo = cuenta["hash_clave"]
-        if not await asyncio.to_thread(verificar_clave, d.get('actual',''), hash_previo) or len(d.get('nueva','')) < MIN_CLAVE or d.get('nueva') != d.get('repetir') or (token and hmac.compare_digest(d.get('nueva','').encode(), token.encode())):
+        if not await _verificar_clave_limitada(d.get('actual',''), hash_previo) or len(d.get('nueva','')) < MIN_CLAVE or d.get('nueva') != d.get('repetir') or (token and hmac.compare_digest(d.get('nueva','').encode(), token.encode())):
             html = admin_vistas.vista_cambiar_clave(type("SesionVista", (), s)(), f"La clave debe tener al menos {MIN_CLAVE} caracteres y coincidir.")
             return HTMLResponse(html, status_code=400)
         if not await usuarios.cambiar_clave(s["usuario"], d["nueva"], hash_previo=hash_previo):

@@ -48,10 +48,10 @@ async def test_transporte_requiere_message_id_string_y_no_sigue_redirecciones():
 
 async def test_lista_conserva_introduccion_y_botones_con_titulo_valido():
     class ChatConLista:
-        async def responder(self, mensaje):
-            return Respuesta('Estas son las propuestas:', (
+        async def responder(self, mensaje, *, preparar):
+            await preparar(Respuesta('Estas son las propuestas:', (
                 Opcion('Un programa con nombre muy largo para mostrar', 'programa-completo', detalle='Detalle'),
-            ))
+            )), None)
 
     store = MetaEventStore('sqlite+aiosqlite:///:memory:')
     enviados = []
@@ -84,7 +84,7 @@ async def test_modo_ensayo_no_usa_token_de_registro_institucional(tmp_path, monk
 
     def construir(settings):
         vistos.append(settings.flacso_inquiries_token)
-        return SimpleNamespace(agent=ChatFicticio(), start=noop, close=noop)
+        return SimpleNamespace(agent=ChatFicticio(), start=noop, close=noop, store=None)
 
     monkeypatch.setattr(meta_container, 'build_application', construir)
     runtime = build_meta_runtime(Settings(

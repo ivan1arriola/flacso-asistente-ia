@@ -10,10 +10,11 @@ from asistente.application.agent import PrepararRespuesta
 from asistente.application.comentarios import RepositorioDisparadores, resolver_publicacion
 from asistente.application.formato import enmascarar_datos_personales
 from asistente.application.messages import IncomingMessage
+from asistente.application.ports import Sesion
 from asistente.application.respuesta import Opcion, Respuesta
 from asistente.application.respuestas import vistas
 from asistente.application.respuestas.parametros import a_tipo
-from asistente.application.use_cases.programas import BuscarProgramas, ResolverPrograma
+from asistente.application.use_cases.programas import BuscarProgramas, ObtenerPrograma, ResolverPrograma
 from asistente.domain.comentarios import PEDIDOS_DE_PRECIO, PEDIDOS_GENERICOS, normalizar
 from asistente.domain.ports import FuenteNoDisponible, ProgramasRepository
 from asistente.domain.programas import Foco
@@ -21,6 +22,7 @@ from asistente.infrastructure.atribucion import contexto_origen
 from asistente.infrastructure.meta.models import EventoMeta
 from asistente.infrastructure.meta.publicaciones import codigo_de_publicacion
 from asistente.infrastructure.meta.store import MetaEventStore
+from asistente.infrastructure.storage.sql import SqlSessionStore
 from asistente.interfaces.atribucion import atribuir_respuesta
 from asistente.interfaces.presentacion import (
     MensajeBotones, MensajeLista, MensajeRespuestasRapidas, MensajeTexto, presentador_de,
@@ -48,14 +50,17 @@ class ConsumidorMeta:
     def __init__(self, chat, store: MetaEventStore, clientes: dict, *, enviar: bool = False,
                  ahora=lambda: datetime.now(UTC), pausa: float = 0.25, procesamiento_timeout: float = 180,
                  disparadores: RepositorioDisparadores | None = None,
-                 programas: ProgramasRepository | None = None):
+                 programas: ProgramasRepository | None = None,
+                 sesiones: SqlSessionStore | None = None):
         self.chat, self.store, self.clientes = chat, store, clientes
         self.enviar, self.ahora, self.pausa = enviar, ahora, pausa
         self._tarea = None
         self._recuperacion_pendiente = False
         self.procesamiento_timeout = procesamiento_timeout
         self.disparadores, self.programas = disparadores, programas
+        self.sesiones = sesiones
         self.resolver_programa = ResolverPrograma(BuscarProgramas(programas)) if programas is not None else None
+        self.obtener_programa = ObtenerPrograma(programas, lambda: self.ahora().date()) if programas is not None else None
 
     def iniciar(self):
         if self._tarea is None:
@@ -89,7 +94,7 @@ class ConsumidorMeta:
         if not self._vigente(evento):
             await self.store.marcar(evento.key, 'expired', 'outside_window')
             return True
-        async def preparar(respuesta: Respuesta) -> None:
+        async def preparar(respuesta: Respuesta, sesion: Sesion | None) -> None:
             respuesta = atribuir_respuesta(respuesta, evento.channel)
             mensajes = presentador_de(evento.channel).presentar(respuesta)
             # La plantilla genérica Graph no tiene texto introductorio propio.
@@ -99,7 +104,15 @@ class ConsumidorMeta:
                     partes.append(MensajeTexto(mensaje.texto))
                     mensaje = MensajeLista('', mensaje.elementos)
                 partes.append(mensaje)
-            await self.store.preparar(evento.key, [codificar(m) for m in partes])
+
+            async def guardar_sesion(conn) -> None:
+                assert self.sesiones is not None and sesion is not None
+                await self.sesiones.guardar_en(conn, evento.conversation_id, sesion)
+
+            await self.store.preparar(
+                evento.key, [codificar(m) for m in partes],
+                guardar_sesion=guardar_sesion if sesion is not None else None,
+            )
 
         try:
             with contexto_origen(evento.channel):
@@ -113,7 +126,7 @@ class ConsumidorMeta:
     async def _responder(self, evento: EventoMeta, preparar: PrepararRespuesta) -> None:
         mensaje = IncomingMessage(evento.conversation_id, evento.user_id, evento.text)
         if not evento.referencia_tipo:
-            await preparar(await self.chat.responder(mensaje))
+            await self.chat.responder(mensaje, preparar=preparar)
             return
 
         disparador = await self._resolver_referencia(evento)
@@ -171,15 +184,16 @@ class ConsumidorMeta:
         return decision.disparador
 
     async def _foco(self, programa: str, tipo: str) -> Foco | None:
-        if not programa or self.resolver_programa is None:
+        if not programa or self.resolver_programa is None or self.obtener_programa is None:
             return None
         try:
             resolucion = await self.resolver_programa.ejecutar(programa, a_tipo(tipo), aproximar=False)
+            if resolucion.estado == 'unico':
+                elegido = resolucion.programas[0]
+                ficha = await self.obtener_programa.ejecutar(elegido.categoria, elegido.id)
+                return ficha.foco if ficha is not None else None
         except FuenteNoDisponible:
             return None
-        if resolucion.estado == 'unico':
-            elegido = resolucion.programas[0]
-            return Foco(elegido.categoria, elegido.id, elegido.nombre, elegido.url)
         return None
 
     async def _entregar(self, evento):
