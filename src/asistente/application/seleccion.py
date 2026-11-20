@@ -29,18 +29,36 @@ def _palabras(texto: str) -> list[str]:
     return re.findall(r"[a-z0-9]+", sin_tildes)
 
 
+def _referencia(texto: str) -> str:
+    restantes = [p for p in _palabras(texto) if p not in _RELLENO]
+    return restantes[0] if len(restantes) == 1 else ""  # «2 maestrías» es otra consulta
+
+
+def es_referencia_opcion(texto: str) -> bool:
+    palabra = _referencia(texto)
+    return palabra.isdigit() or palabra in _ORDINALES or palabra in _ULTIMA
+
+
+def resolver_opcion_por_texto(texto: str, opciones: tuple[Opcion, ...]) -> Opcion | None:
+    if not (texto := texto.strip().casefold()):
+        return None
+    elegibles = [o for o in opciones if not o.es_enlace]
+    valores = [o for o in elegibles if o.texto_al_elegir.casefold() == texto]
+    if valores:
+        return valores[0] if len(valores) == 1 else None
+    titulos = [o for o in elegibles if texto in (o.titulo.casefold(), o.corto.casefold())]
+    return titulos[0] if len(titulos) == 1 else None
+
+
 def resolver_opcion(texto: str, opciones: tuple[Opcion, ...]) -> Opcion | None:
     """La opción a la que se refiere el texto, o None si no es una referencia clara."""
     elegibles = [o for o in opciones if not o.es_enlace]
     if not elegibles:
         return None
-    coincidencias = [o for o in elegibles if o.texto_al_elegir == texto]
-    if len(coincidencias) == 1:
-        return coincidencias[0]
-    restantes = [p for p in _palabras(texto) if p not in _RELLENO]
-    if len(restantes) != 1:  # «2 maestrías» no es una elección: es otra consulta
-        return None
-    palabra = restantes[0]
+    por_texto = resolver_opcion_por_texto(texto, opciones)
+    if por_texto is not None:
+        return por_texto
+    palabra = _referencia(texto)
     if palabra in _ULTIMA:
         return elegibles[-1]
     posicion = int(palabra) if palabra.isdigit() else _ORDINALES.get(palabra)

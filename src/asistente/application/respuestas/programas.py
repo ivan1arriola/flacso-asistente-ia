@@ -14,8 +14,14 @@ from asistente.application.use_cases.programas import (
     ObtenerPrograma,
     ResolverPrograma,
 )
+from asistente.domain.busqueda import palabras_clave
 from asistente.domain.conversacion import BusquedaRealizada, ProgramaConsultado
 from asistente.domain.programas import Categoria, ResumenPrograma
+
+_PALABRAS_DE_CATALOGO = palabras_clave(
+    "posgrados cursos programas propuestas ofertas académicas académicos disponibles "
+    "ver mostrar listar conocer catálogo lista"
+)
 
 
 def _conteo(programas: list[ResumenPrograma]) -> dict[str, int]:
@@ -35,7 +41,7 @@ class PlantillaBuscarProgramas(Plantilla):
     class Params(BaseModel):
         consulta: str = Field(
             default="",
-            description="Tema, sigla o palabras del nombre. Vacío si solo pide un tipo.",
+            description="Tema, sigla o palabras del nombre. Vacío para el catálogo general o si solo pide un tipo.",
         )
         tipo: Tipo = "cualquiera"
         modalidad: Literal['cualquiera', 'virtual', 'presencial'] = Field(
@@ -48,7 +54,8 @@ class PlantillaBuscarProgramas(Plantilla):
         self._correo = correo
 
     async def ejecutar(self, params: Params, ctx: Contexto) -> Salida:
-        resultado = await self._buscar.coincidencias(params.consulta, tipo=a_tipo(params.tipo))
+        consulta = params.consulta if palabras_clave(params.consulta) - _PALABRAS_DE_CATALOGO else ""
+        resultado = await self._buscar.coincidencias(consulta, tipo=a_tipo(params.tipo))
         encontrados = list(resultado.programas)
         parciales = resultado.parciales
         if params.modalidad != 'cualquiera':
@@ -58,7 +65,7 @@ class PlantillaBuscarProgramas(Plantilla):
                 parciales = tuple(await self._buscar.filtrar_modalidad(list(parciales), params.modalidad, ctx.hoy))
         if not encontrados:
             return vistas.sin_coincidencias(
-                params.consulta, parciales, self._correo,
+                consulta, parciales, self._correo,
                 modalidad=None if params.modalidad == "cualquiera" else params.modalidad,
             )
         if resultado.aproximadas:
@@ -69,10 +76,10 @@ class PlantillaBuscarProgramas(Plantilla):
         conteo = _conteo(encontrados)
         if params.tipo == "cualquiera" and len(conteo) > 1:
             return vistas.preguntar_tipo(
-                conteo, bool(params.consulta.strip()), self.name,
-                {"consulta": params.consulta, "modalidad": params.modalidad},
+                conteo, bool(consulta.strip()), self.name,
+                {"consulta": consulta, "modalidad": params.modalidad},
             )
-        intro = vistas.intro_de_lista(encontrados, params.consulta)
+        intro = vistas.intro_de_lista(encontrados, consulta)
         if params.modalidad != "cualquiera":
             intro = vistas.intro_de_modalidad(params.modalidad)
         return vistas.lista_de_programas(encontrados, intro)

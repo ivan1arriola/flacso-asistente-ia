@@ -8,6 +8,7 @@ from helpers import RepoProgramas, ScriptLLM, armar, elegir, mensaje, oferta, re
 from asistente.application.formato import enmascarar_datos_personales
 from asistente.application.ports import Sesion
 from asistente.application.respuesta import Opcion
+from asistente.application.respuestas import vistas
 from asistente.application.seleccion import resolver_opcion
 from asistente.infrastructure.storage.serialization import a_dict, desde_dict
 
@@ -79,7 +80,35 @@ async def test_elegir_tipo_conserva_el_tema_de_la_busqueda_sin_llamar_al_llm():
     assert llm.cantidad == 1
 
 
-async def test_las_opciones_valen_solo_para_el_mensaje_siguiente():
+@pytest.mark.parametrize("consulta", ["posgrados", "cursos", "programas", "propuestas", "ofertas", "Ver los posgrados disponibles"])
+async def test_consulta_generica_del_selector_lista_el_tipo_sin_buscar_por_tema(consulta):
+    repo = RepoProgramas([
+        resumen(1, "Diploma en Género", "diploma"),
+        resumen(2, "Diplomado en Salud", "diplomado"),
+    ])
+    llm = ScriptLLM(elegir("buscar_programas", consulta=consulta))
+    agente, _, _ = armar(llm, repo)
+    tipos = await agente.responder(mensaje("¿Cuál es su oferta académica?"))
+    assert tipos.texto == "¿Qué tipo de propuesta le interesa?"
+    respuesta = await agente.responder(mensaje("Me interesan los diplomados"))
+    assert [o.titulo for o in respuesta.opciones] == ["Diplomado en Salud"]
+    assert llm.cantidad == 1
+
+
+@pytest.mark.parametrize("entrada", ["1", "Ver posgrados", "Quiero ver los posgrados disponibles"])
+async def test_opcion_de_posgrados_guardada_por_version_anterior_se_resuelve_sin_ia(entrada):
+    repo = RepoProgramas([resumen(1, "Diplomado en Salud", "diplomado")])
+    llm = ScriptLLM(elegir("fuera_de_alcance"))
+    agente, store, _ = armar(llm, repo)
+    opcion_anterior = Opcion("Ver posgrados", "Quiero ver los posgrados disponibles")
+    await store.save(mensaje(entrada).session_key, Sesion(opciones=(opcion_anterior,)))
+    respuesta = await agente.responder(mensaje(entrada))
+    assert [o.titulo for o in respuesta.opciones] == ["Diplomado en Salud"]
+    assert llm.cantidad == 0
+
+
+@pytest.mark.parametrize("entrada", ["2", "dos", "la segunda"])
+async def test_las_opciones_valen_solo_para_el_mensaje_siguiente(entrada):
     repo = RepoProgramas([resumen(10, "Diploma en Género", "diploma"), resumen(11, "Diploma en Infancias", "diploma")])
     llm = ScriptLLM(
         elegir("buscar_programas", consulta="diploma"), elegir("contacto"), elegir("fuera_de_alcance")
@@ -87,8 +116,9 @@ async def test_las_opciones_valen_solo_para_el_mensaje_siguiente():
     agente, store, _ = armar(llm, repo)
     await agente.responder(mensaje("qué diplomas hay"))
     await agente.responder(mensaje("quiero un correo"))  # una respuesta sin opciones: las anteriores caducan
-    await agente.responder(mensaje("2"))
-    assert llm.llamadas[2][2][-1].text.splitlines()[0] == "2"  # ya no es una elección
+    respuesta = await agente.responder(mensaje(entrada))
+    assert respuesta.opciones == vistas.MENU_INICIAL
+    assert llm.cantidad == 2
 
 
 async def test_dentro_de_la_confirmacion_el_1_es_si_enviar():

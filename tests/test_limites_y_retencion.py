@@ -144,9 +144,9 @@ async def test_tope_global_de_ia_protege_costo_entre_usuarios():
     llm = ScriptLLM(elegir("fuera_de_alcance"), elegir("fuera_de_alcance"), elegir("fuera_de_alcance"))
     agente, _, _ = armar(llm, limits=limits, reloj=lambda: reloj[0])
 
-    assert (await agente.reply(mensaje("uno", usuario="u1"))) == vistas.TEXTO_FUERA_DE_ALCANCE
-    assert (await agente.reply(mensaje("dos", usuario="u2"))) == vistas.TEXTO_FUERA_DE_ALCANCE
-    assert (await agente.reply(mensaje("tres", usuario="u3"))) == vistas.TEXTO_LIMITE_FRECUENCIA
+    assert (await agente.reply(mensaje("el clima", usuario="u1"))) == vistas.TEXTO_FUERA_DE_ALCANCE
+    assert (await agente.reply(mensaje("el fútbol", usuario="u2"))) == vistas.TEXTO_FUERA_DE_ALCANCE
+    assert (await agente.reply(mensaje("la bolsa", usuario="u3"))) == vistas.TEXTO_LIMITE_FRECUENCIA
     assert llm.cantidad == 2
 
     # Un saludo sigue respondiendo porque no consume llamadas a la IA.

@@ -41,6 +41,7 @@ MENU_INICIAL = (
 TEXTO_NO_ENTENDI = (
     "No pudimos entender su consulta. ¿Puede reformularla o elegir una de estas opciones?"
 )
+TEXTO_VOLVER_AL_MENU = "Elija una opción del menú para continuar."
 TEXTO_FUERA_DE_ALCANCE = (
     "Solo podemos ayudarle con consultas sobre FLACSO Uruguay: posgrados y seminarios, eventos, "
     "convenios y preguntas frecuentes. ¿Sobre qué le gustaría consultar?"

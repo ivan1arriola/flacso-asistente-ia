@@ -17,7 +17,7 @@ from asistente.application.proceso_informacion import TEXTO_CANCELADO, ProcesoIn
 from asistente.application.respuesta import Opcion, Respuesta
 from asistente.application.respuestas import vistas
 from asistente.application.respuestas.base import Catalogo, Contexto, Salida
-from asistente.application.seleccion import resolver_opcion
+from asistente.application.seleccion import es_referencia_opcion, resolver_opcion, resolver_opcion_por_texto
 from asistente.application.selector import Selector
 from asistente.domain.conversacion import ProgramaConsultado, transicion
 
@@ -128,6 +128,10 @@ class Agent:
             sesion = await self._store.load(message.session_key)
             text = message.text.strip()[: self._limits.max_user_text_chars]
             elegida = resolver_opcion(text, sesion.opciones)
+            if elegida is None or not elegida.plantilla:
+                # Los menús persistidos por versiones anteriores pueden no tener plantilla.
+                valor = elegida.texto_al_elegir if elegida is not None else text
+                elegida = resolver_opcion_por_texto(valor, vistas.MENU_INICIAL) or elegida
             texto_efectivo = elegida.texto_al_elegir if elegida is not None else text
             pedido_activo = sesion.estado.informacion is not None
 
@@ -233,6 +237,10 @@ class Agent:
             if opcion is not None and self._catalogo.contiene(opcion.plantilla)
             else None
         )
+        if opcion is None and es_referencia_opcion(text):
+            return self._cerrar(sesion, text, Salida(
+                vistas.TEXTO_VOLVER_AL_MENU, vistas.MENU_INICIAL, redactar=estado.informacion is not None,
+            ))
         if directa is None and sesion.estado.informacion is not None:
             if not self._limitador.admitir_llamada_ia():
                 return Respuesta(vistas.texto_limite_frecuencia(True), sesion.opciones)
