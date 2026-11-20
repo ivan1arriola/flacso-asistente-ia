@@ -1,3 +1,4 @@
+import logging
 from typing import Any
 
 from asistente.domain.ports import FuenteNoDisponible
@@ -13,7 +14,26 @@ from asistente.domain.programas import (
 from asistente.infrastructure.wordpress import texto
 from asistente.infrastructure.wordpress.api import WordPressApi
 
+log = logging.getLogger(__name__)
+
 _CATEGORIAS = {"offer": Categoria.OFERTA, "seminar": Categoria.SEMINARIO}
+_POR_PAGINA = 100  # tope de la REST de WordPress
+
+
+def _con_id(filas: Any) -> list[dict[str, Any]]:
+    """Las filas utilizables; la malformada (sin id numérico) se descarta y se registra."""
+    validas = []
+    for fila in filas or []:
+        if isinstance(fila, dict) and texto.entero(fila.get("id")) is not None:
+            validas.append(fila)
+        else:
+            log.warning("Ítem de programas malformado descartado")
+    return validas
+
+
+def _publicada(d: dict[str, Any]) -> bool:
+    """Sin `estado_publicacion` se toma como publicada, igual que en ofertas y seminarios."""
+    return d.get("estado_publicacion", "publish") == "publish"
 
 
 def _preinscripcion(datos: dict[str, Any]) -> tuple[bool, str]:
@@ -30,9 +50,9 @@ def _cohorte(d: dict[str, Any]) -> Cohorte:
         fecha_fin=texto.fecha(d.get("fecha_fin")),
         estado=str(d.get("estado") or ""),
         modalidad=str(d.get("modalidad") or ""),
-        publicada=d.get("estado_publicacion") == "publish",
+        publicada=_publicada(d),
         preinscripcion_abierta=abierta,
-        preinscripcion_url=url,
+        preinscripcion_url=url or str(d.get("link_preinscripcion") or ""),
     )
 
 
@@ -47,7 +67,7 @@ def _edicion(d: dict[str, Any]) -> Edicion:
         fecha_fin=texto.fecha(d.get("fecha_fin")),
         estado=str(d.get("estado") or ""),
         modalidad=str(d.get("modalidad") or ""),
-        publicada=d.get("estado_publicacion") == "publish",
+        publicada=_publicada(d),
         preinscripcion_abierta=abierta,
         preinscripcion_url=url or str(d.get("link_preinscripcion") or ""),
     )
@@ -62,26 +82,27 @@ class WordPressProgramasRepository:
     async def _abreviaciones_ofertas(self) -> dict[int, str]:
         """Obtiene las abreviaciones oficiales de las ofertas publicadas."""
         try:
-            ofertas = await self._api.get_json("/wp-json/flacso/v1/ofertas", {"per_page": 200})
+            ofertas = await self._api.get_json_paginado(
+                "/wp-json/flacso/v1/ofertas", {"per_page": _POR_PAGINA}
+            )
         except FuenteNoDisponible:
             return {}
         if not isinstance(ofertas, list):
             return {}
         return {
             int(o["id"]): texto.texto_plano(o.get("abreviacion")).strip()
-            for o in ofertas
-            if isinstance(o, dict)
-            and "id" in o
-            and o.get("estado_publicacion", "publish") == "publish"
+            for o in _con_id(ofertas)
+            if _publicada(o)
             and texto.texto_plano(o.get("abreviacion")).strip()
         }
 
     async def listar(self) -> list[ResumenPrograma]:
         datos = await self._api.get_json("/wp-json/flacso/v1/chatbot/catalogo") or {}
-        items = [i for i in datos.get("items", []) if i.get("kind") in _CATEGORIAS]
+        items = _con_id([i for i in datos.get("items", []) if isinstance(i, dict) and i.get("kind") in _CATEGORIAS])
         abreviaciones: dict[int, str] = {}
+        # La presencia de la clave (aunque vacía) indica que el catálogo ya trae las siglas.
         if any(
-            i["kind"] == "offer" and not (i.get("abreviacion") or i.get("abbreviation"))
+            i["kind"] == "offer" and "abreviacion" not in i and "abbreviation" not in i
             for i in items
         ):
             abreviaciones = await self._abreviaciones_ofertas()
@@ -114,11 +135,11 @@ class WordPressProgramasRepository:
 
     async def convocatorias(self) -> list[Convocatoria]:
         """Todas las cohortes y ediciones del sitio, para consultar por fecha."""
-        parametros = {"per_page": 200}
-        ediciones = await self._api.get_json("/wp-json/flacso/v1/ediciones", parametros) or []
-        cohortes = await self._api.get_json("/wp-json/flacso/v1/cohortes", parametros) or []
+        parametros = {"per_page": _POR_PAGINA}
+        ediciones = await self._api.get_json_paginado("/wp-json/flacso/v1/ediciones", parametros)
+        cohortes = await self._api.get_json_paginado("/wp-json/flacso/v1/cohortes", parametros)
         resultado = []
-        for d in ediciones:
+        for d in _con_id(ediciones):
             e = _edicion(d)
             resultado.append(
                 Convocatoria(
@@ -127,7 +148,7 @@ class WordPressProgramasRepository:
                     e.preinscripcion_abierta, e.preinscripcion_url,
                 )
             )
-        for d in cohortes:
+        for d in _con_id(cohortes):
             c = _cohorte(d)
             resultado.append(
                 Convocatoria(
@@ -148,8 +169,8 @@ class WordPressProgramasRepository:
         d = await self._api.get_json(f"/wp-json/flacso/v1/ofertas/{id}")
         if not d or d.get("estado_publicacion", "publish") != "publish":
             return None
-        cohortes = await self._api.get_json(
-            "/wp-json/flacso/v1/cohortes", {"parent_id": id, "per_page": 200}
+        cohortes = await self._api.get_json_paginado(
+            "/wp-json/flacso/v1/cohortes", {"parent_id": id, "per_page": _POR_PAGINA}
         )
         return Oferta(
             id=id,
@@ -165,15 +186,15 @@ class WordPressProgramasRepository:
             requisitos_ingreso=texto.texto_plano(d.get("requisitos_ingreso_html")),
             perfil_ingreso=texto.texto_plano(d.get("perfil_ingreso_html")),
             reconocido_mec=texto.booleano(d.get("reconocido_mec")),
-            cohortes=tuple(_cohorte(c) for c in cohortes or []),
+            cohortes=tuple(_cohorte(c) for c in _con_id(cohortes)),
         )
 
     async def obtener_seminario(self, id: int) -> Seminario | None:
         d = await self._api.get_json(f"/wp-json/flacso/v1/seminarios/{id}")
         if not d or d.get("estado_publicacion", "publish") != "publish":
             return None
-        ediciones = await self._api.get_json(
-            "/wp-json/flacso/v1/ediciones", {"parent_id": id, "per_page": 200}
+        ediciones = await self._api.get_json_paginado(
+            "/wp-json/flacso/v1/ediciones", {"parent_id": id, "per_page": _POR_PAGINA}
         )
         return Seminario(
             id=id,
@@ -187,5 +208,5 @@ class WordPressProgramasRepository:
             creditos=texto.entero(d.get("creditos")),
             acredita_maestria=texto.booleano(d.get("acredita_maestria")),
             acredita_doctorado=texto.booleano(d.get("acredita_doctorado")),
-            ediciones=tuple(_edicion(e) for e in ediciones or []),
+            ediciones=tuple(_edicion(e) for e in _con_id(ediciones)),
         )

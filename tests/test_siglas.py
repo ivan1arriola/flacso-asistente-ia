@@ -301,6 +301,9 @@ async def test_sigla_historica_o_ausente_en_catalogo_no_genera_programa_ficticio
 
 async def test_wordpress_programas_repository_enriquece_abreviaciones_solo_de_ofertas_publicadas():
     class ApiFalsa:
+        async def get_json_paginado(self, path, params=None, max_paginas=10):
+            return await self.get_json(path, params)
+
         async def get_json(self, path, params=None):
             if path == "/wp-json/flacso/v1/chatbot/catalogo":
                 return {
@@ -343,6 +346,9 @@ async def test_wordpress_programas_repository_enriquece_abreviaciones_solo_de_of
 
 async def test_wordpress_programas_repository_tolera_fallo_en_endpoint_secundario_de_ofertas():
     class ApiParcial:
+        async def get_json_paginado(self, path, params=None, max_paginas=10):
+            return await self.get_json(path, params)
+
         async def get_json(self, path, params=None):
             if path == "/wp-json/flacso/v1/chatbot/catalogo":
                 return {

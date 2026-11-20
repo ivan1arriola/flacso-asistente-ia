@@ -13,3 +13,7 @@ class Evento:
     direccion: str
     descripcion: str
     url: str
+    inscripcion_url: str = ""
+    inscripcion_abierta: bool = False
+    estado: str = ""
+    gratuito: bool = False

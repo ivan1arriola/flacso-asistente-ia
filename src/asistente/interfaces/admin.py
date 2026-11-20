@@ -443,6 +443,17 @@ def crear_router(settings: Settings) -> APIRouter:
             request.app.state.admin_chat = (huella, app_prueba)
             return app_prueba, ""
 
+    def api_compartida(request: Request) -> WordPressApi:
+        """La `WordPressApi` del runtime; sin runtime (panel solo), una propia que cierra la app."""
+        runtime = getattr(request.app.state, 'runtime', None)
+        api = getattr(getattr(runtime, 'aplicacion', None), 'api', None)
+        if api is None:
+            api = getattr(request.app.state, 'admin_wordpress_api', None)
+            if api is None:
+                api = WordPressApi(settings.wordpress_base_url, database_url=settings.database_url)
+                request.app.state.admin_wordpress_api = api
+        return api
+
     def cliente_instagram(request: Request):
         """(cliente de Instagram, motivo): armado con lo ya aplicado. Quien lo pide lo cierra."""
         from asistente.infrastructure.meta.client import MetaClient
@@ -640,10 +651,7 @@ def crear_router(settings: Settings) -> APIRouter:
     @router.get('/admin/api/programas')
     async def api_programas(request: Request, q: str=''):
         await exigir(request)
-        api = getattr(request.app.state, 'admin_wordpress_api', None)
-        if api is None:
-            api = WordPressApi(settings.wordpress_base_url)
-            request.app.state.admin_wordpress_api = api
+        api = api_compartida(request)
         try:
             programas=await WordPressProgramasRepository(api).listar()
             needle=q.casefold().strip()

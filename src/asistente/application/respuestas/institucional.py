@@ -40,18 +40,26 @@ class PlantillaEventos(Plantilla):
             )
             donde = " · ".join(x for x in (e.modalidad.capitalize() if e.modalidad else "", e.lugar) if x)
             lineas = [f"- {e.titulo}", f"  {cuando}" + (f" · {donde}" if donde else "")]
-            if e.url:
+            if e.gratuito:
+                lineas.append("  Gratuito.")
+            if e.inscripcion_url and e.inscripcion_abierta:
+                lineas.append(f"  Inscripción: {e.inscripcion_url}")
+            elif e.url:
                 lineas.append(f"  {e.url}")
             bloques.append("\n".join(lineas))
         tema = f" sobre «{vistas.recortar(params.consulta, 60)}»" if params.consulta else ""
         titulos = ", ".join(e.titulo for e in eventos)
         cierre = (
             "\n\nPara inscribirse, ingrese a la página del evento y use el botón «Inscribirme»."
-            if any(e.url for e in eventos) else ""
+            if any(e.url and not e.inscripcion_url for e in eventos) else ""
         )
         return Salida(
             "Próximos eventos:\n\n" + "\n\n".join(bloques) + cierre,
-            opciones=tuple(Opcion(e.titulo, url=e.url) for e in eventos if e.url),
+            opciones=tuple(
+                Opcion(e.titulo, url=enlace, corto="Inscribirme" if len(eventos) == 1 else "")
+                for e in eventos
+                if (enlace := (e.inscripcion_url if e.inscripcion_abierta else "") or e.url)
+            ),
             resumen_historial=vistas.resumen_historial(f"eventos mostrados{tema}: {titulos}"),
         )
 

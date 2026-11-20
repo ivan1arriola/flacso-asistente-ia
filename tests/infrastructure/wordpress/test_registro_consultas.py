@@ -8,7 +8,10 @@ import pytest
 from asistente.domain.consulta_informacion import ConsultaInformacion, DatosContacto, NivelAcademico
 from asistente.domain.programas import Categoria, Foco
 from asistente.infrastructure.atribucion import contexto_origen
-from asistente.infrastructure.wordpress.consultas import WordPressRegistroConsultas
+from asistente.infrastructure.wordpress.consultas import (
+    SimuladorRegistroConsultas,
+    WordPressRegistroConsultas,
+)
 
 TOKEN = "t" * 40
 
@@ -23,7 +26,7 @@ def _registro(handler) -> WordPressRegistroConsultas:
     return WordPressRegistroConsultas("https://x.test", TOKEN, http)
 
 
-async def test_envia_el_payload_del_puente_con_el_token():
+async def test_registrar_cuando_es_una_oferta_envia_el_payload_del_puente_con_el_token():
     vistos = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -42,7 +45,7 @@ async def test_envia_el_payload_del_puente_con_el_token():
     assert cuerpo["marketingConsentGranted"] is True  # el resumen de una oferta muestra el aviso
 
 
-async def test_un_seminario_se_envia_como_seminar_sin_consentimiento():
+async def test_registrar_cuando_es_un_seminario_se_envia_como_seminar_sin_consentimiento():
     def handler(request: httpx.Request) -> httpx.Response:
         cuerpo = json.loads(request.content)
         assert cuerpo["academic"]["kind"] == "seminar"
@@ -57,21 +60,53 @@ async def test_un_seminario_se_envia_como_seminar_sin_consentimiento():
     [
         (httpx.Response(200, json={"ok": True, "duplicate": True}), "duplicada"),
         (httpx.Response(422, json={"ok": False, "code": "invalid_fields"}), "rechazada"),
+        (httpx.Response(400, json={"ok": False}), "rechazada"),
         (httpx.Response(503, json={"ok": False}), "no_disponible"),
         (httpx.Response(200, text="<html>"), "no_disponible"),
+        (httpx.Response(200, json=["no", "es", "un", "objeto"]), "no_disponible"),
     ],
 )
-async def test_traduce_la_respuesta_del_sitio(respuesta, esperado):
+async def test_registrar_cuando_el_sitio_responde_traduce_la_respuesta(respuesta, esperado):
     assert (await _registro(lambda request: respuesta).registrar(_consulta())).estado == esperado
 
 
-async def test_sin_conexion_no_lanza():
+async def test_registrar_cuando_no_hay_conexion_no_lanza_y_queda_no_disponible():
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("caído")
 
     assert (await _registro(handler).registrar(_consulta())).estado == "no_disponible"
 
 
-def test_un_token_corto_se_rechaza():
+async def test_registrar_cuando_el_sitio_da_timeout_queda_no_disponible():
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("lento")
+
+    assert (await _registro(handler).registrar(_consulta())).estado == "no_disponible"
+
+
+def test_crear_cuando_el_token_es_corto_se_rechaza():
     with pytest.raises(ValueError):
         WordPressRegistroConsultas("https://x.test", "corto")
+
+
+async def test_close_cierra_el_cliente_http():
+    registro = _registro(lambda request: httpx.Response(200))
+    await registro.close()
+    assert registro._http.is_closed
+
+
+async def test_simulador_en_modo_prueba_guarda_a_lo_sumo_50_y_no_envia_nada():
+    simulador = SimuladorRegistroConsultas()
+    for _ in range(55):
+        assert (await simulador.registrar(_consulta())).estado == "simulada"
+    assert len(simulador.simuladas) == 50
+    await simulador.close()
+
+
+def test_build_registro_sin_token_es_modo_prueba_y_con_token_es_el_real():
+    from asistente.config import Settings
+    from asistente.container import build_registro
+
+    assert isinstance(build_registro(Settings(_env_file=None, flacso_inquiries_token="")), SimuladorRegistroConsultas)
+    real = build_registro(Settings(_env_file=None, flacso_inquiries_token=TOKEN))
+    assert isinstance(real, WordPressRegistroConsultas)

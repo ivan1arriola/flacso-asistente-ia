@@ -15,7 +15,6 @@ from asistente.infrastructure.meta.models import MetaCuenta
 from asistente.infrastructure.meta.store import MetaEventStore
 from asistente.interfaces.meta.comentarios import ConsumidorComentarios
 from asistente.interfaces.meta.worker import ConsumidorMeta
-from asistente.infrastructure.wordpress.api import WordPressApi
 from asistente.infrastructure.wordpress.programas import WordPressProgramasRepository
 
 log = logging.getLogger(__name__)
@@ -111,8 +110,7 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
     )
     clientes = {canal: MetaClient(cuenta) for canal, cuenta in cuentas.items()}
     disparadores = DisparadorStore(settings.database_url)
-    api_publicaciones = WordPressApi(settings.wordpress_base_url)
-    catalogo_publicaciones = WordPressProgramasRepository(api_publicaciones)
+    catalogo_publicaciones = WordPressProgramasRepository(app.api)
 
     async def clasificar(publicacion_id: str) -> list[str]:
         instagram = clientes.get('instagram')
@@ -128,7 +126,7 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
                                procesamiento_timeout=settings.meta_processing_timeout_seconds,
                                disparadores=disparadores, programas=catalogo_publicaciones, sesiones=app.store)
     runtime = MetaRuntime(app, store, cuentas, clientes, consumidor,
-                          disparadores=disparadores, recursos_extra=(api_publicaciones,))
+                          disparadores=disparadores)
     # Avisos de salud de la IA (cae / se recupera). Sin Telegram configurado solo quedan en el log y en /estado-ia.
     avisos = None
     salud = getattr(app, 'salud', None)

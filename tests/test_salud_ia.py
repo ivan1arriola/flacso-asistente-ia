@@ -264,7 +264,7 @@ async def test_con_telegram_configurado_el_aviso_de_caida_llega_al_chat(tmp_path
     salud = SaludIA()
     monkeypatch.setattr(
         meta_container, "build_application",
-        lambda settings: SimpleNamespace(agent=SimpleNamespace(), start=noop, close=noop, salud=salud, store=None),
+        lambda settings: SimpleNamespace(agent=SimpleNamespace(), start=noop, close=noop, salud=salud, store=None, api=None),
     )
     runtime = meta_container.build_meta_runtime(Settings(
         _env_file=None, database_url=f"sqlite+aiosqlite:///{tmp_path / 'salud.db'}", gemini_api_key="ficticia",
@@ -290,7 +290,7 @@ async def test_sin_telegram_no_hay_canal_y_el_bot_sigue(tmp_path, monkeypatch):
     salud = SaludIA()
     monkeypatch.setattr(
         meta_container, "build_application",
-        lambda settings: SimpleNamespace(agent=SimpleNamespace(), start=noop, close=noop, salud=salud, store=None),
+        lambda settings: SimpleNamespace(agent=SimpleNamespace(), start=noop, close=noop, salud=salud, store=None, api=None),
     )
     runtime = meta_container.build_meta_runtime(Settings(
         _env_file=None, database_url=f"sqlite+aiosqlite:///{tmp_path / 'sin.db'}", gemini_api_key="ficticia",

@@ -65,7 +65,7 @@ async def construir_runtime(tmp_path, monkeypatch):
         monkeypatch.setattr(meta_container, 'MetaClient', lambda _: cliente)
         monkeypatch.setattr(meta_container, 'WordPressProgramasRepository', lambda _: programas)
         monkeypatch.setattr(meta_container, 'build_application', lambda _: SimpleNamespace(
-            agent=agente, start=noop, close=sesiones.close, store=sesiones, sesiones=sesiones,
+            agent=agente, start=noop, close=sesiones.close, store=sesiones, sesiones=sesiones, api=None,
         ))
         settings = Settings(
             _env_file=None, database_url=url,

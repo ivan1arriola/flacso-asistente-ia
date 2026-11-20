@@ -101,6 +101,7 @@ class Aplicacion:
     store: SessionStore
     modo_prueba: bool  # el proceso de más información no registra consultas reales
     salud: SaludIA | None = None  # estado de Gemini; None si el cliente de IA se inyectó desde afuera
+    api: WordPressApi | None = None  # cliente de WordPress; Meta y el panel lo comparten
     _recursos: tuple[Any, ...] = field(default=(), repr=False, compare=False)
     _cerrados: set[int] = field(default_factory=set, repr=False, compare=False)
 
@@ -184,7 +185,7 @@ def build_catalogo(
     api: WordPressApi | None = None,
 ) -> tuple[Catalogo, ProcesoInformacionFlow]:
     zona = ZoneInfo(settings.timezone)
-    api = api or WordPressApi(settings.wordpress_base_url)
+    api = api or WordPressApi(settings.wordpress_base_url, database_url=settings.database_url)
     return ensamblar_catalogo(
         WordPressProgramasRepository(api),
         WordPressEventosRepository(api, zona),
@@ -272,7 +273,7 @@ def build_application(
     salud = SaludIA() if llm is None else None
     llm = llm or build_llm(settings, salud)
     registro = registro or build_registro(settings)
-    api = api or WordPressApi(settings.wordpress_base_url)
+    api = api or WordPressApi(settings.wordpress_base_url, database_url=settings.database_url)
     catalogo, flujo = build_catalogo(settings, llm, registro, api=api)
     tarea_purga: TareaPurgaPeriodica | None = None
     if settings.retention_purge_enabled:
@@ -294,5 +295,6 @@ def build_application(
         store=store,
         modo_prueba=isinstance(registro, SimuladorRegistroConsultas),
         salud=salud,
+        api=api,
         _recursos=(tarea_purga, llm, api, registro, store),
     )

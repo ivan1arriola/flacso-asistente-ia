@@ -62,6 +62,9 @@ async def test_sin_fechas_lista_desde_hoy_y_filtra_por_tipo():
 
 async def test_el_repositorio_une_ediciones_y_cohortes():
     class Api:
+        async def get_json_paginado(self, path, params=None, max_paginas=10):
+            return await self.get_json(path, params)
+
         async def get_json(self, path, params=None):
             if path.endswith("/ediciones"):
                 return [
