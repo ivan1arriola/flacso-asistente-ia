@@ -94,9 +94,22 @@ un cuerpo excesivo, 413; JSON inválido firmado, 400. Una integración deshabili
 Un error de persistencia o falta de capacidad devuelve 503: no se confirma un evento perdido.
 
 El 200 se devuelve después del commit del inbox, sin esperar al modelo ni a Graph. El consumidor
-es separado del request y serializa el trabajo en esta primera versión. Texto, quick replies y
-postbacks se convierten a texto neutral; ecos, recibos, reacciones y adjuntos sin texto se ignoran.
-Un audio o una publicación compartida sin texto no tiene interpretación en esta etapa.
+es separado del request y serializa el trabajo. Texto, quick replies y postbacks se convierten
+a texto neutral. Se reconocen referencias de publicaciones compartidas, reels, historias y
+anuncios. Las consultas de precios siguen el proceso de información por correo, con el
+programa de la referencia como contexto cuando se identifica. Se ignoran los ecos, recibos,
+reacciones y adjuntos de imagen o audio sin texto que no aportan una referencia.
+
+Un referral de anuncio independiente se guarda temporalmente, sin generar un turno. Por
+cuenta y conversación, se vincula al primer mensaje posterior dentro de cinco minutos. Si el
+mensaje ya se reclamó cuando llega el referral, se agota la atribución sin repetir el turno.
+Los títulos y códigos de campaña se enmascaran antes de guardar y los metadatos de la referencia
+se vacían al preparar la respuesta, expirar o pasar a revisión.
+
+Graph se consulta por ID de media, con caché por cuenta y un límite total de 2,5 segundos.
+Un enlace con código corto de Instagram puede coincidir con un disparador o con un permalink
+en la primera página de publicaciones de la cuenta. Una URL opaca o una consulta a Graph
+fallida dejan el turno sin ese enriquecimiento.
 
 La clave de evento es una huella de cuenta/canal/tipo/identidad estable, acotada a 64 caracteres.
 En un postback se incluyen persona, timestamp del evento y payload, porque un mismo mensaje
@@ -106,8 +119,8 @@ recepción como identidad. La conversación incluye cuenta y persona para evitar
 
 ## Recuperación y operación
 
-El inbox guarda `pending`, `processing`, `prepared`, `done`, `simulated`, `expired`, `review`
-y `resolved`. El outbox guarda cada parte como `pending`, `sending`, `sent`, `simulated`,
+El inbox guarda `pending`, `processing`, `prepared`, `done`, `simulated`, `expired`, `review`,
+`resolved` y `attribution`. El outbox guarda cada parte como `pending`, `sending`, `sent`, `simulated`,
 `rejected` o `uncertain`.
 
 - Una redelivery no llama otra vez al chat ni vuelve a enviar partes confirmadas.

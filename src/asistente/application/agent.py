@@ -1,7 +1,7 @@
 import logging
 import time
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import date
 from functools import reduce
@@ -20,9 +20,9 @@ from asistente.application.respuestas.base import Catalogo, Contexto, Salida
 from asistente.application.seleccion import resolver_opcion
 from asistente.application.selector import Selector
 from asistente.domain.conversacion import ProgramaConsultado, transicion
-from asistente.domain.programas import Foco
 
 log = logging.getLogger(__name__)
+PrepararRespuesta = Callable[[Respuesta], Awaitable[None]]
 
 FALLBACK_REPLY = (
     "No pudimos completar su consulta en este momento. Intente nuevamente en unos minutos "
@@ -111,13 +111,18 @@ class Agent:
         """Solo el texto de la respuesta (lo que necesita un canal sin botones)."""
         return (await self.responder(message)).texto
 
-    async def responder(self, message: IncomingMessage) -> Respuesta:
+    async def responder(
+        self, message: IncomingMessage, *, preparar: PrepararRespuesta | None = None,
+    ) -> Respuesta:
         """Texto y opciones elegibles; el canal decide cómo dibujarlas."""
         if (
             self._limits.max_en_espera_por_sesion > 0
             and self._locks.en_espera(message.session_key) >= self._limits.max_en_espera_por_sesion
         ):
-            return Respuesta(vistas.TEXTO_LIMITE_FRECUENCIA)
+            respuesta = Respuesta(vistas.TEXTO_LIMITE_FRECUENCIA)
+            if preparar is not None:
+                await preparar(respuesta)
+            return respuesta
 
         async with self._locks.acquire(message.session_key):
             sesion = await self._store.load(message.session_key)
@@ -130,27 +135,29 @@ class Agent:
             if pedido_activo and _normalizar_frase(texto_efectivo) in _FRASES_CANCELAR:
                 salida = Salida(TEXTO_CANCELADO, redactar=True, actualiza_proceso=True)
                 respuesta = self._cerrar(sesion, texto_efectivo, salida)
-                sesion.history = trim_history(sesion.history, self._limits.history_max_messages)
-                await self._store.save(message.session_key, sesion)
-                return respuesta
-
-            if not self._limitador.admitir_mensaje(
+            elif not self._limitador.admitir_mensaje(
                 message.session_key, pedido_activo=pedido_activo
             ):
                 log.info("Límite de frecuencia alcanzado para sesión")
-                return Respuesta(vistas.texto_limite_frecuencia(pedido_activo), sesion.opciones)
-
-            try:
-                respuesta = await self._turno(sesion, message, texto_efectivo)
-            except Exception:
-                log.exception("Falló el proveedor de IA")
-                respuesta = Respuesta(FALLBACK_REPLY)
-                sesion.opciones = ()
-            sesion.history = trim_history(sesion.history, self._limits.history_max_messages)
-            await self._store.save(message.session_key, sesion)
+                respuesta = Respuesta(vistas.texto_limite_frecuencia(pedido_activo), sesion.opciones)
+                if preparar is not None:
+                    await preparar(respuesta)
+                return respuesta
+            else:
+                if elegida is not None:
+                    message = replace(message, foco=None, origen="")
+                try:
+                    respuesta = await self._turno(sesion, message, texto_efectivo)
+                except Exception:
+                    log.exception("Falló el proveedor de IA")
+                    respuesta = Respuesta(FALLBACK_REPLY)
+                    sesion.opciones = ()
+            await self._guardar_turno(message, sesion, respuesta, preparar)
             return respuesta
 
-    async def abrir(self, message: IncomingMessage, nombre: str, args: dict) -> Respuesta:
+    async def abrir(
+        self, message: IncomingMessage, nombre: str, args: dict, *, preparar: PrepararRespuesta | None = None,
+    ) -> Respuesta:
         """Abre la conversación con una respuesta del catálogo elegida por el código, sin IA.
 
         `message.text` es lo que queda en el historial como origen. Así lo que la persona conteste
@@ -160,34 +167,27 @@ class Agent:
         async def salida(ctx: Contexto) -> Salida:
             return await self._catalogo.ejecutar(nombre, args, ctx)
 
-        return await self._abrir(message, salida)
+        return await self._abrir(message, salida, preparar)
 
     async def registrar_apertura(
-        self, message: IncomingMessage, respuesta: Respuesta | None = None, *, foco: Foco | None = None
+        self, message: IncomingMessage, respuesta: Respuesta, *, preparar: PrepararRespuesta | None = None,
     ) -> None:
-        """Registra el origen del turno y, si corresponde, la respuesta fija y el programa en foco."""
-        if respuesta is None:
-            async with self._locks.acquire(message.session_key):
-                sesion = await self._store.load(message.session_key)
-                sesion.history.append(Message(
-                    role="user", text=enmascarar_datos_personales(
-                        message.text[: self._limits.max_user_text_chars]
-                    ),
-                ))
-                sesion.history = trim_history(sesion.history, self._limits.history_max_messages)
-                if foco is not None:
-                    sesion.estado = transicion(sesion.estado, ProgramaConsultado(foco))
-                    sesion.opciones = ()
-                await self._store.save(message.session_key, sesion)
-            return
-
+        """Registra un turno completo con una respuesta fija."""
         async def salida(ctx: Contexto) -> Salida:
-            eventos = (ProgramaConsultado(foco),) if foco is not None else ()
-            return Salida(respuesta.texto, respuesta.opciones, eventos)
+            return Salida(respuesta.texto, respuesta.opciones)
 
-        await self._abrir(message, salida)
+        await self._abrir(message, salida, preparar)
 
-    async def _abrir(self, message: IncomingMessage, producir) -> Respuesta:
+    async def _guardar_turno(
+        self, message: IncomingMessage, sesion: Sesion, respuesta: Respuesta,
+        preparar: PrepararRespuesta | None,
+    ) -> None:
+        if preparar is not None:
+            await preparar(respuesta)
+        sesion.history = trim_history(sesion.history, self._limits.history_max_messages)
+        await self._store.save(message.session_key, sesion)
+
+    async def _abrir(self, message: IncomingMessage, producir, preparar: PrepararRespuesta | None) -> Respuesta:
         async with self._locks.acquire(message.session_key):
             sesion = await self._store.load(message.session_key)
             ctx = Contexto(
@@ -198,8 +198,7 @@ class Agent:
                 primer_contacto=not any(m.role == "assistant" for m in sesion.history),
             )
             respuesta = self._cerrar(sesion, message.text, await producir(ctx))
-            sesion.history = trim_history(sesion.history, self._limits.history_max_messages)
-            await self._store.save(message.session_key, sesion)
+            await self._guardar_turno(message, sesion, respuesta, preparar)
             return respuesta
 
     async def _turno(self, sesion: Sesion, message: IncomingMessage, text: str) -> Respuesta:
@@ -214,8 +213,11 @@ class Agent:
                     sesion, text, Salida(vistas.TEXTO_PEDIDO_EXPIRADO, vistas.MENU_INICIAL)
                 )
 
+        estado = sesion.estado
+        if message.foco is not None:
+            estado = transicion(estado, ProgramaConsultado(message.foco))
         ctx = Contexto(
-            estado=sesion.estado,
+            estado=estado,
             conversacion_id=message.conversation_id,
             usuario=message.user_id,
             hoy=self._hoy(),
@@ -241,7 +243,9 @@ class Agent:
                     sesion.opciones,
                 )
             historial = [*sesion.history, Message(role="user", text=text)]
-            elegida = await self._selector.elegir(historial, sesion.estado, ctx.hoy)
+            if message.origen:
+                historial.insert(-1, Message(role="user", text=message.origen))
+            elegida = await self._selector.elegir(historial, ctx.estado, ctx.hoy)
             nombre, args = elegida or ("no_entendi", {})
             if pedido_expirado and nombre == "no_entendi":
                 return self._cerrar(
@@ -250,6 +254,7 @@ class Agent:
         log.info("Respuesta elegida: %s", nombre)
 
         salida = await self._catalogo.ejecutar(nombre, args, ctx)
+        sesion.estado = ctx.estado
         return self._cerrar(sesion, text, salida)
 
     @staticmethod

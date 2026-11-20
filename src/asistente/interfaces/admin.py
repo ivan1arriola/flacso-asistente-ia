@@ -21,6 +21,7 @@ from asistente.config import EDITABLES, Settings, valor_visible
 from asistente.domain.comentarios import Disparador, resolver
 from asistente.infrastructure.meta.admin_usuarios import MIN_CLAVE, AdminUsuarioStore, hash_clave, verificar_clave
 from asistente.infrastructure.meta.comentarios import ComentarioStore, DisparadorStore
+from asistente.infrastructure.meta.publicaciones import codigo_de_publicacion
 from asistente.infrastructure.meta.store import MetaEventStore
 from asistente.interfaces import admin_vistas
 from asistente.interfaces.admin_vistas import CampoConfig, vista_configuracion
@@ -35,14 +36,6 @@ _PARAMETRO = {"ficha_programa": "programa", "contacto": "programa", "buscar_prog
 _CON_TIPO = {"ficha_programa", "buscar_programas", "proximas_convocatorias", "contacto"}
 _RETENCION_FALLOS = 15 * 60
 _fallos: dict[str, tuple[int, float, float]] = {}
-
-
-def _codigo_de_publicacion(texto: str) -> str:
-    """El código corto de una publicación a partir de su enlace («…/p/DbrFaraFCeJ/») o escrito tal cual."""
-    enlace = re.search(r"instagram\.com/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)", texto)
-    if enlace:
-        return enlace.group(1)
-    return texto if re.fullmatch(r"[A-Za-z0-9_-]{5,}", texto) else ""
 
 
 async def _leer_form(request: Request) -> dict[str, str]:
@@ -290,9 +283,9 @@ def crear_router(settings: Settings) -> APIRouter:
         publicacion = d.get('publicacion','').strip()
         # Los IDs de publicaciones, historias y anuncios se guardan directamente.
         if publicacion and not re.fullmatch(r"[0-9]+", publicacion):
-            codigo = _codigo_de_publicacion(publicacion)
+            codigo = codigo_de_publicacion(publicacion)
             lista, _ = await publicaciones(request)
-            hallada = next((p for p in lista if codigo and f"/{codigo}/" in p.permalink), None)
+            hallada = next((p for p in lista if codigo and codigo_de_publicacion(p.permalink, solo_enlace=True) == codigo), None)
             if hallada is None:
                 return volver(error='No encontré esa publicación entre las de la cuenta. Elegila de la lista '
                                     'o escribí el ID numérico de la publicación, historia o anuncio.')

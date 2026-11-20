@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 
+from asistente.domain.programas import Foco
+
 
 @dataclass(frozen=True)
 class IncomingMessage:
@@ -11,6 +13,8 @@ class IncomingMessage:
     conversation_id: str
     user_id: str
     text: str
+    foco: Foco | None = None
+    origen: str = ""
 
     @property
     def session_key(self) -> str:

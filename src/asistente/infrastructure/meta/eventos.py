@@ -6,6 +6,7 @@ import hashlib
 import json
 
 from asistente.infrastructure.meta.models import EventoMeta, MetaCuenta
+from asistente.infrastructure.meta.publicaciones import codigo_de_publicacion
 
 _TIPOS_ADJUNTO = {
     'ig_post': 'publicacion', 'share': 'publicacion',
@@ -25,14 +26,14 @@ def _id(valor: Any) -> str:
     return str(valor) if type(valor) is int else _texto(valor)
 
 
-def _referencia_media(mensaje: dict) -> tuple[str, str, str]:
+def _referencia_media(mensaje: dict) -> tuple[str, str, str, str]:
     historia = _objeto(_objeto(mensaje.get('reply_to')).get('story'))
     historia_id = _id(historia.get('id'))
     if historia_id or _texto(historia.get('url')):
-        return 'historia', historia_id, ''
+        return 'historia', historia_id, '', ''
 
     adjuntos = mensaje.get('attachments')
-    referencia = ('', '', '')
+    referencia = ('', '', '', '')
     if isinstance(adjuntos, list):
         for adjunto in adjuntos:
             adjunto = _objeto(adjunto)
@@ -43,10 +44,11 @@ def _referencia_media(mensaje: dict) -> tuple[str, str, str]:
             media_id = next((ident for clave in (
                 'ig_post_media_id', 'ig_reel_media_id', 'story_id', 'video_id', 'media_id', 'id',
             ) if (ident := _id(datos.get(clave)))), '')
+            url = _texto(datos.get('url'))
             titulo = _texto(datos.get('title'))
-            if not (media_id or titulo or _texto(datos.get('url'))):
+            if not (media_id or titulo or url):
                 continue
-            candidata = (_TIPOS_ADJUNTO[tipo], media_id, titulo)
+            candidata = (_TIPOS_ADJUNTO[tipo], media_id, titulo, codigo_de_publicacion(url, solo_enlace=True))
             # Durante la transición Meta podía entregar share e ig_post para la misma publicación.
             if tipo == 'ig_post':
                 return candidata
@@ -162,14 +164,14 @@ def _procesar_item(item: Any, cuenta: MetaCuenta) -> EventoMeta | None:
         return None
 
     postback_dict = item.get("postback")
-    tipo_ref, id_ref, titulo_ref = _referencia_media(_objeto(msg_dict))
+    tipo_ref, id_ref, titulo_ref, codigo_ref = _referencia_media(_objeto(msg_dict))
     anuncio = _referencia_anuncio(
         _objeto(msg_dict).get('referral'), item.get('referral'), _objeto(postback_dict).get('referral'),
     )
     post_id, ref = '', ''
     if not tipo_ref and anuncio is not None:
         anuncio_id, post_id, ref, ad_title = anuncio
-        tipo_ref, id_ref, titulo_ref = 'anuncio', anuncio_id or post_id or ref, ad_title
+        tipo_ref, id_ref, titulo_ref = 'anuncio', anuncio_id or post_id, ad_title
     texto: str | None = None
     tipo: str = ""
     mid: str = ""
@@ -185,25 +187,25 @@ def _procesar_item(item: Any, cuenta: MetaCuenta) -> EventoMeta | None:
         elif isinstance(msg_dict.get("text"), str) and msg_dict["text"]:
             texto = msg_dict["text"]
             tipo = "message"
-        elif tipo_ref:
+        elif tipo_ref and tipo_ref != 'anuncio':
             texto = ""
             tipo = "message"
 
-    # El payload del postback de un anuncio puede ser un código de inicio, no una pregunta.
+    # GET_STARTED identifica el botón de inicio, mientras otros payloads son opciones del turno.
     payload_postback = ''
     if isinstance(postback_dict, dict):
         postback_mid = str(postback_dict.get("mid") or mid).strip()
         payload_val = postback_dict.get("payload")
-        if _texto(payload_val) or tipo_ref == 'anuncio':
+        if _texto(payload_val):
             mid = postback_mid
             payload_postback = payload_val if _texto(payload_val) else ''
-            texto = (texto or '') if tipo_ref == 'anuncio' else payload_postback
+            texto = (texto or '') if tipo_ref == 'anuncio' and payload_postback == 'GET_STARTED' else payload_postback
             tipo = "postback"
 
     if not tipo and tipo_ref == 'anuncio':
         texto, tipo = '', 'referral'
 
-    if texto is None or (not mid and tipo == 'message'):
+    if texto is None or (not mid and tipo in ('message', 'quick_reply')):
         return None
 
     # Clave acotada aun si Meta entrega un mid largo. La identidad original queda en event_id.
@@ -230,4 +232,6 @@ def _procesar_item(item: Any, cuenta: MetaCuenta) -> EventoMeta | None:
         referencia_titulo=titulo_ref,
         referencia_post_id=post_id,
         referencia_ref=ref,
+        referencia_codigo=codigo_ref,
+        solo_atribucion=tipo == 'referral',
     )

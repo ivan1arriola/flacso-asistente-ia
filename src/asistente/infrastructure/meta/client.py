@@ -1,9 +1,13 @@
-"""Cliente HTTP asíncrono para envío de mensajes a las APIs Graph de Meta."""
+"""Cliente HTTP asíncrono para las APIs Graph de Meta."""
 
+import asyncio
+import re
+from time import monotonic
 from typing import Any
 import httpx
 
 from asistente.infrastructure.meta.models import MetaCuenta, PublicacionMeta, ResultadoEnvio
+from asistente.infrastructure.meta.publicaciones import codigo_de_publicacion
 from asistente.interfaces.presentacion import (
     Mensaje,
     MensajeBotones,
@@ -20,6 +24,7 @@ class MetaClient:
         self.cuenta = cuenta
         self._propio = http is None
         self._http = http if http is not None else httpx.AsyncClient(follow_redirects=False, timeout=8.0)
+        self._cache_publicaciones: dict[tuple[bool, str], tuple[float, PublicacionMeta | None]] = {}
 
     async def close(self) -> None:
         """Cierra el cliente HTTP si fue instanciado internamente."""
@@ -120,6 +125,41 @@ class MetaClient:
                 return ""
 
         return await pedir(comentario_id, "username"), await pedir(publicacion_id, "permalink")
+
+    async def obtener_publicacion(self, identificador: str, *, por_codigo: bool = False) -> PublicacionMeta | None:
+        """Enriquecimiento de mejor esfuerzo, con presupuesto total para Graph."""
+        if not por_codigo and not re.fullmatch(r"[0-9]+(?:_[0-9]+)?", identificador):
+            return None
+        # Hay un cliente y una caché por cuenta.
+        clave = (por_codigo, identificador)
+        guardada = self._cache_publicaciones.get(clave)
+        if guardada and monotonic() < guardada[0]:
+            return guardada[1]
+
+        publicacion = None
+        try:
+            async with asyncio.timeout(2.5):
+                if por_codigo:
+                    # shortcut: solo la primera página para un permalink sin ID, hasta tener un índice local.
+                    lista, _ = await self.listar_publicaciones(paginas=1)
+                    publicacion = next((p for p in lista if
+                                       codigo_de_publicacion(p.permalink, solo_enlace=True) == identificador), None)
+                else:
+                    respuesta = await self._http.get(
+                        f"{self._base()}/{identificador}", params={"fields": "caption,permalink"},
+                        headers={"Authorization": f"Bearer {self.cuenta.access_token}"}, follow_redirects=False,
+                    )
+                    if respuesta.is_success:
+                        datos = respuesta.json()
+                        publicacion = PublicacionMeta(
+                            identificador, str(datos.get("caption") or ""), str(datos.get("permalink") or ""), "", "",
+                        )
+        except (TimeoutError, httpx.HTTPError, ValueError, AttributeError):
+            pass
+        if len(self._cache_publicaciones) >= 256:
+            self._cache_publicaciones.pop(next(iter(self._cache_publicaciones)))
+        self._cache_publicaciones[clave] = (monotonic() + (300 if publicacion else 30), publicacion)
+        return publicacion
 
     # Si Meta rechaza algún campo (400), se reintenta con menos: lo mínimo es el ID y el enlace.
     _CAMPOS_PUBLICACION = (

@@ -9,11 +9,17 @@ import httpx
 import pytest
 
 from asistente import meta_container
+from asistente.application.llm import Message
+from asistente.application.ports import Sesion
+from asistente.application.respuesta import Opcion
 from asistente.application.respuestas import vistas
 from asistente.config import Settings
 from asistente.domain.comentarios import Disparador
+from asistente.domain.conversacion import EstadoConversacion
+from asistente.domain.programas import Categoria, Foco
 from asistente.infrastructure.meta.eventos import normalizar_eventos
 from asistente.infrastructure.meta.models import MetaCuenta, PublicacionMeta
+from asistente.infrastructure.meta.publicaciones import codigo_de_publicacion
 from asistente.interfaces.meta.http import create_app
 from helpers import CORREO, RepoProgramas, ScriptLLM, armar, elegir, oferta, resumen
 from test_meta_http_worker import TransporteFicticio
@@ -39,17 +45,19 @@ async def construir_runtime(tmp_path, monkeypatch):
         pass
 
     def construir(llm, evento, publicaciones=()):
-        agente, _, _ = armar(llm, programas, correo=CORREO)
+        agente, sesiones, _ = armar(llm, programas, correo=CORREO)
         cliente = TransporteFicticio()
 
-        async def listar_publicaciones():
-            return list(publicaciones), ''
+        async def obtener_publicacion(identificador, *, por_codigo=False):
+            return next((p for p in publicaciones if identificador == (
+                codigo_de_publicacion(p.permalink, solo_enlace=True) if por_codigo else p.id
+            )), None)
 
-        cliente.listar_publicaciones = listar_publicaciones
+        cliente.obtener_publicacion = obtener_publicacion
         monkeypatch.setattr(meta_container, 'MetaClient', lambda _: cliente)
         monkeypatch.setattr(meta_container, 'WordPressProgramasRepository', lambda _: programas)
         monkeypatch.setattr(meta_container, 'build_application', lambda _: SimpleNamespace(
-            agent=agente, start=noop, close=noop,
+            agent=agente, start=noop, close=noop, sesiones=sesiones,
         ))
         settings = Settings(
             _env_file=None, database_url=f'sqlite+aiosqlite:///{tmp_path / "meta.db"}',
@@ -164,6 +172,120 @@ async def test_referencia_sin_epigrafe_del_webhook_usa_publicacion_de_graph(cons
     assert await runtime.consumidor.paso()
     assert any(MAESTRIA in m.texto for _, m in cliente.enviados if hasattr(m, 'texto'))
     assert llm.cantidad == 0
+
+
+@pytest.mark.parametrize('texto', ['precios', 'aranceles', '¿cuánto cuesta?'])
+async def test_precio_con_referencia_inicia_pedido_por_correo(construir_runtime, texto):
+    payload = cargar('instagram_respuesta_historia')
+    entrada = payload['entry'][0]['messaging'][0]
+    entrada['message']['text'] = texto
+    llm = ScriptLLM(elegir('pedir_informacion'))
+    _, runtime, cliente = construir_runtime(llm, entrada)
+    historia_id = entrada['message']['reply_to']['story']['id']
+    await runtime.disparadores.guardar(Disparador('historia', (), 'ficha_programa', {'programa': SALUD}, historia_id))
+    await runtime.store.guardar_eventos(normalizar_eventos(payload, runtime.cuentas['instagram']))
+    assert await runtime.consumidor.paso()
+    assert await runtime.consumidor.paso()
+    assert any(SALUD in m.texto and 'nombre' in m.texto.lower() for _, m in cliente.enviados)
+    [(_, prompt, turns)] = llm.llamadas
+    assert f'Programa en foco: «{SALUD}»' in prompt
+    assert turns[-1].text == texto
+
+
+@pytest.mark.parametrize('referral_primero', [True, False])
+@pytest.mark.parametrize('referencia_en_mensaje', [True, False])
+async def test_referral_independiente_atribuye_un_solo_turno(
+    construir_runtime, referral_primero, referencia_en_mensaje,
+):
+    payload = cargar('instagram_anuncio_click_to_direct')
+    entrada = payload['entry'][0]['messaging'][0]
+    anuncio = entrada['message'].pop('referral')
+    anuncio['ads_context_data']['ad_title'] = SALUD
+    referral = {**entrada, 'referral': anuncio, 'timestamp': entrada['timestamp'] - 100}
+    del referral['message']
+    entrada['message']['text'] = 'info'
+    if referencia_en_mensaje:
+        entrada['message']['referral'] = anuncio
+    _, runtime, cliente = construir_runtime(ScriptLLM(), entrada)
+
+    def normalizados(item):
+        payload['entry'][0]['messaging'] = [item]
+        return normalizar_eventos(payload, runtime.cuentas['instagram'])
+
+    primero, segundo = (referral, entrada) if referral_primero else (entrada, referral)
+    for item in (primero, segundo):
+        eventos = normalizados(item)
+        assert await runtime.store.guardar_eventos(eventos) == 1
+        assert await runtime.store.guardar_eventos(eventos) == 0
+        if referral_primero and item is referral:
+            assert not await runtime.consumidor.paso()
+
+    assert await runtime.consumidor.paso()
+    assert await runtime.consumidor.paso()
+    assert not await runtime.consumidor.paso()
+    assert any(SALUD in m.texto for _, m in cliente.enviados)
+    [mensaje] = normalizados(entrada)
+    assert {p['event_key'] for p in await runtime.store.partes(mensaje.key)} == {mensaje.key}
+    [atribucion] = normalizados(referral)
+    assert not await runtime.store.partes(atribucion.key)
+
+
+@pytest.mark.parametrize('falla_outbox', [False, True])
+async def test_referencia_preserva_la_opcion_previa_hasta_preparar_outbox(
+    construir_runtime, monkeypatch, falla_outbox,
+):
+    payload = cargar('instagram_publicacion_compartida')
+    entrada = payload['entry'][0]['messaging'][0]
+    entrada['message']['attachments'][0]['payload']['title'] = MAESTRIA
+    entrada['message']['text'] = '2' if not falla_outbox else '¿Es presencial?'
+    llm = ScriptLLM(elegir('ficha_programa', aspecto='modalidad'))
+    _, runtime, cliente = construir_runtime(llm, entrada)
+    eventos = normalizar_eventos(payload, runtime.cuentas['instagram'])
+    [evento] = eventos
+    sesiones = runtime.aplicacion.sesiones
+    anterior = Sesion(
+        estado=EstadoConversacion(foco=Foco(Categoria.OFERTA, 2, SALUD, '')),
+        history=[Message(role='assistant', text='¿Cuál de estas opciones?')],
+        opciones=(Opcion(MAESTRIA), Opcion(CONSERVACION)),
+    )
+    await sesiones.save(evento.conversation_id, anterior)
+    if falla_outbox:
+        async def fallar(*args):
+            raise RuntimeError('no se pudo preparar')
+
+        monkeypatch.setattr(runtime.store, 'preparar', fallar)
+    await runtime.store.guardar_eventos(eventos)
+    assert await runtime.consumidor.paso()
+    [(_, prompt, turns)] = llm.llamadas
+    if falla_outbox:
+        assert f'Programa en foco: «{MAESTRIA}»' in prompt
+        assert await runtime.store.estado(evento.key) == 'review'
+        assert await sesiones.load(evento.conversation_id) == anterior
+        assert not await runtime.store.partes(evento.key)
+        assert not cliente.enviados
+    else:
+        assert turns[-1].text == CONSERVACION
+        assert f'Programa en foco: «{SALUD}»' in prompt
+        assert await runtime.store.estado(evento.key) == 'prepared'
+
+
+@pytest.mark.parametrize('ruta', ['p', 'reel', 'tv'])
+@pytest.mark.parametrize('por_disparador', [True, False])
+async def test_share_con_solo_permalink_llega_a_la_ficha(construir_runtime, ruta, por_disparador):
+    payload = cargar('instagram_publicacion_compartida')
+    entrada = payload['entry'][0]['messaging'][0]
+    permalink = f'https://www.instagram.com/{ruta}/Codigo_-1/'
+    entrada['message']['attachments'] = [{'type': 'share', 'payload': {'url': permalink + '?igsh=ficticio'}}]
+    publicacion = PublicacionMeta('456', '' if por_disparador else MAESTRIA, permalink, '', '')
+    _, runtime, cliente = construir_runtime(ScriptLLM(), entrada, [publicacion])
+    if por_disparador:
+        await runtime.disparadores.guardar(Disparador('publicacion', (), 'ficha_programa', {'programa': MAESTRIA}, '456'))
+    [evento] = normalizar_eventos(payload, runtime.cuentas['instagram'])
+    assert not evento.referencia_id and evento.referencia_codigo == 'Codigo_-1'
+    await runtime.store.guardar_eventos([evento])
+    assert await runtime.consumidor.paso()
+    assert await runtime.consumidor.paso()
+    assert any(MAESTRIA in m.texto for _, m in cliente.enviados)
 
 
 @pytest.mark.parametrize('ruta', ['message', 'evento', 'postback'])

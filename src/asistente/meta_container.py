@@ -109,10 +109,7 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
         instagram = clientes.get('instagram')
         if instagram is None:
             return []
-        publicaciones, error = await instagram.listar_publicaciones()
-        if error:
-            return []
-        publicacion = next((p for p in publicaciones if p.id == publicacion_id), None)
+        publicacion = await instagram.obtener_publicacion(publicacion_id)
         if publicacion is None or not publicacion.titulo:
             return []
         programas = await catalogo_publicaciones.listar()
@@ -120,7 +117,7 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
 
     consumidor = ConsumidorMeta(app.agent, store, clientes, enviar=settings.meta_send_enabled,
                                procesamiento_timeout=settings.meta_processing_timeout_seconds,
-                               disparadores=disparadores, programas=catalogo_publicaciones, clasificar=clasificar)
+                               disparadores=disparadores, programas=catalogo_publicaciones)
     runtime = MetaRuntime(app, store, cuentas, clientes, consumidor,
                           disparadores=disparadores, recursos_extra=(api_publicaciones,))
     # Avisos de salud de la IA (cae / se recupera). Sin Telegram configurado solo quedan en el log y en /estado-ia.

@@ -41,6 +41,8 @@ class EventoMeta:
     referencia_titulo: str = ""
     referencia_post_id: str = ""
     referencia_ref: str = ""
+    referencia_codigo: str = ""
+    solo_atribucion: bool = False
 
     @property
     def conversation_id(self) -> str:

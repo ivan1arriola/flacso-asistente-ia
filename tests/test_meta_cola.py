@@ -78,6 +78,68 @@ async def test_cola_llena_no_confirma_un_lote_parcial():
         await store.close()
 
 
+@pytest.mark.parametrize('estado', ['done', 'expired', 'review'])
+async def test_metadatos_se_enmascaran_y_se_vacian_al_cerrar(tmp_path, estado):
+    archivo = tmp_path / 'privacidad.db'
+    store = MetaEventStore(f'sqlite+aiosqlite:///{archivo}')
+    e = replace(evento(), referencia_titulo='Diploma: otra@ejemplo.test, +598 99 123 456',
+                referencia_ref='contacto@ejemplo.test')
+    try:
+        await store.guardar_eventos([e])
+        with closing(sqlite3.connect(archivo)) as conn:
+            assert conn.execute('SELECT referencia_titulo, referencia_ref FROM meta_inbox').fetchone() == (
+                'Diploma: (correo), (teléfono)', '(correo)',
+            )
+        assert await store.reclamar()
+        if estado == 'done':
+            await store.preparar(e.key, [])
+        else:
+            await store.marcar(e.key, estado, 'test')
+        with closing(sqlite3.connect(archivo)) as conn:
+            assert conn.execute('SELECT referencia_titulo, referencia_ref, status FROM meta_inbox').fetchone() == (
+                '', '', estado,
+            )
+        assert await store.guardar_eventos([e]) == 0
+    finally:
+        await store.close()
+
+
+async def test_atribucion_expira_y_se_limita_a_cuenta_y_conversacion():
+    store = MetaEventStore('sqlite+aiosqlite:///:memory:')
+    ahora = datetime.now(UTC)
+    ref = replace(evento('ref'), occurred_at=ahora, solo_atribucion=True,
+                  referencia_tipo='anuncio', referencia_ref='campaña')
+    otra_cuenta = replace(evento('otra', account='p2'), occurred_at=ahora)
+    otra_persona = replace(evento('otro', user='u2'), occurred_at=ahora)
+    siguiente = replace(evento('tarde'), occurred_at=ahora + timedelta(minutes=6))
+    try:
+        await store.guardar_eventos([ref, otra_cuenta, otra_persona, siguiente])
+        for esperado in (otra_cuenta, otra_persona, siguiente):
+            assert await store.reclamar(siguiente.occurred_at) == esperado
+        assert await store.estado(ref.key) == 'expired'
+        assert await store.guardar_eventos([ref]) == 0
+    finally:
+        await store.close()
+
+
+async def test_referral_tardio_no_se_asocia_a_un_segundo_mensaje():
+    store = MetaEventStore('sqlite+aiosqlite:///:memory:')
+    primero = evento('primero')
+    ref = replace(evento('ref'), occurred_at=primero.occurred_at - timedelta(seconds=1),
+                  solo_atribucion=True, referencia_tipo='anuncio', referencia_id='123')
+    segundo = replace(evento('segundo'), occurred_at=primero.occurred_at + timedelta(seconds=1))
+    try:
+        await store.guardar_eventos([primero])
+        assert await store.reclamar() == primero
+        await store.preparar(primero.key, [])
+        await store.guardar_eventos([ref, segundo])
+        assert await store.estado(ref.key) == 'done'
+        assert await store.reclamar() == segundo
+        assert not await store.reclamar()
+    finally:
+        await store.close()
+
+
 async def test_envio_interrumpido_no_repite_partes_confirmadas():
     store = MetaEventStore('sqlite+aiosqlite:///:memory:')
     e = evento()

@@ -1,5 +1,6 @@
 """Elegir la publicación desde las de la cuenta de Instagram, en vez de pegar un ID."""
 
+import asyncio
 import re
 from urllib.parse import parse_qs, urlparse
 
@@ -29,6 +30,42 @@ PUBLICACIONES = [
 
 def _cliente(manejador):
     return MetaClient(CUENTA, httpx.AsyncClient(transport=httpx.MockTransport(manejador)))
+
+
+async def test_busca_media_por_id_y_cachea_por_cuenta():
+    pedidos = []
+
+    def manejador(request):
+        pedidos.append(request)
+        assert request.url.path == '/v25.0/17900000000000001'
+        assert dict(request.url.params) == {'fields': 'caption,permalink'}
+        return httpx.Response(200, json={'caption': 'Diploma', 'permalink': PUBLICACIONES[0].permalink})
+
+    primero = _cliente(manejador)
+    segundo = MetaClient(
+        MetaCuenta('instagram', '17841400000000002', 'otro-token', '', '', 'v25.0'), primero._http,
+    )
+    media_id = PUBLICACIONES[0].id
+    publicacion = await primero.obtener_publicacion(media_id)
+    assert publicacion.titulo == 'Diploma'
+    assert await primero.obtener_publicacion(media_id) == publicacion
+    assert await segundo.obtener_publicacion(media_id) == publicacion
+    assert len(pedidos) == 2
+    assert pedidos[0].headers['Authorization'] != pedidos[1].headers['Authorization']
+
+
+async def test_lookup_graph_corta_una_peticion_colgada_y_cachea_el_fallo():
+    pedidos = []
+
+    async def manejador(request):
+        pedidos.append(request)
+        await asyncio.Event().wait()
+
+    cliente = _cliente(manejador)
+    async with asyncio.timeout(3.5):
+        assert await cliente.obtener_publicacion(PUBLICACIONES[0].id) is None
+        assert await cliente.obtener_publicacion(PUBLICACIONES[0].id) is None
+    assert len(pedidos) == 1
 
 
 async def test_lista_las_publicaciones_siguiendo_los_cursores():

@@ -15,10 +15,13 @@ from typing import Literal
 MAX_PALABRAS_COMENTARIO = 12
 
 # Pedidos genéricos que, sin palabra clave, justifican abrir una conversación.
+PEDIDOS_DE_PRECIO = (
+    "costo", "costos", "precio", "precios", "valor", "arancel", "aranceles", "cuanto sale",
+    "cuanto cuesta",
+)
 PEDIDOS_GENERICOS = (
     "info", "informacion", "mas info", "mas informacion", "quiero info", "quiero informacion",
-    "costo", "costos", "precio", "precios", "valor", "arancel", "aranceles", "cuanto sale",
-    "cuanto cuesta", "requisitos", "inscripcion", "inscripciones", "como me inscribo",
+    *PEDIDOS_DE_PRECIO, "requisitos", "inscripcion", "inscripciones", "como me inscribo",
     "me interesa", "interesado", "interesada",
     "informes", "informar", "informarme", "mas datos", "quiero saber",
     "por privado", "mensaje privado", "mensaje directo", "dm", "md",

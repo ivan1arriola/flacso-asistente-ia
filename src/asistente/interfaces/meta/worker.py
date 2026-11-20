@@ -2,22 +2,24 @@
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 
 from asistente.application.clasificacion_publicaciones import clasificar_publicacion
+from asistente.application.agent import PrepararRespuesta
 from asistente.application.comentarios import RepositorioDisparadores, resolver_publicacion
+from asistente.application.formato import enmascarar_datos_personales
 from asistente.application.messages import IncomingMessage
 from asistente.application.respuesta import Opcion, Respuesta
 from asistente.application.respuestas import vistas
 from asistente.application.respuestas.parametros import a_tipo
 from asistente.application.use_cases.programas import BuscarProgramas, ResolverPrograma
-from asistente.domain.comentarios import PEDIDOS_GENERICOS, normalizar
+from asistente.domain.comentarios import PEDIDOS_DE_PRECIO, PEDIDOS_GENERICOS, normalizar
 from asistente.domain.ports import FuenteNoDisponible, ProgramasRepository
 from asistente.domain.programas import Foco
 from asistente.infrastructure.atribucion import contexto_origen
 from asistente.infrastructure.meta.models import EventoMeta
+from asistente.infrastructure.meta.publicaciones import codigo_de_publicacion
 from asistente.infrastructure.meta.store import MetaEventStore
 from asistente.interfaces.atribucion import atribuir_respuesta
 from asistente.interfaces.presentacion import (
@@ -26,6 +28,7 @@ from asistente.interfaces.presentacion import (
 
 log = logging.getLogger(__name__)
 _TIPOS = {t.__name__: t for t in (MensajeTexto, MensajeBotones, MensajeLista, MensajeRespuestasRapidas)}
+_PEDIDOS_DE_FICHA = frozenset(PEDIDOS_GENERICOS).difference(PEDIDOS_DE_PRECIO)
 
 
 def codificar(mensaje) -> dict:
@@ -45,14 +48,13 @@ class ConsumidorMeta:
     def __init__(self, chat, store: MetaEventStore, clientes: dict, *, enviar: bool = False,
                  ahora=lambda: datetime.now(UTC), pausa: float = 0.25, procesamiento_timeout: float = 180,
                  disparadores: RepositorioDisparadores | None = None,
-                 programas: ProgramasRepository | None = None,
-                 clasificar: Callable[[str], Awaitable[list[str]]] | None = None):
+                 programas: ProgramasRepository | None = None):
         self.chat, self.store, self.clientes = chat, store, clientes
         self.enviar, self.ahora, self.pausa = enviar, ahora, pausa
         self._tarea = None
         self._recuperacion_pendiente = False
         self.procesamiento_timeout = procesamiento_timeout
-        self.disparadores, self.programas, self.clasificar = disparadores, programas, clasificar
+        self.disparadores, self.programas = disparadores, programas
         self.resolver_programa = ResolverPrograma(BuscarProgramas(programas)) if programas is not None else None
 
     def iniciar(self):
@@ -81,15 +83,13 @@ class ConsumidorMeta:
         if preparado is not None:
             await self._entregar(preparado)
             return True
-        evento = await self.store.reclamar()
+        evento = await self.store.reclamar(self.ahora())
         if evento is None:
             return False
         if not self._vigente(evento):
             await self.store.marcar(evento.key, 'expired', 'outside_window')
             return True
-        try:
-            with contexto_origen(evento.channel):
-                respuesta = await asyncio.wait_for(self._responder(evento), timeout=self.procesamiento_timeout)
+        async def preparar(respuesta: Respuesta) -> None:
             respuesta = atribuir_respuesta(respuesta, evento.channel)
             mensajes = presentador_de(evento.channel).presentar(respuesta)
             # La plantilla genérica Graph no tiene texto introductorio propio.
@@ -100,50 +100,75 @@ class ConsumidorMeta:
                     mensaje = MensajeLista('', mensaje.elementos)
                 partes.append(mensaje)
             await self.store.preparar(evento.key, [codificar(m) for m in partes])
+
+        try:
+            with contexto_origen(evento.channel):
+                async with asyncio.timeout(self.procesamiento_timeout):
+                    await self._responder(evento, preparar)
         except Exception as exc:
             log.warning('Procesamiento Meta requiere revisión (%s)', type(exc).__name__)
             await self.store.marcar(evento.key, 'review', 'processing_failed')
         return True
 
-    async def _responder(self, evento: EventoMeta) -> Respuesta:
+    async def _responder(self, evento: EventoMeta, preparar: PrepararRespuesta) -> None:
         mensaje = IncomingMessage(evento.conversation_id, evento.user_id, evento.text)
         if not evento.referencia_tipo:
-            return await self.chat.responder(mensaje)
+            await preparar(await self.chat.responder(mensaje))
+            return
 
-        async def por_titulo() -> list[str]:
-            if not evento.referencia_titulo or self.programas is None:
-                return []
-            return [p.nombre for p in clasificar_publicacion(evento.referencia_titulo, await self.programas.listar())]
-
-        async def por_id(ident: str) -> list[str]:
-            media_id = evento.referencia_post_id if evento.referencia_tipo == 'anuncio' else ident
-            return await self.clasificar(media_id) if self.clasificar is not None and media_id else []
-
-        disparadores = await self.disparadores.activos() if self.disparadores is not None else []
-        decision = await resolver_publicacion(
-            evento.text, evento.referencia_id, disparadores, por_id, desde_mensaje=True,
-            ids_alternativos=(evento.referencia_post_id, evento.referencia_ref), por_titulo=por_titulo,
-        )
-        disparador = decision.disparador
+        disparador = await self._resolver_referencia(evento)
         parametros = disparador.parametros if disparador else {}
         programa = parametros.get('programa', '')
-        titulo = ' '.join((programa or evento.referencia_titulo).split())[:500]
-        origen = replace(mensaje, text=vistas.origen_referencia(evento.referencia_tipo, titulo))
+        titulo = ' '.join(enmascarar_datos_personales(programa or evento.referencia_titulo).split())[:500]
+        origen = vistas.origen_referencia(evento.referencia_tipo, titulo)
         sin_texto = not mensaje.text.strip()
-        if sin_texto or normalizar(mensaje.text) in PEDIDOS_GENERICOS:
+        if sin_texto or normalizar(mensaje.text) in _PEDIDOS_DE_FICHA:
+            apertura = replace(mensaje, text=vistas.origen_referencia(evento.referencia_tipo, programa))
             if programa:
                 argumentos = {k: v for k, v in parametros.items() if k in ('programa', 'tipo')}
-                return await self.chat.abrir(origen, 'ficha_programa', argumentos)
+                await self.chat.abrir(apertura, 'ficha_programa', argumentos, preparar=preparar)
+                return
             if disparador and disparador.respuesta == 'elegir_programa':
-                return await self.chat.abrir(origen, disparador.respuesta, parametros)
-        if sin_texto:
-            respuesta = Respuesta(vistas.TEXTO_REFERENCIA_ACLARAR, vistas.MENU_INICIAL)
-            await self.chat.registrar_apertura(origen, respuesta)
-            return respuesta
-        if titulo:
-            foco = await self._foco(programa, parametros.get('tipo', 'cualquiera'))
-            await self.chat.registrar_apertura(origen, foco=foco)
-        return await self.chat.responder(mensaje)
+                await self.chat.abrir(apertura, disparador.respuesta, parametros, preparar=preparar)
+                return
+            if sin_texto:
+                respuesta = Respuesta(vistas.TEXTO_REFERENCIA_ACLARAR, vistas.MENU_INICIAL)
+                await self.chat.registrar_apertura(apertura, respuesta, preparar=preparar)
+                return
+        foco = await self._foco(programa, parametros.get('tipo', 'cualquiera'))
+        await self.chat.responder(replace(mensaje, foco=foco, origen=origen), preparar=preparar)
+
+    async def _resolver_referencia(self, evento: EventoMeta):
+        disparadores = await self.disparadores.activos() if self.disparadores is not None else []
+
+        async def clasificar(titulo: str) -> list[str]:
+            if not titulo or self.programas is None:
+                return []
+            return [p.nombre for p in clasificar_publicacion(titulo, await self.programas.listar())]
+
+        decision = await resolver_publicacion(
+            evento.text, evento.referencia_id, disparadores, None, desde_mensaje=True,
+            ids_alternativos=(evento.referencia_post_id, evento.referencia_ref, evento.referencia_codigo),
+            por_titulo=lambda: clasificar(evento.referencia_titulo),
+        )
+        if decision.disparador or (decision.accion == 'aclarar' and not decision.pedido_generico):
+            return decision.disparador
+
+        media_id = evento.referencia_post_id if evento.referencia_tipo == 'anuncio' else evento.referencia_id
+        cliente = self.clientes.get(evento.channel)
+        if media_id and cliente is not None:
+            publicacion = await cliente.obtener_publicacion(media_id)
+        elif evento.referencia_codigo and (instagram := self.clientes.get('instagram')) is not None:
+            publicacion = await instagram.obtener_publicacion(evento.referencia_codigo, por_codigo=True)
+        else:
+            publicacion = None
+        if publicacion is not None:
+            decision = await resolver_publicacion(
+                evento.text, publicacion.id, disparadores, None, desde_mensaje=True,
+                ids_alternativos=(codigo_de_publicacion(publicacion.permalink, solo_enlace=True),),
+                por_titulo=lambda: clasificar(publicacion.titulo),
+            )
+        return decision.disparador
 
     async def _foco(self, programa: str, tipo: str) -> Foco | None:
         if not programa or self.resolver_programa is None:

@@ -1,17 +1,22 @@
 """Bandejas durables del adaptador. Operación restringida a una instancia."""
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import JSON, Column, DateTime, Integer, MetaData, String, Table, Text, func, inspect, select
+from sqlalchemy import JSON, Column, DateTime, Integer, MetaData, String, Table, Text, func, inspect, or_, select
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from asistente.application.formato import enmascarar_datos_personales
 from asistente.infrastructure.meta.models import EventoMeta
 
 _metadata = MetaData()
 _CAMPOS_REFERENCIA = (
-    'referencia_tipo', 'referencia_id', 'referencia_titulo', 'referencia_post_id', 'referencia_ref',
+    'referencia_tipo', 'referencia_id', 'referencia_titulo', 'referencia_post_id', 'referencia_ref', 'referencia_codigo',
 )
+_SIN_REFERENCIA = dict.fromkeys(_CAMPOS_REFERENCIA, '')
+_VENTANA_ATRIBUCION = timedelta(minutes=5)
+_ATRIBUCION = 'ad_referral'
+_ESTADOS_ACTIVOS = ('pending', 'processing', 'prepared', 'review', 'attribution')
 inbox = Table(
     'meta_inbox', _metadata,
     Column('orden', Integer, primary_key=True, autoincrement=True),
@@ -46,6 +51,16 @@ def _inicializar(conn) -> None:
     for campo in _CAMPOS_REFERENCIA:
         if campo not in columnas:
             conn.exec_driver_sql(f"ALTER TABLE meta_inbox ADD COLUMN {campo} TEXT NOT NULL DEFAULT ''")
+    conn.execute(inbox.update().where(
+        inbox.c.event_id.like('local-referral-%'), inbox.c.referencia_tipo == 'anuncio',
+        inbox.c.text == '', inbox.c.status.in_(('pending', 'prepared')),
+    ).values(
+        status='done', codigo=_ATRIBUCION, **_SIN_REFERENCIA,
+    ))
+    conn.execute(inbox.update().where(
+        inbox.c.status.not_in(('pending', 'processing', 'attribution')),
+        or_(*(inbox.c[campo] != '' for campo in _CAMPOS_REFERENCIA)),
+    ).values(**_SIN_REFERENCIA))
 
 
 def _evento(row) -> EventoMeta:
@@ -57,6 +72,44 @@ def _evento(row) -> EventoMeta:
         account_id=row['account_id'], user_id=row['user_id'], text=row['text'],
         occurred_at=fecha, **{campo: row[campo] for campo in _CAMPOS_REFERENCIA},
     )
+
+
+def _conversacion(evento: EventoMeta):
+    return (
+        inbox.c.channel == evento.channel, inbox.c.account_id == evento.account_id,
+        inbox.c.user_id == evento.user_id,
+    )
+
+
+async def _vincular_atribuciones(conn, nuevos: list[EventoMeta]) -> None:
+    candidatas = {}
+    for evento in nuevos:
+        if evento.solo_atribucion:
+            continue
+        filas = await conn.execute(select(inbox).where(
+            *_conversacion(evento), inbox.c.status == 'attribution',
+            inbox.c.occurred_at.between(evento.occurred_at - _VENTANA_ATRIBUCION, evento.occurred_at),
+        ))
+        candidatas.update((fila['event_key'], _evento(fila)) for fila in filas.mappings())
+    for evento in nuevos:
+        if evento.solo_atribucion:
+            candidatas[evento.key] = evento
+    for evento in sorted(candidatas.values(), key=lambda e: e.occurred_at, reverse=True):
+        mensaje = (await conn.execute(select(
+            inbox.c.event_key, inbox.c.status, inbox.c.referencia_tipo,
+        ).where(
+            *_conversacion(evento), inbox.c.codigo != _ATRIBUCION,
+            inbox.c.event_id.not_like('local-referral-%'),
+            inbox.c.occurred_at.between(evento.occurred_at, evento.occurred_at + _VENTANA_ATRIBUCION),
+        ).order_by(inbox.c.occurred_at, inbox.c.orden).limit(1))).mappings().first()
+        if mensaje is None:
+            continue
+        filtro = inbox.c.event_key == evento.key
+        if mensaje['status'] == 'pending' and not mensaje['referencia_tipo']:
+            referencia = select(*(inbox.c[campo] for campo in _CAMPOS_REFERENCIA)).where(filtro)
+            valores = (await conn.execute(referencia)).mappings().one()
+            await conn.execute(inbox.update().where(inbox.c.event_key == mensaje['event_key']).values(**valores))
+        await conn.execute(inbox.update().where(filtro).values(status='done', **_SIN_REFERENCIA))
 
 
 class MetaEventStore:
@@ -88,22 +141,30 @@ class MetaEventStore:
             if not nuevos:
                 return 0
             pendientes = await conn.scalar(select(func.count()).select_from(inbox).where(
-                inbox.c.status.in_(['pending', 'processing', 'prepared', 'review'])
+                inbox.c.status.in_(_ESTADOS_ACTIVOS)
             ))
             if pendientes + len(nuevos) > self._max:
                 raise ColaLlena()
             for e in nuevos:
+                referencia = {campo: getattr(e, campo) for campo in _CAMPOS_REFERENCIA}
+                for campo in ('referencia_titulo', 'referencia_ref'):
+                    referencia[campo] = enmascarar_datos_personales(referencia[campo])[:500]
                 await conn.execute(inbox.insert().values(
                     event_key=e.key, event_id=e.event_id, channel=e.channel,
                     account_id=e.account_id, user_id=e.user_id, text=e.text,
-                    occurred_at=e.occurred_at, status='pending', codigo='',
-                    **{campo: getattr(e, campo) for campo in _CAMPOS_REFERENCIA},
+                    occurred_at=e.occurred_at, status='attribution' if e.solo_atribucion else 'pending',
+                    codigo=_ATRIBUCION if e.solo_atribucion else '', **referencia,
                 ))
+            await _vincular_atribuciones(conn, nuevos)
             return len(nuevos)
 
-    async def reclamar(self) -> EventoMeta | None:
+    async def reclamar(self, ahora: datetime | None = None) -> EventoMeta | None:
         await self.inicializar()
         async with self._lock, self._engine.begin() as conn:
+            if ahora is not None:
+                await conn.execute(inbox.update().where(
+                    inbox.c.status == 'attribution', inbox.c.occurred_at < ahora - _VENTANA_ATRIBUCION,
+                ).values(status='expired', **_SIN_REFERENCIA))
             row = (await conn.execute(select(inbox).where(
                 inbox.c.status == 'pending'
             ).order_by(inbox.c.orden).limit(1))).mappings().first()
@@ -121,7 +182,7 @@ class MetaEventStore:
                     event_key=key, parte=numero, mensaje=mensaje, status='pending', remote_id='',
                 ))
             await conn.execute(inbox.update().where(inbox.c.event_key == key).values(
-                status='prepared' if mensajes else 'done'
+                status='prepared' if mensajes else 'done', **_SIN_REFERENCIA,
             ))
 
     async def siguiente_preparado(self) -> EventoMeta | None:
@@ -155,7 +216,7 @@ class MetaEventStore:
             ).values(status=status, remote_id=remote_id))
             if status in ('rejected', 'uncertain'):
                 await conn.execute(inbox.update().where(inbox.c.event_key == key).values(
-                    status='review', codigo='send_' + status,
+                    status='review', codigo='send_' + status, **_SIN_REFERENCIA,
                 ))
             else:
                 sin_terminar = await conn.scalar(select(func.count()).select_from(outbox).where(
@@ -163,13 +224,13 @@ class MetaEventStore:
                 ))
                 if not sin_terminar:
                     await conn.execute(inbox.update().where(inbox.c.event_key == key).values(
-                        status='simulated' if status == 'simulated' else 'done'
+                        status='simulated' if status == 'simulated' else 'done', **_SIN_REFERENCIA,
                     ))
 
     async def marcar(self, key: str, status: str, codigo: str) -> None:
         async with self._lock, self._engine.begin() as conn:
             await conn.execute(inbox.update().where(inbox.c.event_key == key).values(
-                status=status, codigo=codigo,
+                status=status, codigo=codigo, **_SIN_REFERENCIA,
             ))
 
     async def estado(self, key: str) -> str | None:
@@ -181,11 +242,11 @@ class MetaEventStore:
         await self.inicializar()
         async with self._lock, self._engine.begin() as conn:
             await conn.execute(inbox.update().where(inbox.c.status == 'processing').values(
-                status='review', codigo='processing_interrupted'
+                status='review', codigo='processing_interrupted', **_SIN_REFERENCIA,
             ))
             keys = select(outbox.c.event_key).where(outbox.c.status == 'sending')
             await conn.execute(inbox.update().where(inbox.c.event_key.in_(keys)).values(
-                status='review', codigo='send_interrupted'
+                status='review', codigo='send_interrupted', **_SIN_REFERENCIA,
             ))
             await conn.execute(outbox.update().where(outbox.c.status == 'sending').values(status='uncertain'))
 
@@ -201,7 +262,7 @@ class MetaEventStore:
         async with self._lock, self._engine.begin() as conn:
             result = await conn.execute(inbox.update().where(
                 inbox.c.event_key == key, inbox.c.status == 'review'
-            ).values(status='resolved', codigo='operator_resolved'))
+            ).values(status='resolved', codigo='operator_resolved', **_SIN_REFERENCIA))
             return result.rowcount == 1
 
     async def revisiones(self) -> list[dict]:
