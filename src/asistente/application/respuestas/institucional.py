@@ -45,8 +45,13 @@ class PlantillaEventos(Plantilla):
             bloques.append("\n".join(lineas))
         tema = f" sobre «{vistas.recortar(params.consulta, 60)}»" if params.consulta else ""
         titulos = ", ".join(e.titulo for e in eventos)
+        cierre = (
+            "\n\nPara inscribirse, ingrese a la página del evento y use el botón «Inscribirme»."
+            if any(e.url for e in eventos) else ""
+        )
         return Salida(
-            "Próximos eventos:\n\n" + "\n\n".join(bloques),
+            "Próximos eventos:\n\n" + "\n\n".join(bloques) + cierre,
+            opciones=tuple(Opcion(e.titulo, url=e.url) for e in eventos if e.url),
             resumen_historial=vistas.resumen_historial(f"eventos mostrados{tema}: {titulos}"),
         )
 

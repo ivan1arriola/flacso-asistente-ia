@@ -326,7 +326,9 @@ async def test_eventos():
     r, _ = await _responder(elegir("eventos"), eventos=RepoEventos([evento("Charla sobre género")]))
     assert r.texto == (
         "Próximos eventos:\n\n- Charla sobre género\n  12/11/2026 18:30 · Virtual\n  https://flacso.edu.uy/e/"
+        "\n\nPara inscribirse, ingrese a la página del evento y use el botón «Inscribirme»."
     )
+    assert [(o.titulo, o.url) for o in r.opciones] == [("Charla sobre género", "https://flacso.edu.uy/e/")]
     r, _ = await _responder(elegir("eventos", consulta="clima"), eventos=RepoEventos())
     assert r.texto == "No hay eventos próximos publicados sobre «clima»."
 
