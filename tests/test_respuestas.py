@@ -362,6 +362,71 @@ async def test_ficha_y_faq_derivan_los_importes_al_pedido_por_correo(importe):
     assert "necesitamos estos datos" in await agente.reply(mensaje(respuesta_faq.opciones[0].texto_al_elegir))
 
 
+async def test_requisitos_con_matricula_sin_importe_no_se_censuran():
+    nombre = "Diploma en Docencia"
+    requisitos = "1. Título de grado de 4 años. 2. Abonar la matrícula antes del inicio."
+    repo = RepoProgramas(
+        [resumen(1, nombre, "diploma")],
+        [oferta(1, nombre, "diploma", requisitos_ingreso=requisitos)],
+    )
+    r, _ = await _responder(elegir("ficha_programa", programa=nombre, aspecto="requisitos"), repo)
+    assert requisitos in r.texto
+    assert "aranceles por correo" not in r.texto
+
+
+async def test_censura_de_arancel_quita_solo_la_oracion_con_importe():
+    nombre = "Diploma en Docencia"
+    presentacion = "Formación en docencia universitaria. El arancel es de USD 1200. Cursada virtual."
+    repo = RepoProgramas(
+        [resumen(1, nombre, "diploma")],
+        [oferta(1, nombre, "diploma", presentacion=presentacion)],
+    )
+    faq = RepoInstitucional(preguntas=[
+        pregunta(1, "¿Cómo se aplican las becas?", "Las becas cubren parte del cursado. La cuota es de $ 5.000."),
+    ])
+    agente, _, _ = armar(ScriptLLM(elegir("preguntas_frecuentes", consulta="becas")), repo, institucional=faq)
+    ficha = await agente.abrir(mensaje("Consulta"), "ficha_programa", {"programa": nombre})
+    respuesta_faq = await agente.responder(mensaje("¿Hay becas?"))
+
+    assert "Formación en docencia universitaria." in ficha.texto
+    assert "Cursada virtual." in ficha.texto
+    assert "1200" not in ficha.texto
+    assert "por correo" in ficha.texto
+
+    assert "Las becas cubren parte del cursado." in respuesta_faq.texto
+    assert "5.000" not in respuesta_faq.texto
+    assert "por correo" in respuesta_faq.texto
+    assert any(o.plantilla == "pedir_informacion" for o in respuesta_faq.opciones)
+
+
+async def test_resumen_historial_incluye_titulos_mostrados_y_respeta_tope():
+    eventos = RepoEventos([
+        evento("Charla sobre género y políticas públicas"),
+        evento("Seminario abierto de educación y tecnología"),
+        evento("Conversatorio regional sobre infancias y derechos"),
+    ])
+    _, store = await _responder(elegir("eventos"), eventos=eventos)
+    resumen_eventos = (await store.load("consola:u1")).history[-1].text
+    assert resumen_eventos.startswith("(eventos mostrados: ")
+    assert "Charla sobre género y políticas públicas" in resumen_eventos
+    assert "Seminario abierto de educación y tecnología" in resumen_eventos
+    assert len(resumen_eventos) <= 200
+
+    convenios = RepoInstitucional(
+        convenios=[convenio(i, f"Institución Asociada Número {i}") for i in range(1, 16)]
+    )
+    _, store_conv = await _responder(elegir("convenios"), institucional=convenios)
+    resumen_conv = (await store_conv.load("consola:u1")).history[-1].text
+    assert "Institución Asociada Número 1" in resumen_conv
+    assert len(resumen_conv) <= 200
+
+    _, store_ficha = await _responder(elegir("ficha_programa", programa="Maestría en Género"), _repo_ficha(abierta=False))
+    resumen_ficha = (await store_ficha.load("consola:u1")).history[-1].text
+    assert "Maestría en Género" in resumen_ficha
+    assert "inscripción cerrada" in resumen_ficha
+    assert len(resumen_ficha) <= 200
+
+
 async def test_convenios_nunca_afirma_que_la_persona_califica():
     inst = RepoInstitucional(convenios=[convenio(1, "ANEP", "Convenio marco.", "https://x.org/anep"), convenio(2, "INAU")])
     r, _ = await _responder(elegir("convenios", institucion="ANEP"), institucional=inst)

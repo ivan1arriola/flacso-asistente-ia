@@ -45,7 +45,7 @@ def reloj_admin(monkeypatch):
     return reloj
 
 
-async def test_cinco_fallos_bloquean_al_usuario_pero_otro_puede_entrar(app_panel, reloj_admin):
+async def test_cinco_fallos_bloquean_la_ip_pero_la_cuenta_puede_entrar_desde_otra(app_panel, reloj_admin):
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app_panel, client=("10.0.0.1", 12345)),
         base_url=BASE,
@@ -54,8 +54,6 @@ async def test_cinco_fallos_bloquean_al_usuario_pero_otro_puede_entrar(app_panel
             ahora = reloj_admin[0]
             fallo = await http_bloqueado.post("/admin/entrar", data={"usuario": "admin", "clave": "incorrecta"})
             assert "Usuario o clave incorrectos" in fallo.text
-            assert admin._fallos["u:admin"][:2] == (intento, ahora + espera)
-            assert admin._fallos["i:10.0.0.1"][:2] == (intento, ahora + espera)
             if intento < 5:
                 reloj_admin[0] += espera + 0.5
 
@@ -64,6 +62,11 @@ async def test_cinco_fallos_bloquean_al_usuario_pero_otro_puede_entrar(app_panel
             data={"usuario": "admin", "clave": "clave-admin-suficientemente-larga"},
         )
         assert "Demasiados intentos" in con_clave_correcta.text
+        otra_cuenta = await http_bloqueado.post(
+            "/admin/entrar",
+            data={"usuario": "editora", "clave": "clave-editora-suficientemente-larga"},
+        )
+        assert "Demasiados intentos" in otra_cuenta.text
 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app_panel, client=("10.0.0.2", 12345)),
@@ -73,13 +76,10 @@ async def test_cinco_fallos_bloquean_al_usuario_pero_otro_puede_entrar(app_panel
             "/admin/entrar",
             data={"usuario": "admin", "clave": "clave-admin-suficientemente-larga"},
         )
-        assert "Demasiados intentos" in admin_desde_otra_ip.text
-
-        otro = await http_otro.post(
-            "/admin/entrar",
-            data={"usuario": "editora", "clave": "clave-editora-suficientemente-larga"},
-        )
-        assert otro.status_code == 303 and otro.headers["location"].endswith("/palabras")
+        assert admin_desde_otra_ip.status_code == 303
+        assert admin_desde_otra_ip.headers["location"].endswith("/palabras")
+        assert admin._fallos[("10.0.0.1", "admin")][:2] == (5, ahora + 32)
+        assert admin._fallos[("10.0.0.1",)][:2] == (5, ahora + 32)
         assert (await http_otro.get("/admin/palabras")).status_code == 200
 
 
@@ -135,12 +135,12 @@ async def test_fallos_se_reinician_tras_quince_minutos_sin_fallos(app_panel, rel
         reloj_admin[0] = 1902
         fallo = await c1.post("/admin/entrar", data={"usuario": "viejo", "clave": "incorrecta"})
         assert "Usuario o clave incorrectos" in fallo.text
-        assert admin._fallos["u:viejo"][:2] == (3, 1910)
+        assert admin._fallos[("10.0.0.1", "viejo")][:2] == (3, 1910)
 
         reloj_admin[0] = 2802
         fallo = await c1.post("/admin/entrar", data={"usuario": "viejo", "clave": "incorrecta"})
         assert "Usuario o clave incorrectos" in fallo.text
-        assert admin._fallos["u:viejo"] == admin._fallos["i:10.0.0.1"] == (1, 2804, 2802)
+        assert admin._fallos[("10.0.0.1", "viejo")] == admin._fallos[("10.0.0.1",)] == (1, 2804, 2802)
 
     reloj_admin[0] = 3702
     async with httpx.AsyncClient(
@@ -148,7 +148,17 @@ async def test_fallos_se_reinician_tras_quince_minutos_sin_fallos(app_panel, rel
         base_url=BASE,
     ) as c2:
         await c2.post("/admin/entrar", data={"usuario": "reciente", "clave": "incorrecta"})
-    assert set(admin._fallos) == {"u:reciente", "i:10.0.0.2"}
+    assert set(admin._fallos) == {("10.0.0.2", "reciente"), ("10.0.0.2",)}
+
+
+async def test_tope_de_fallos_expulsa_las_entradas_mas_viejas(app_panel, reloj_admin):
+    anteriores = [(f"ip-{i}",) for i in range(4096)]
+    admin._fallos.update(dict.fromkeys(anteriores, (1, 0, reloj_admin[0] - 10)))
+    transport = httpx.ASGITransport(app=app_panel, client=("10.0.0.1", 12345))
+    async with httpx.AsyncClient(transport=transport, base_url=BASE) as http:
+        respuesta = await http.post("/admin/entrar", data={"usuario": "nadie", "clave": "incorrecta"})
+    assert "Usuario o clave incorrectos" in respuesta.text
+    assert set(admin._fallos) == set(anteriores[2:]) | {("10.0.0.1",), ("10.0.0.1", "nadie")}
 
 
 async def test_login_reserva_cuenta_e_ip_y_limita_verificaciones(app_panel, monkeypatch):
@@ -184,10 +194,10 @@ async def test_login_reserva_cuenta_e_ip_y_limita_verificaciones(app_panel, monk
     otros = []
     try:
         await asyncio.wait_for(en_consulta.wait(), 2)
-        for nombre, ip in (("PRIMERA", "10.0.0.2"), ("otra", "10.0.0.1")):
+        for nombre, ip in (("PRIMERA", "10.0.0.1"), ("otra", "10.0.0.1")):
             assert "Demasiados intentos" in (await entrar(nombre, ip)).text
         consultar.set()
-        otros = [asyncio.create_task(entrar(f"usuario{i}", f"10.0.1.{i}")) for i in range(4)]
+        otros = [asyncio.create_task(entrar("PRIMERA", f"10.0.1.{i}")) for i in range(4)]
         await asyncio.wait_for(cuatro.wait(), 2)
         with pytest.raises(TimeoutError):
             await asyncio.wait_for(cinco.wait(), 0.05)
@@ -196,6 +206,52 @@ async def test_login_reserva_cuenta_e_ip_y_limita_verificaciones(app_panel, monk
         terminar.set()
         await asyncio.gather(primera, *otros)
     assert len(llamadas) == 5
+
+
+@pytest.mark.parametrize("estado", ["sin-usuarios", "inactivo", "activo"])
+async def test_panel_sin_token_requiere_al_menos_un_usuario_activo(tmp_path, estado):
+    admin._fallos.clear()
+    url = f"sqlite+aiosqlite:///{tmp_path / 'sin-token.db'}"
+    app = create_app(Settings(_env_file=None, admin_token="", database_url=url), None)
+    usuarios = AdminUsuarioStore(url)
+    app.state.admin_usuarios = usuarios
+    try:
+        clave = "clave-admin-suficientemente-larga"
+        if estado != "sin-usuarios":
+            await usuarios.crear("admin", clave, "admin")
+        if estado == "inactivo":
+            await usuarios.desactivar("admin")
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as http:
+            pagina = await http.get("/admin/entrar")
+            ingreso = await http.post("/admin/entrar", data={"usuario": "admin", "clave": clave})
+            if estado == "activo":
+                assert pagina.status_code == 200
+                assert ingreso.status_code == 303
+                assert (await http.get("/admin/palabras")).status_code == 200
+            else:
+                assert pagina.status_code == ingreso.status_code == 404
+                assert (await http.get("/admin/palabras")).status_code == 404
+                assert (await http.get("/admin/static/admin.css")).status_code == 404
+    finally:
+        await usuarios.close()
+        if getattr(app.state, "admin_disparadores", None) is not None:
+            await app.state.admin_disparadores.close()
+
+
+async def test_reinicio_de_clave_rechaza_el_token_de_arranque(app_panel):
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app_panel), base_url=BASE) as http:
+        clave = "clave-admin-suficientemente-larga"
+        ingreso = await http.post("/admin/entrar", data={"usuario": "admin", "clave": clave})
+        assert ingreso.status_code == 303
+        pagina = await http.get("/admin/usuarios")
+        csrf = re.search(r"""name=['"]csrf['"] value=['"]([^'"]+)['"]""", pagina.text)
+        assert csrf is not None
+        respuesta = await http.post(
+            "/admin/usuarios/reiniciar", data={"csrf": csrf.group(1), "usuario": "admin", "clave": TOKEN},
+        )
+        assert respuesta.status_code == 400
+        cuenta = await app_panel.state.admin_usuarios.obtener("admin")
+        assert admin_usuarios.verificar_clave(clave, cuenta["hash_clave"])
 
 
 @pytest.mark.parametrize("baja", [True, False], ids=["baja", "otra-clave"])

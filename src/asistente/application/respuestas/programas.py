@@ -131,12 +131,13 @@ class PlantillaProximasConvocatorias(Plantilla):
         encabezado = ("Próximos comienzos"
                       if reciente
                       else f"{vistas.plural(tipo).capitalize() if tipo else 'Propuestas'} que comienzan {periodo}")
+        titulos = ", ".join(p.nombre for p, _ in encontradas[: vistas.MAX_LISTA])
         return Salida(
             f"{encabezado}. "
             f"Elija una opción para ver su información:{nota}",
             opciones,
             (BusquedaRealizada(len(encontradas)),),
-            resumen_historial=f"(lista de {len(encontradas)} propuestas: {encabezado})",
+            resumen_historial=vistas.resumen_historial(f"{encabezado}: {titulos}"),
         )
 
 
@@ -227,5 +228,5 @@ class PlantillaFichaPrograma(Plantilla):
             vistas.ficha(ficha, aspecto, self._correo),
             vistas.opciones_de_ficha(ficha),
             (ProgramaConsultado(ficha.foco),),
-            resumen_historial=f"(ficha de «{vistas.recortar(ficha.foco.nombre, 100)}»: {aspecto})",
+            resumen_historial=vistas.resumen_ficha(ficha, aspecto),
         )

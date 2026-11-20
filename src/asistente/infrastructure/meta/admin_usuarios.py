@@ -64,6 +64,12 @@ class AdminUsuarioStore:
             filas = (await conn.execute(select(usuarios).order_by(usuarios.c.usuario))).mappings()
             return [dict(f) for f in filas]
 
+    async def hay_activos(self) -> bool:
+        await self.inicializar()
+        async with self._engine.connect() as conn:
+            consulta = select(usuarios.c.usuario).where(usuarios.c.activo.is_(True)).limit(1)
+            return await conn.scalar(consulta) is not None
+
     async def crear(self, usuario: str, clave: str, rol: str) -> bool:
         await self.inicializar()
         calculado = await asyncio.to_thread(hash_clave, clave)

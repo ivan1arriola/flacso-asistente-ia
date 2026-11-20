@@ -43,10 +43,11 @@ class PlantillaEventos(Plantilla):
             if e.url:
                 lineas.append(f"  {e.url}")
             bloques.append("\n".join(lineas))
-        tema = f" sobre «{vistas.recortar(params.consulta, 100)}»" if params.consulta else ""
+        tema = f" sobre «{vistas.recortar(params.consulta, 60)}»" if params.consulta else ""
+        titulos = ", ".join(e.titulo for e in eventos)
         return Salida(
             "Próximos eventos:\n\n" + "\n\n".join(bloques),
-            resumen_historial=f"(lista de {len(eventos)} eventos{tema})",
+            resumen_historial=vistas.resumen_historial(f"eventos mostrados{tema}: {titulos}"),
         )
 
 
@@ -128,17 +129,19 @@ class PlantillaConvenios(Plantilla):
                 if c.url:
                     lineas.append(f"  {c.url}")
                 bloques.append("\n".join(lineas))
+            titulos = ", ".join(c.nombre for c in coinciden[:3])
             return Salida(
                 "Existe convenio con:\n\n" + "\n\n".join(bloques) + f"\n\n{cierre}",
-                resumen_historial=f"(convenio con «{vistas.recortar(buscada, 100)}»)",
+                resumen_historial=vistas.resumen_historial(f"convenios mostrados: {titulos}"),
             )
 
         nombres = "\n".join(f"- {c.nombre}" for c in convenios[:10])
         resto = f"\n… y {len(convenios) - 10} más." if len(convenios) > 10 else ""
+        titulos = ", ".join(c.nombre for c in convenios[:10])
         return Salida(
             f"Contamos con convenios con {len(convenios)} instituciones. Algunas de ellas:\n\n"
             f"{nombres}{resto}\n\nIndíquenos la institución para ver su convenio. {cierre}",
-            resumen_historial=f"(lista de convenios con {len(convenios)} instituciones)",
+            resumen_historial=vistas.resumen_historial(f"convenios mostrados ({len(convenios)}): {titulos}"),
         )
 
 

@@ -138,7 +138,9 @@ async def test_se_guarda_un_resumen_de_la_ficha_larga_sin_cambiar_la_respuesta()
     agente, store, _ = armar(llm, repo)
     respuesta = await agente.responder(mensaje("requisitos del diploma en género"))
     assert requisitos.strip() in respuesta.texto
-    assert (await sesion_de(store)).history[-1].text == "(ficha de «Diploma en Género»: requisitos)"
+    assert (await sesion_de(store)).history[-1].text == (
+        "(ficha de «Diploma en Género»: requisitos; inscripción abierta)"
+    )
 
 
 async def test_el_selector_recibe_el_contexto_y_la_fecha_de_hoy():

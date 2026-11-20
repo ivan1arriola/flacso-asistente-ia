@@ -81,7 +81,7 @@ async def test_bloqueo_por_intentos_fallidos(panel):
         await http.post("/admin/entrar", data={"usuario": "nadie", "clave": "incorrecta"})
     bloqueado = await http.post("/admin/entrar", data={"usuario": "nadie", "clave": "incorrecta"})
     assert "Demasiados intentos" in bloqueado.text
-    assert _fallos["u:nadie"][1] > 0
+    assert _fallos[("127.0.0.1", "nadie")][1] > 0
 
 
 async def test_palabras_guardar_csrf_rol_y_escape(panel):

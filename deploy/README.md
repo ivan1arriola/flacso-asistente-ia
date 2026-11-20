@@ -38,8 +38,8 @@ se redirige HTTP a HTTPS y se desactiva el access log de este sitio para no regi
 
 Apache descarta el `X-Forwarded-For` entrante con `mod_headers` antes de que `mod_proxy`
 agregue la IP de origen. Uvicorn usa esa IP para el límite de intentos de inicio de sesión
-y acepta encabezados de proxy de pares en `172.16.0.0/12`. Verificá que la puerta de enlace
-del puente de Docker esté dentro de ese rango. Si usás otra red, ajustá
+y acepta encabezados de proxy de pares en `172.16.0.0/12`, `192.168.0.0/16` y `127.0.0.1`.
+Verificá que la puerta de enlace del puente de Docker esté dentro de los rangos indicados. Si usás otra red, ajustá
 `--forwarded-allow-ips` al CIDR correspondiente. Mantené el puerto publicado en loopback.
 
 Backup previo: `/srv/apps/flacso-asistente-ia/backups/20261101T185703Z/`, con el vhost anterior y
@@ -75,12 +75,13 @@ docker compose --env-file .env -f deploy/compose.production.yml exec -T api asis
 ```
 
 No usar `down -v`: eliminaría los datos de PostgreSQL. Los logs de construcción están en `logs/`.
-El script requiere `flock`, toma un bloqueo exclusivo en `deploy.lock` antes de leer
-`current` y guarda una copia de `.env` con fecha, hora y PID. Confirma el despliegue con
-el contenedor saludable, `/health` por HTTPS y HTTP 200 en `/ready`. Solo acepta HTTP 503
-con el detalle «Integración desactivada.» cuando `META_INSTAGRAM_ENABLED` y
-`META_MESSENGER_ENABLED` están explícitamente en `false` en el entorno que Compose
-carga desde `.env`. Si se agotan los reintentos, restaura `.env`, `current` y la API anterior.
+El script verifica que la versión exista en `releases/`, toma el mismo candado exclusivo
+`.env.lock` que `asistente-config` y respalda `.env`. Confirma el despliegue con el contenedor
+saludable, `/health` por HTTPS y HTTP 200 en `/ready`. También acepta HTTP 503 con el detalle
+«Integración desactivada.» si `META_INSTAGRAM_ENABLED` y `META_MESSENGER_ENABLED` están
+desactivadas en el entorno del contenedor. Ambas valen `false` si se omiten. El script borra
+el respaldo si el despliegue se confirma. Si se agotan los reintentos, restaura `.env`, `current`
+y la API anterior antes de liberar el candado.
 
 Después de modificar configuración, usar `up -d --force-recreate api` con los mismos parámetros
 de Compose; `restart` por sí solo no vuelve a cargar el archivo de entorno.

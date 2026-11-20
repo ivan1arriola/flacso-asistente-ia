@@ -56,7 +56,7 @@ class Settings(BaseSettings):
     meta_send_enabled: bool = False
     # Comentarios públicos de Instagram: palabras clave → mensaje privado. Requiere Instagram habilitado.
     meta_comentarios_enabled: bool = False
-    # Clave del panel /admin/palabras (mínimo 32 caracteres). Vacía = el panel no existe (404).
+    # Clave inicial del panel (mínimo 32 caracteres). Vacía = 404 si no hay usuarios activos.
     admin_token: SecretStr = SecretStr('')
     meta_comentarios_ventana_horas: float = Field(default=144, gt=0)  # Meta admite 7 días; margen de 1
     # Detecta comentarios sospechosos y los manda por Telegram con botones (ocultar / eliminar / falsa alarma).
@@ -122,8 +122,8 @@ class Editable:
     opciones: tuple[str, ...] = ()
 
 
-# Lo único que el panel puede cambiar. Quedan fuera DATABASE_URL, ADMIN_TOKEN y ENTORNO (sin ellos el
-# panel deja de funcionar) y los datos institucionales (sitio, zona horaria, correo de inscripciones).
+# Lo único que el panel puede cambiar. Quedan fuera DATABASE_URL, ADMIN_TOKEN, ENTORNO
+# y los datos institucionales (sitio, zona horaria, correo de inscripciones).
 _GEMINI, _META, _INSTAGRAM, _FACEBOOK, _TELEGRAM, _INTERRUPTORES, _POLITICAS, _REGISTRO = (
     "Gemini", "Meta: datos comunes", "Instagram", "Facebook (Messenger)", "Telegram", "Envíos y límites",
     "Límites y retención", "Registro de consultas",

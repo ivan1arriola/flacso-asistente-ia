@@ -11,7 +11,7 @@ from base64 import urlsafe_b64decode, urlsafe_b64encode
 from html import escape
 from urllib.parse import parse_qs, urlencode
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from pydantic import SecretStr
@@ -35,8 +35,9 @@ RUTA = "/admin"
 _PARAMETRO = {"ficha_programa": "programa", "contacto": "programa", "buscar_programas": "consulta", "eventos": "consulta", "preguntas_frecuentes": "consulta", "convenios": "institucion"}
 _CON_TIPO = {"ficha_programa", "buscar_programas", "proximas_convocatorias", "contacto"}
 _RETENCION_FALLOS = 15 * 60
-_fallos: dict[str, tuple[int, float, float]] = {}
-_intentos_en_curso: set[str] = set()
+_MAX_FALLOS = 4096
+_fallos: dict[tuple[str, ...], tuple[int, float, float]] = {}
+_intentos_en_curso: set[tuple[str, ...]] = set()
 _verificaciones = asyncio.Semaphore(4)
 
 
@@ -81,9 +82,9 @@ def _pagina(titulo: str, contenido: str) -> HTMLResponse:
 
 
 def crear_router(settings: Settings) -> APIRouter:
-    router = APIRouter()
     token = settings.admin_token.get_secret_value()
     firma = token or secrets.token_urlsafe(32)
+    bloqueo_arranque = asyncio.Lock()
 
     def persistente(request: Request):
         if not settings.database_url or (":memory:" in settings.database_url and not settings.database_url.startswith("sqlite")):
@@ -98,6 +99,13 @@ def crear_router(settings: Settings) -> APIRouter:
                 estado.admin_disparadores = DisparadorStore(settings.database_url)
             disparadores = estado.admin_disparadores
         return estado.admin_usuarios, disparadores
+
+    async def exigir_panel_activo(request: Request):
+        usuarios, _ = persistente(request)
+        if not await usuarios.hay_activos():
+            raise HTTPException(404)
+
+    router = APIRouter(dependencies=[Depends(exigir_panel_activo)] if not token else [])
 
     def bandejas(request: Request):
         runtime = getattr(request.app.state, "runtime", None)
@@ -175,7 +183,7 @@ def crear_router(settings: Settings) -> APIRouter:
         datos = await _leer_form(request)
         nombre, clave = datos.get("usuario", "").strip(), datos.get("clave", "")
         ip = request.client.host if request.client else "desconocida"
-        llaves = ("u:" + nombre.casefold(), "i:" + ip)
+        llaves = ((ip, nombre.casefold()), (ip,))
         ahora = time.monotonic()
         for llave in [k for k, (_, _, ultimo_fallo) in _fallos.items() if ahora - ultimo_fallo >= _RETENCION_FALLOS]:
             del _fallos[llave]
@@ -188,18 +196,21 @@ def crear_router(settings: Settings) -> APIRouter:
             cuenta = await usuarios.obtener(nombre)
             valido = bool(cuenta and cuenta["activo"] and await _verificar_clave_limitada(clave, cuenta["hash_clave"]))
             bootstrap = bool(valido and nombre == "admin" and token and hmac.compare_digest(clave.encode(), token.encode()))
-            if not valido and not cuenta and nombre == "admin" and token and await usuarios.cantidad() == 0 and hmac.compare_digest(clave.encode(), token.encode()):
-                await usuarios.crear("admin", token, "admin")
-                cuenta = await usuarios.obtener("admin")
-                valido, bootstrap = True, True
+            if not cuenta and nombre == "admin" and token and hmac.compare_digest(clave.encode(), token.encode()):
+                async with bloqueo_arranque:
+                    if await usuarios.cantidad() == 0 and await usuarios.crear("admin", token, "admin"):
+                        cuenta = await usuarios.obtener("admin")
+                        valido, bootstrap = True, True
             if not valido:
                 logging.getLogger("asistente.admin").warning("login fallido")
                 ahora = time.monotonic()
                 for llave in llaves:
-                    n, _, _ = _fallos.get(llave, (0, 0, 0))
+                    n, _, _ = _fallos.pop(llave, (0, 0, 0))
                     n += 1
                     espera = min(300, 2 ** min(n, 8))
                     _fallos[llave] = (n, ahora + espera, ahora)
+                    if len(_fallos) > _MAX_FALLOS:
+                        del _fallos[next(iter(_fallos))]
                 await asyncio.sleep(0.15)
                 return HTMLResponse(admin_vistas.vista_login("Usuario o clave incorrectos."))
             for llave in llaves:
@@ -608,8 +619,10 @@ def crear_router(settings: Settings) -> APIRouter:
     @router.post("/admin/usuarios/reiniciar")
     async def usuarios_reiniciar(request: Request):
         _,d=await formulario(request,'admin'); users,_=persistente(request)
-        if len(d.get('clave',''))<MIN_CLAVE: raise HTTPException(400)
-        await users.cambiar_clave(d.get("usuario", ""), d["clave"], reactivar=True)
+        clave = d.get("clave", "")
+        if len(clave) < MIN_CLAVE or (token and hmac.compare_digest(clave.encode(), token.encode())):
+            raise HTTPException(400)
+        await users.cambiar_clave(d.get("usuario", ""), clave, reactivar=True)
         return RedirectResponse("/admin/usuarios", status_code=303)
 
     @router.get('/admin/api/programas')

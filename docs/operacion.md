@@ -172,10 +172,11 @@ puede pegar el enlace (`instagram.com/p/…`) o el código: el panel lo traduce 
 el token de acceso de Instagram con el permiso `instagram_business_basic`. Si Meta rechaza un campo se reintenta con menos; los
 campos y la paginación de esa lectura **no se verificaron contra la referencia de Meta** (no se pudo leer): probar con la cuenta real.
 
-**Panel web:** `https://ia.flacso.edu.uy/admin/palabras`. Se activa con `ADMIN_TOKEN` (mínimo 32 caracteres,
-`openssl rand -hex 32`) y `META_COMENTARIOS_ENABLED=true`; sin eso responde 404. Permite agregar, activar/desactivar y quitar
-palabras clave y probar un comentario sin enviar nada. Entra con esa clave (cookie firmada de 8 h, HttpOnly, Secure, SameSite
-estricta, con protección CSRF). Compartir la clave solo con quien administre las palabras.
+**Panel web** en `https://ia.flacso.edu.uy/admin/palabras`. Requiere base persistente. Si `ADMIN_TOKEN`
+está vacío y no hay usuarios activos, responde 404. Para el primer acceso con la cuenta `admin`,
+se puede configurar `ADMIN_TOKEN` (mínimo 32 caracteres, `openssl rand -hex 32`). El panel pide
+cambiar esa clave inicial. La sesión usa una cookie firmada de 8 h, HttpOnly, Secure y SameSite
+estricta, con protección CSRF. El panel permite gestionar palabras clave y probar comentarios sin enviar nada.
 
 Activar: `META_COMENTARIOS_ENABLED=true` (requiere Instagram habilitado y suscribir el campo `comments` en Meta).
 Con `META_SEND_ENABLED=false` todo es ensayo. Palabras clave por SSH (alternativa al panel):

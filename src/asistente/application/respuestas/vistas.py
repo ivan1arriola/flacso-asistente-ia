@@ -84,6 +84,13 @@ def recortar(texto: str, limite: int) -> str:
     return texto if len(texto) <= limite else texto[:limite].rsplit(" ", 1)[0].rstrip(" ,.;:") + "…"
 
 
+def resumen_historial(texto: str, limite: int = 200) -> str:
+    limpio = " ".join(texto.split())
+    if len(limpio) + 2 <= limite:
+        return f"({limpio})"
+    return f"({recortar(limpio, limite - 3)})"
+
+
 def plural(tipo: str) -> str:
     return TIPOS.get(tipo, "propuestas").lower()
 
@@ -159,9 +166,10 @@ def lista_de_programas(programas: list[ResumenPrograma] | tuple[ResumenPrograma,
     opciones = tuple(
         opcion_programa(p, singular(p.tipo)) for p in mostrados
     )
+    titulos = ", ".join(p.nombre for p in mostrados)
     return Salida(
         f"{intro}{nota}", opciones, (BusquedaRealizada(len(programas)),),
-        resumen_historial=f"(lista de {len(programas)} propuestas: {recortar(intro, 100)})",
+        resumen_historial=resumen_historial(f"propuestas mostradas ({len(programas)}): {titulos}"),
     )
 
 
@@ -211,26 +219,76 @@ _MONEDA_O_ARANCEL = re.compile(
     r"\$|\b(?:usd|uyu|pesos?|d[oó]lar(?:es)?|arancel(?:es)?|matr[ií]culas?|cuotas?|precios?|costos?|importes?)\b",
     re.IGNORECASE,
 )
+_SOLO_NUMERAL = re.compile(r"\d{1,2}\.")
+_PREFIJO_LISTA = re.compile(r"^\s*\d{1,2}[.)\-]\s+")
+_FECHA_NUMERICA = re.compile(r"\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b")
+_IMPORTE_NUMERICO = re.compile(r"\d+(?:[.,]\d+)*")
+
+
+def _separar_oraciones(linea: str) -> list[str]:
+    partes = re.split(r"(?<=[.!?])\s+", linea.strip())
+    oraciones: list[str] = []
+    for parte in partes:
+        if oraciones and _SOLO_NUMERAL.fullmatch(oraciones[-1]):
+            oraciones[-1] = f"{oraciones[-1]} {parte}"
+        elif parte:
+            oraciones.append(parte)
+    return oraciones
+
+
+def _oracion_con_arancel(oracion: str) -> bool:
+    if not _MONEDA_O_ARANCEL.search(oracion):
+        return False
+    sin_prefijo = _PREFIJO_LISTA.sub("", oracion)
+    sin_fechas = _FECHA_NUMERICA.sub("", sin_prefijo)
+    return bool(_IMPORTE_NUMERICO.search(sin_fechas))
 
 
 def _contiene_arancel(texto: str) -> bool:
-    return any(c.isdecimal() for c in texto) and bool(_MONEDA_O_ARANCEL.search(texto))
+    return any(
+        _oracion_con_arancel(oracion)
+        for linea in texto.splitlines()
+        for oracion in _separar_oraciones(linea)
+    )
 
 
 def _contenido_publicado(texto: str) -> str:
-    return _TEXTO_ARANCELES if _contiene_arancel(texto) else texto
+    if not _contiene_arancel(texto):
+        return texto
+    lineas_limpias: list[str] = []
+    for linea in texto.splitlines():
+        if not linea.strip():
+            if lineas_limpias and lineas_limpias[-1] != "":
+                lineas_limpias.append("")
+            continue
+        conservadas = [o for o in _separar_oraciones(linea) if not _oracion_con_arancel(o)]
+        if conservadas:
+            lineas_limpias.append(" ".join(conservadas))
+    limpio = "\n".join(lineas_limpias).strip()
+    if not limpio:
+        return _TEXTO_ARANCELES
+    separador = "\n" if "\n" in limpio else " "
+    return f"{limpio}{separador}{_TEXTO_ARANCELES}"
 
 
 def pregunta_frecuente(mejor: PreguntaFrecuente, otras: list[PreguntaFrecuente]) -> Salida:
-    contenido = f"{mejor.pregunta}\n\n{mejor.respuesta}"
-    if _contiene_arancel(contenido):
+    if _contiene_arancel(mejor.pregunta):
         return Salida(_TEXTO_ARANCELES, (PEDIR_INFORMACION,))
-    opciones = tuple(
+    censurada = _contiene_arancel(mejor.respuesta)
+    respuesta = _contenido_publicado(mejor.respuesta)
+    if censurada and respuesta == _TEXTO_ARANCELES:
+        return Salida(_TEXTO_ARANCELES, (PEDIR_INFORMACION,))
+    contenido = f"{mejor.pregunta}\n\n{respuesta}"
+    opciones_otras = tuple(
         Opcion(p.pregunta, p.pregunta, detalle="Pregunta frecuente",
                plantilla="preguntas_frecuentes", parametros={"consulta": p.pregunta})
         for p in otras if not _contiene_arancel(p.pregunta)
     )
-    return Salida(contenido, opciones, resumen_historial=f"(pregunta frecuente: {recortar(mejor.pregunta, 110)})")
+    opciones = (PEDIR_INFORMACION, *opciones_otras) if censurada else opciones_otras
+    return Salida(
+        contenido, opciones,
+        resumen_historial=resumen_historial(f"pregunta frecuente: {mejor.pregunta}"),
+    )
 
 
 # --- Ficha de un programa ------------------------------------------------------------
@@ -240,6 +298,18 @@ _ESTADO_INSCRIPCION = {
     EstadoInscripcion.CERRADA: "La preinscripción está cerrada.",
     EstadoInscripcion.SIN_CONVOCATORIA: "Por el momento no hay una convocatoria publicada.",
 }
+
+_RESUMEN_INSCRIPCION = {
+    EstadoInscripcion.ABIERTA: "inscripción abierta",
+    EstadoInscripcion.CERRADA: "inscripción cerrada",
+    EstadoInscripcion.SIN_CONVOCATORIA: "sin convocatoria publicada",
+}
+
+
+def resumen_ficha(f: FichaPrograma, aspecto: str) -> str:
+    return resumen_historial(
+        f"ficha de «{recortar(f.foco.nombre, 100)}»: {aspecto}; {_RESUMEN_INSCRIPCION[f.inscripcion]}"
+    )
 
 
 def _datos_de_cursada(p: Oferta | Seminario) -> str:
