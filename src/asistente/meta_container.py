@@ -1,5 +1,6 @@
 """Composición del adaptador Meta. El núcleo se ensambla en container.py."""
 
+import asyncio
 import logging
 import re
 from dataclasses import dataclass
@@ -85,11 +86,21 @@ class MetaRuntime:
             self.webhook_telegram_ok, self.webhook_telegram_motivo = await self.despachador.registrar_webhook(
                 self.webhook_telegram)
 
+    async def detener_consumidores(self, espera: float = 30):
+        """Deja terminar a la vez el paso en curso de ambos consumidores (30 s cubren una llamada lenta a Gemini).
+
+        Mientras tanto la bandeja sigue aceptando webhooks: lo que llegue lo toma el runtime siguiente."""
+        consumidores = [c for c in (self.consumidor, self.consumidor_comentarios) if c is not None]
+        resultados = await asyncio.gather(*(c.close(espera) for c in consumidores), return_exceptions=True)
+        for r in resultados:
+            if isinstance(r, Exception):
+                log.warning('Error al detener un consumidor Meta (%s)', type(r).__name__)
+
     async def close(self):
-        extras = (self.publicaciones, self.consumidor_comentarios, self.comentarios, self.disparadores,
-                  *self.recursos_extra)
-        for recurso in (self.consumidor, *(r for r in extras if r), *self.clientes.values(),
-                        self.aplicacion, self.store):
+        # Primero los consumidores: lo que procesen hasta terminar todavía usa publicaciones, Telegram y la base.
+        await self.detener_consumidores()
+        extras = (self.publicaciones, self.comentarios, self.disparadores, *self.recursos_extra)
+        for recurso in (*(r for r in extras if r), *self.clientes.values(), self.aplicacion, self.store):
             try:
                 await recurso.close()
             except Exception as exc:

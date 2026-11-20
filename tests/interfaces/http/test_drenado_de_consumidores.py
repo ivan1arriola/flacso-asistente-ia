@@ -135,3 +135,42 @@ async def test_cerrar_consumidor_de_comentarios_cuando_se_vuelve_a_iniciar_atien
     consumidor.iniciar()
     assert consumidor._tarea is not None
     await consumidor.close()
+
+
+# --- MetaRuntime: orden de cierre y drenado en paralelo --------------------------------------------------
+
+
+class Recurso:
+    def __init__(self, nombre, orden, demora=0.0, falla=False):
+        self.nombre, self.orden, self.demora, self.falla = nombre, orden, demora, falla
+
+    async def close(self, espera=None):
+        self.orden.append(f"empieza:{self.nombre}")
+        await asyncio.sleep(self.demora)
+        self.orden.append(f"termina:{self.nombre}")
+        if self.falla:
+            raise RuntimeError("no cierra")
+
+
+def _runtime(orden, **kw):
+    from asistente.meta_container import MetaRuntime
+
+    return MetaRuntime(Recurso("aplicacion", orden), Recurso("store", orden), {}, {}, kw.pop("consumidor"), **kw)
+
+
+async def test_cerrar_runtime_cuando_hay_consumidores_los_drena_antes_que_publicaciones_y_la_base():
+    orden: list[str] = []
+    runtime = _runtime(orden, consumidor=Recurso("mensajes", orden, 0.05),
+                       consumidor_comentarios=Recurso("comentarios", orden, 0.05),
+                       publicaciones=Recurso("publicaciones", orden))
+    await runtime.close()
+    assert orden[:2] == ["empieza:mensajes", "empieza:comentarios"]  # en paralelo, no uno tras otro
+    assert orden.index("empieza:publicaciones") > orden.index("termina:comentarios")
+    assert orden[-1] == "termina:store"
+
+
+async def test_detener_consumidores_cuando_uno_falla_lo_registra_y_sigue(caplog):
+    orden: list[str] = []
+    runtime = _runtime(orden, consumidor=Recurso("mensajes", orden, falla=True))
+    await runtime.detener_consumidores()
+    assert "Error al detener un consumidor Meta (RuntimeError)" in caplog.text

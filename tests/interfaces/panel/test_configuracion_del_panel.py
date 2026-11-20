@@ -38,6 +38,9 @@ class RuntimeFalso:
         self.cuentas = {}
         self.store = SimpleNamespace()
 
+    async def detener_consumidores(self):
+        self.consumidores_detenidos = True
+
     async def start(self):
         if self.falla_al_arrancar:
             raise RuntimeError("no arranca")
@@ -465,3 +468,37 @@ async def test_pagina_cuando_no_hay_configuracion_viva_es_solo_lectura_y_el_admi
         pagina = (await http.get("/admin/configuracion")).text
     assert "Cambiar la configuración requiere una base de datos persistente" in pagina
     assert "<code>flacso_inquiries_token</code>" in pagina
+
+
+async def test_aplicar_mientras_drena_el_runtime_viejo_sigue_vigente_para_los_webhooks(config_panel):
+    config, viejo = config_panel.config, config_panel.runtimes[0]
+    vigente_al_drenar = []
+
+    async def drenar():
+        vigente_al_drenar.append(config._estado.runtime is viejo)
+
+    viejo.detener_consumidores = drenar
+    assert await config.aplicar({"rate_limit_max_messages": "21"}, [], "admin") is None
+    assert vigente_al_drenar == [True] and viejo.cerrado and config._estado.runtime is config_panel.runtimes[-1]
+
+
+async def test_aplicar_cuando_se_cancela_el_pedido_el_reemplazo_termina_igual(config_panel):
+    import asyncio
+
+    config, viejo = config_panel.config, config_panel.runtimes[0]
+    liberar = asyncio.Event()
+
+    async def drenar_lento():
+        await liberar.wait()
+
+    viejo.detener_consumidores = drenar_lento
+    pedido = asyncio.create_task(config.aplicar({"rate_limit_max_messages": "22"}, [], "admin"))
+    await asyncio.sleep(0.05)
+    pedido.cancel()
+    liberar.set()
+    for _ in range(50):
+        if config._estado.runtime is config_panel.runtimes[-1] and config_panel.runtimes[-1].arrancado:
+            break
+        await asyncio.sleep(0.02)
+    assert viejo.cerrado and config_panel.runtimes[-1].arrancado
+    assert config._estado.runtime is config_panel.runtimes[-1]

@@ -204,7 +204,7 @@ async def test_el_decorador_registra_sin_alterar_el_resultado_ni_la_excepcion():
 
 
 def _runtime(salud):
-    async def noop():
+    async def noop(*_):
         pass
 
     store = MetaEventStore("sqlite+aiosqlite:///:memory:")

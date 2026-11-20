@@ -79,6 +79,11 @@ class ConfiguracionViva:
     async def aplicar(self, valores: dict[str, str], restaurar: list[str], usuario: str,
                       confirmacion: str = "") -> str | None:
         """Devuelve un motivo de rechazo, o None si quedó aplicado. Los mensajes nunca incluyen valores."""
+        # Si se cae el pedido HTTP a mitad del reemplazo, este sigue igual: si no, la integración quedaría detenida.
+        return await asyncio.shield(self._aplicar(valores, restaurar, usuario, confirmacion))
+
+    async def _aplicar(self, valores: dict[str, str], restaurar: list[str], usuario: str,
+                       confirmacion: str) -> str | None:
         ajenas = sorted((set(valores) | set(restaurar)) - set(EDITABLES))
         if ajenas:
             return "No se pueden cambiar desde el panel: " + ", ".join(ajenas) + "."
@@ -119,6 +124,9 @@ class ConfiguracionViva:
                 return f"{exc} No se cambió nada."
 
             viejo = self._estado.runtime
+            if viejo is not None:
+                # Drenar antes de soltarlo: mientras tanto los webhooks siguen entrando a la bandeja.
+                await viejo.detener_consumidores()
             # Mientras se reemplaza, nadie debe usar el runtime que se está cerrando.
             self._estado.runtime = None
             if viejo is not None:
