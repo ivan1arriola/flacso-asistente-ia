@@ -6,31 +6,8 @@ from asistente.application.respuesta import Respuesta
 from asistente.infrastructure.meta.models import ResultadoEnvio
 from asistente.infrastructure.meta.store import MetaEventStore
 from asistente.interfaces.meta.worker import ConsumidorMeta
+from dobles_meta import ChatFicticio, TransporteFicticio
 from test_meta_cola import evento
-
-
-class ChatFicticio:
-    def __init__(self, texto='Hola desde el chat neutral'):
-        self.llamadas = []
-        self.texto = texto
-
-    async def responder(self, mensaje, *, preparar):
-        self.llamadas.append(mensaje)
-        await preparar(Respuesta(self.texto), None)
-
-
-class TransporteFicticio:
-    def __init__(self, *estados):
-        self.estados = list(estados)
-        self.enviados = []
-
-    async def enviar(self, usuario, mensaje):
-        self.enviados.append((usuario, mensaje))
-        estado = self.estados.pop(0) if self.estados else 'enviada'
-        return ResultadoEnvio(estado, 'id-ficticio' if estado == 'enviada' else '')
-
-    async def close(self):
-        pass
 
 
 async def test_timeout_segunda_parte_no_reenvia_la_primera():

@@ -14,7 +14,7 @@ from asistente.interfaces.presentacion import MensajeLista, MensajeTexto
 from asistente.infrastructure.meta.store import MetaEventStore
 from asistente.meta_container import build_meta_runtime
 from test_meta_cola import evento
-from test_meta_http_worker import ChatFicticio, TransporteFicticio
+from dobles_meta import ChatFicticio, TransporteFicticio
 
 
 def cuenta():

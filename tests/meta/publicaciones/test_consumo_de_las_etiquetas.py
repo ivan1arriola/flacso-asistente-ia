@@ -27,7 +27,7 @@ from asistente.interfaces.meta.worker import ConsumidorMeta
 from dobles_comentarios import RepoFijo
 from dobles_publicaciones import InstagramFalso, TelegramFalso, armar_servicio, cerrar
 from helpers import CORREO, RepoEventos, RepoProgramas, ScriptLLM, armar, oferta, resumen
-from test_meta_http_worker import TransporteFicticio
+from dobles_meta import TransporteFicticio
 
 MAESTRIA = "Maestría en Educación, Sociedad y Política"
 SALUD = "Diploma en Salud Mental, Subjetividad y Trabajo"

@@ -27,7 +27,7 @@ from asistente.interfaces.meta.http import create_app
 from asistente.interfaces.meta.worker import codificar
 from asistente.interfaces.presentacion import MensajeBotones, MensajeLista, MensajeRespuestasRapidas
 from helpers import CORREO, DATOS, RepoProgramas, ScriptLLM, armar, elegir, interpretar, oferta, resumen
-from test_meta_http_worker import TransporteFicticio
+from dobles_meta import TransporteFicticio
 
 MAESTRIA = 'Maestría en Educación, Sociedad y Política'
 SALUD = 'Diploma en Salud Mental, Subjetividad y Trabajo'
