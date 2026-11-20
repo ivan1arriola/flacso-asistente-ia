@@ -54,7 +54,9 @@ async def test_iniciar_arranca_una_sola_tarea_y_close_la_detiene(store):
 
 
 async def test_close_sin_haber_iniciado_no_hace_nada(store):
-    await ConsumidorMeta(ChatFicticio(), store, {}).close()
+    consumidor = ConsumidorMeta(ChatFicticio(), store, {})
+    await consumidor.close()
+    assert not consumidor.activo() and consumidor._tarea is None
 
 
 async def test_close_cuando_el_paso_no_termina_a_tiempo_lo_cancela(store):

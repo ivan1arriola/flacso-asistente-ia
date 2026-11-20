@@ -169,9 +169,6 @@ class DecisionesModeracion:
         if self._autorizados and usuario_id not in self._autorizados:
             await responder("No estás autorizado/a para decidir.")
             return
-        if pulsacion.get("data") in {"prueba:ocultar", "prueba:eliminar", "prueba:falsa"}:
-            await responder("Botón de prueba recibido correctamente.")
-            return
         partes = str(pulsacion.get("data", "")).split(":", 2)
         if len(partes) != 3 or partes[0] != PREFIJO or not partes[2]:
             await responder()

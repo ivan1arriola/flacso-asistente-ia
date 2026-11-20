@@ -185,6 +185,8 @@ async def test_estado_cuando_entra_un_usuario_muestra_las_bandejas(con_disparado
         await entrar(http)
         pagina = await http.get("/admin/estado")
     assert pagina.status_code == 200
+    assert "No hay mensajes registrados en la bandeja." in pagina.text
+    assert "No hay elementos pendientes de revisión." in pagina.text
 
 
 async def _recuentos():

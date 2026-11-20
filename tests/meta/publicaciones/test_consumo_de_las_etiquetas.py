@@ -440,3 +440,23 @@ async def test_un_dm_que_comparte_una_publicacion_ajena_no_se_registra_ni_avisa(
     await _correr(m)
     await asyncio.gather(*m.e.servicio._tareas)
     assert await m.e.store.obtener(MEDIA_ID) is None and m.e.telegram.mensajes == []
+
+
+async def test_vinculos_pide_el_mismo_limite_de_eventos_que_el_panel():
+    from asistente.application.respuestas.base import Contexto
+    from asistente.application.respuestas.institucional import PlantillaEventos, PlantillaVinculosPublicacion
+
+    pedidos = []
+
+    class Listar:
+        async def ejecutar(self, consulta, solo_proximos, limite):
+            pedidos.append(limite)
+            return []
+
+    plantilla = PlantillaVinculosPublicacion(SimpleNamespace(opciones=lambda programas: _vacio()), PlantillaEventos(Listar()), Listar())
+    await plantilla.ejecutar(plantilla.Params(eventos=[50]), Contexto.__new__(Contexto))
+    assert pedidos == [100]
+
+
+async def _vacio():
+    return ()

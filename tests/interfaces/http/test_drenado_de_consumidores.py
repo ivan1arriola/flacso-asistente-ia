@@ -69,7 +69,9 @@ async def test_cerrar_consumidor_de_mensajes_cuando_pasa_el_plazo_cancela_y_el_m
 
 
 async def test_cerrar_consumidor_de_mensajes_cuando_nunca_arranco_no_hace_nada(bandeja):
-    await ConsumidorMeta(ChatLento(0), bandeja, {}).close()
+    consumidor = ConsumidorMeta(ChatLento(0), bandeja, {})
+    await consumidor.close()
+    assert not consumidor.activo() and consumidor._tarea is None
 
 
 async def test_cerrar_consumidor_de_mensajes_cuando_se_vuelve_a_iniciar_atiende_de_nuevo(bandeja):
@@ -125,7 +127,9 @@ async def test_cerrar_consumidor_de_comentarios_cuando_pasa_el_plazo_cancela_y_e
 
 
 async def test_cerrar_consumidor_de_comentarios_cuando_nunca_arranco_no_hace_nada(comentarios):
-    await ConsumidorComentarios(AtenderLento(0), comentarios, {}, sesiones=None).close()
+    consumidor = ConsumidorComentarios(AtenderLento(0), comentarios, {}, sesiones=None)
+    await consumidor.close()
+    assert consumidor._tarea is None
 
 
 async def test_cerrar_consumidor_de_comentarios_cuando_se_vuelve_a_iniciar_atiende_de_nuevo(comentarios):

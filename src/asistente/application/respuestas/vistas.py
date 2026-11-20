@@ -490,3 +490,30 @@ def origen_referencia(tipo: str, titulo: str) -> str:
         return f"({origen})"
     nexo = " " if tipo == "anuncio" else " de "
     return f"({origen}{nexo}«{titulo}»)"
+
+
+# --- Eventos -------------------------------------------------------------------------------------------
+
+TEXTO_EVENTOS_ENCABEZADO = "Próximos eventos:"
+TEXTO_EVENTO_GRATUITO = "Gratuito."
+TEXTO_EVENTO_FECHA_A_CONFIRMAR = "Fecha a confirmar"
+TEXTO_EVENTO_CIERRE = "Para inscribirse, ingrese a la página del evento y use el botón «Inscribirme»."
+ETIQUETA_INSCRIBIRME = "Inscribirme"
+
+
+def sin_eventos(consulta: str = "") -> str:
+    sobre = f" sobre «{consulta.strip()}»" if consulta.strip() else ""
+    return f"No hay eventos próximos publicados{sobre}."
+
+
+def bloque_evento(e) -> str:
+    cuando = f"{e.inicio:%d/%m/%Y %H:%M}" if e.inicio else TEXTO_EVENTO_FECHA_A_CONFIRMAR
+    donde = " · ".join(x for x in (e.modalidad.capitalize() if e.modalidad else "", e.lugar) if x)
+    lineas = [f"- {e.titulo}", f"  {cuando}" + (f" · {donde}" if donde else "")]
+    if e.gratuito:
+        lineas.append(f"  {TEXTO_EVENTO_GRATUITO}")
+    if e.inscripcion_url and e.inscripcion_abierta:
+        lineas.append(f"  Inscripción: {e.inscripcion_url}")
+    elif e.url:
+        lineas.append(f"  {e.url}")
+    return "\n".join(lineas)

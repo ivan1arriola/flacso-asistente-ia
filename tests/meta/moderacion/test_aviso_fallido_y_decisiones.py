@@ -303,3 +303,19 @@ async def test_recuperar_interrumpidos_cuando_quedo_procesando_vuelve_a_poder_de
         assert (await store.obtener("decidido"))["estado"] == "oculto"
     finally:
         await store.close()
+
+
+async def test_recuperar_interrumpidos_cuando_el_proceso_murio_antes_de_avisar_deja_aviso_fallido(tmp_path):
+    from asistente.infrastructure.meta.moderacion import ModeracionStore
+
+    store = ModeracionStore(f"sqlite+aiosqlite:///{tmp_path / 'z.db'}")
+    try:
+        await store.crear("zombi", "P1", "t", "insulto", "", "aviso")  # pendiente, sin mensaje de Telegram
+        await store.crear("visto", "P1", "t", "insulto", "", "aviso")
+        await store.fijar_mensaje("visto", 9)
+
+        assert await store.recuperar_interrumpidos() == 1
+        assert (await store.obtener("zombi"))["estado"] == "aviso_fallido"
+        assert (await store.obtener("visto"))["estado"] == "pendiente"
+    finally:
+        await store.close()

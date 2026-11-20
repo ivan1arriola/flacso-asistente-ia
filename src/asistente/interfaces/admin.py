@@ -436,7 +436,7 @@ def crear_router(settings: Settings) -> APIRouter:
             if e.tipo == "secreto":
                 if d.get(f"borrar__{k}") == "si":
                     valores[k] = ""
-                elif d.get(f"v__{k}", ""):
+                elif d.get(f"v__{k}", "").strip():
                     valores[k] = d[f"v__{k}"].strip()
             elif f"v__{k}" in d and d[f"v__{k}"].strip() != valor_visible(actual, k):
                 valores[k] = d[f"v__{k}"].strip()
@@ -597,7 +597,7 @@ def crear_router(settings: Settings) -> APIRouter:
         actual = vigente(request)
         destino = RUTA + "/configuracion?"
         token, chat = actual.telegram_bot_token.get_secret_value(), actual.telegram_chat_id.strip()
-        if not token or not chat or not actual.meta_moderacion_enabled or not actual.public_base_url.startswith("https://"):
+        if not token or not chat or not actual.meta_moderacion_enabled or not actual.public_base_url.strip().lower().startswith("https://"):
             return RedirectResponse(destino + urlencode({"error": "Aplicá la configuración de Telegram y activá la moderación antes de probar los botones."}), status_code=303)
         cliente = TelegramClient(token, chat)
         try:

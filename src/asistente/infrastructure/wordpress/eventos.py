@@ -24,7 +24,8 @@ class WordPressEventosRepository:
         if texto:
             params["search"] = texto
         if desde:
-            params["desde"] = desde.strftime("%Y-%m-%dT00:00")
+            local = desde.astimezone(self._zona) if desde.tzinfo else desde  # el sitio filtra por día local
+            params["desde"] = local.strftime("%Y-%m-%dT00:00")
         respuesta = await self._api.get_json("/wp-json/flacso-charlas/v1/eventos", params)
         items = ((respuesta or {}).get("data") or {}).get("items", [])
         eventos = []

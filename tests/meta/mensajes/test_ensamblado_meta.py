@@ -121,7 +121,7 @@ async def test_runtime_completo_arma_comentarios_moderacion_publicaciones_y_tele
         await runtime.close()
 
 
-async def test_runtime_con_moderacion_sin_clave_de_gemini_usa_solo_reglas(tmp_path):
+async def test_runtime_con_moderacion_y_clave_de_gemini_conecta_la_moderacion_al_consumidor(tmp_path):
     runtime = build_meta_runtime(_ajustes(
         tmp_path, **_instagram(meta_comentarios_enabled=True, meta_moderacion_enabled=True),
         telegram_bot_token="123:abc", telegram_chat_id="-100", public_base_url="https://x.org",
@@ -129,6 +129,7 @@ async def test_runtime_con_moderacion_sin_clave_de_gemini_usa_solo_reglas(tmp_pa
     ))
     try:
         assert runtime.avisos_moderacion is not None
+        assert runtime.consumidor_comentarios.moderacion is not None
     finally:
         await runtime.close()
 
@@ -153,7 +154,6 @@ async def test_aviso_de_salud_cuando_telegram_no_envia_lo_registra_en_el_log(tmp
         monkeypatch.setattr(telegram, "enviar", enviar)
         await runtime.aplicacion.salud.avisar("hola")
         assert "No se pudo avisar por Telegram el estado de la IA (http_500)" in caplog.text
-        await telegram.enviar("x") or None
     finally:
         await runtime.close()
 

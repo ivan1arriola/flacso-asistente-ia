@@ -35,32 +35,18 @@ class PlantillaEventos(Plantilla):
     def presentar(eventos: list, consulta: str = "") -> Salida:
         """El texto y los botones de enlace de una lista de eventos (también para los de una publicación)."""
         if not eventos:
-            sobre = f" sobre «{consulta.strip()}»" if consulta.strip() else ""
-            return Salida(f"No hay eventos próximos publicados{sobre}.")
-        bloques = []
-        for e in eventos:
-            cuando = (
-                f"{e.inicio:%d/%m/%Y %H:%M}" if e.inicio else "Fecha a confirmar"
-            )
-            donde = " · ".join(x for x in (e.modalidad.capitalize() if e.modalidad else "", e.lugar) if x)
-            lineas = [f"- {e.titulo}", f"  {cuando}" + (f" · {donde}" if donde else "")]
-            if e.gratuito:
-                lineas.append("  Gratuito.")
-            if e.inscripcion_url and e.inscripcion_abierta:
-                lineas.append(f"  Inscripción: {e.inscripcion_url}")
-            elif e.url:
-                lineas.append(f"  {e.url}")
-            bloques.append("\n".join(lineas))
+            return Salida(vistas.sin_eventos(consulta))
+        bloques = [vistas.bloque_evento(e) for e in eventos]
         tema = f" sobre «{vistas.recortar(consulta, 60)}»" if consulta else ""
         titulos = ", ".join(e.titulo for e in eventos)
         cierre = (
-            "\n\nPara inscribirse, ingrese a la página del evento y use el botón «Inscribirme»."
+            f"\n\n{vistas.TEXTO_EVENTO_CIERRE}"
             if any(e.url and not e.inscripcion_url for e in eventos) else ""
         )
         return Salida(
-            "Próximos eventos:\n\n" + "\n\n".join(bloques) + cierre,
+            f"{vistas.TEXTO_EVENTOS_ENCABEZADO}\n\n" + "\n\n".join(bloques) + cierre,
             opciones=tuple(
-                Opcion(e.titulo, url=enlace, corto="Inscribirme" if len(eventos) == 1 and enlace != e.url else "")
+                Opcion(e.titulo, url=enlace, corto=vistas.ETIQUETA_INSCRIBIRME if len(eventos) == 1 and enlace != e.url else "")
                 for e in eventos
                 if (enlace := (e.inscripcion_url if e.inscripcion_abierta else "") or e.url)
             ),
@@ -83,7 +69,7 @@ class PlantillaVinculosPublicacion(Plantilla):
         self._elegir, self._eventos, self._listar = elegir, eventos, listar
 
     async def ejecutar(self, params: Params, ctx: Contexto) -> Salida:
-        vigentes = [e for e in await self._listar.ejecutar("", True, 50) if e.id in params.eventos]
+        vigentes = [e for e in await self._listar.ejecutar("", True, 100) if e.id in params.eventos]
         salida = self._eventos.presentar(vigentes)
         opciones = await self._elegir.opciones(params.programas)
         if not opciones:

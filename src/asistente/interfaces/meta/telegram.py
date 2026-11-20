@@ -56,6 +56,8 @@ class DespachadorTelegram:
             await self._decisiones.desde_telegram(actualizacion)
         elif prefijo == pub.PREFIJO and self._publicaciones is not None:
             await self._decidir_publicacion(pulsacion, usuario, pulsacion_id, mensaje.get("message_id"))
+        elif prefijo == "prueba":
+            await self._telegram.responder_pulsacion(pulsacion_id, "Botón de prueba recibido correctamente.")
         else:
             await self._telegram.responder_pulsacion(pulsacion_id, "")
 

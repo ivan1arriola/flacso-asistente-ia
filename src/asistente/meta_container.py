@@ -196,8 +196,7 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
             from asistente.infrastructure.telegram.client import TelegramClient
             from asistente.interfaces.meta.moderacion import DecisionesModeracion, Moderacion
 
-            # La IA es una capa más: sin clave de Gemini las reglas propias moderan igual.
-            llm = build_llm(settings) if settings.gemini_api_key.get_secret_value() else None
+            llm = build_llm(settings)  # la clave ya se exigió arriba
             extra = tuple(p.strip() for p in settings.moderacion_palabras_extra.split(",") if p.strip())
             permitidas = tuple(p.strip() for p in settings.moderacion_palabras_permitidas.split(",") if p.strip())
             telegram = avisos or TelegramClient(settings.telegram_bot_token.get_secret_value(), settings.telegram_chat_id)
@@ -209,7 +208,7 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
             runtime.avisos_moderacion = almacen
             telegram_moderacion = telegram
             runtime.recursos_extra = tuple(dict.fromkeys(r for r in (*runtime.recursos_extra, llm, telegram, almacen) if r is not None))
-            clasificador = ClasificadorMixto(ClasificadorModeracion(llm) if llm else None, extra, permitidas)
+            clasificador = ClasificadorMixto(ClasificadorModeracion(llm), extra, permitidas)
             moderacion = Moderacion(clasificador, telegram, almacen)
         runtime.consumidor_comentarios = ConsumidorComentarios(
             AtenderComentario(app.agent, disparadores, clasificar, etiquetas), runtime.comentarios, clientes,

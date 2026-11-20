@@ -48,6 +48,10 @@ def es_media_id(valor: str) -> bool:
     return bool(_ID.fullmatch(valor or ""))
 
 
+class _AvisoRechazado(Exception):
+    """Telegram rechazó el aviso; el mensaje es su código controlado (p. ej. http_400)."""
+
+
 def segundos_hasta_la_proxima_corrida(ahora: datetime, zona: ZoneInfo) -> float:
     local = ahora.astimezone(zona)
     objetivo = datetime.combine(local.date(), HORA, zona)
@@ -196,7 +200,7 @@ class Publicaciones:
     def _botones(self, publicacion_id: str, hay_sugerencia: bool) -> list[list[tuple[str, str]]]:
         fila = [("✅ Confirmar sugerencia", f"{PREFIJO}:c:{publicacion_id}")] if hay_sugerencia else []
         fila.append(("∅ Sin vínculo", f"{PREFIJO}:n:{publicacion_id}"))
-        if self.base_url.startswith("https://"):
+        if self.base_url.strip().lower().startswith("https://"):
             fila.append(("✏️ Editar en el panel", f"{self.base_url.rstrip('/')}/admin/publicaciones/{publicacion_id}"))
         return [fila]
 
@@ -219,9 +223,10 @@ class Publicaciones:
             mensaje_id, motivo = await self.telegram.enviar_con_botones(
                 texto, self._botones(publicacion_id, bool(sugerencia.nombres)))
             if mensaje_id is None:
-                raise RuntimeError(f"Telegram no aceptó el aviso ({motivo})")
+                raise _AvisoRechazado(motivo)
         except Exception as exc:
-            self.ultimo_error = f"No se pudo avisar de una publicación ({type(exc).__name__}: {exc})"[:200]
+            detalle = str(exc) if isinstance(exc, _AvisoRechazado) else type(exc).__name__  # nunca texto libre de la excepción
+            self.ultimo_error = f"No se pudo avisar de una publicación ({detalle})"
             log.warning("No se pudo avisar de una publicación (%s)", type(exc).__name__)
             await self.store.devolver(publicacion_id)
             return False
@@ -230,7 +235,7 @@ class Publicaciones:
         fila = await self.store.obtener(publicacion_id)
         if fila["estado"] != "preguntada":
             # Se resolvió en el panel mientras se enviaba: el aviso no debe quedar con botones.
-            await self._cerrar_aviso(fila, "Ya resuelta en el panel.", mensaje_id)
+            await self._cerrar_aviso(fila, await self._linea_resuelta(fila), mensaje_id)
         return True
 
     # --- Decisiones (Telegram y panel) ---------------------------------------------------------------
@@ -259,6 +264,11 @@ class Publicaciones:
         if not ok:
             log.warning("No se pudo actualizar el aviso de la publicación (%s)", motivo)
 
+    async def _linea_resuelta(self, fila: dict) -> str:
+        quien = fila["actualizado_por"]
+        nombres = await self._nombres(fila) if fila["estado"] == "etiquetada" else ""
+        return f"✅ Vinculada por {quien}: {nombres}" if nombres else f"∅ Sin vínculo, marcada por {quien}."
+
     async def confirmar(self, publicacion_id: str, quien: str, mensaje_id: int | None = None) -> Resultado:
         if not await self.store.confirmar(publicacion_id, quien):
             return Resultado(False, "Esa publicación ya fue resuelta o no existe.")
@@ -278,8 +288,7 @@ class Publicaciones:
         if not await self.store.guardar(publicacion_id, vinculos, quien):
             return Resultado(False, "No existe esa publicación.")
         fila = await self.store.obtener(publicacion_id)
-        nombres = await self._nombres(fila)
-        await self._cerrar_aviso(fila, f"✅ Vinculada por {quien}: {nombres}" if nombres else f"∅ Sin vínculo, marcada por {quien}.")
+        await self._cerrar_aviso(fila, await self._linea_resuelta(fila))
         return Resultado(True, "Guardada.")
 
     async def catalogo_y_eventos(self) -> tuple[list, list]:
@@ -300,7 +309,9 @@ class Publicaciones:
         if eventos:
             # Los eventos ya realizados no cuentan: sin vigentes, la respuesta sigue por el epígrafe o la IA.
             try:
-                vigentes = {e.id for e in await self.eventos.listar(texto=None, desde=self.ahora(), limite=100)}
+                ahora = self.ahora()
+                vigentes = {e.id for e in await self.eventos.listar(texto=None, desde=ahora, limite=100)
+                            if e.inicio is not None and e.inicio >= ahora}
             except Exception:
                 vigentes = set(eventos)
             eventos = tuple(i for i in eventos if i in vigentes)

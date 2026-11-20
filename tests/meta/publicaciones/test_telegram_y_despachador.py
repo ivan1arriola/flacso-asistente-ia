@@ -265,3 +265,14 @@ def test_no_arranca_vinculando_publicaciones_sin_telegram():
         meta_container.build_meta_runtime(Settings(
             _env_file=None, meta_publicaciones_enabled=True, meta_instagram_enabled=True,
             meta_instagram_access_token="ig", public_base_url="https://x"))
+
+
+@pytest.mark.parametrize("dato", ["prueba:ocultar", "prueba:eliminar", "prueba:falsa"])
+async def test_boton_de_prueba_cuando_llega_por_el_webhook_responde_que_se_recibio(mundo, dato):
+    app = create_app(Settings(_env_file=None), SimpleNamespace(despachador=mundo.despachador))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://prueba") as http:
+        r = await http.post("/telegram/webhook", content=json.dumps(_pulsacion(dato)).encode(),
+                            headers={"X-Telegram-Bot-Api-Secret-Token": mundo.despachador.secreto})
+    assert r.status_code == 200
+    assert mundo.telegram.respuestas == [("cb1", "Botón de prueba recibido correctamente.")]
+    assert mundo.decisiones.recibidas == []

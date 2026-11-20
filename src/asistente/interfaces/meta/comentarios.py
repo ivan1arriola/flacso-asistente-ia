@@ -26,8 +26,8 @@ def texto_privado(respuesta: Respuesta) -> str:
     """
     acciones = [o for o in respuesta.opciones if not o.es_enlace]
     lineas = [f"{i}. {o.titulo}" + (f" ({o.detalle})" if o.detalle else "") for i, o in enumerate(acciones, 1)]
-    lineas += [f"{o.titulo}: {o.url}" for o in respuesta.opciones if o.es_enlace]
     texto = respuesta.texto
+    lineas += [f"{o.titulo}: {o.url}" for o in respuesta.opciones if o.es_enlace and o.url not in texto]
     if lineas:
         texto += "\n\n" + "\n".join(lineas)
         if acciones:

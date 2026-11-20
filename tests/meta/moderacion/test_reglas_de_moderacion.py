@@ -252,3 +252,10 @@ def test_el_panel_muestra_quien_detecto_y_la_precision_de_cada_capa():
 def test_las_listas_de_palabras_se_editan_desde_el_panel():
     assert EDITABLES["moderacion_palabras_extra"].tipo == "texto"
     assert EDITABLES["moderacion_palabras_permitidas"].grupo == "Instagram"
+
+
+def test_el_panel_escapa_el_rotulo_de_un_estado_desconocido():
+    items = [{"comentario_id": "c1", "publicacion_id": "P1", "texto": "t", "categoria": "insulto", "motivo": "",
+              "estado": "<b>raro</b>", "creado": "2026-11-03 10:00", "decidido_por": "", "fuentes": ""}]
+    html = vista_moderacion(SesionVista("admin", "admin", "tok"), items, True)
+    assert "&lt;b&gt;raro&lt;/b&gt;" in html and "<b>raro</b>" not in html

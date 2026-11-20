@@ -200,3 +200,24 @@ async def test_webhook_cuando_el_servicio_esta_desactivado_responde_404_sin_cons
     async with app.router.lifespan_context(app):
         async with _cliente(app) as http:
             assert (await http.post("/meta/instagram/webhook", json={})).status_code == 404
+
+
+async def test_webhook_cuando_la_integracion_se_apaga_mientras_llega_el_cuerpo_responde_503():
+    store = MetaEventStore("sqlite+aiosqlite:///:memory:")
+    cuenta = MetaCuenta("messenger", "123", "token-ficticio", "secreto-ficticio", "verificar-ficticio", "v26.0")
+
+    async def noop():
+        pass
+
+    runtime = MetaRuntime(SimpleNamespace(start=noop, close=noop), store, {"messenger": cuenta}, {}, None)
+    app = create_app(Settings(_env_file=None), runtime)
+    cuerpo = json.dumps({"object": "page", "entry": []}).encode()
+    firma = "sha256=" + hmac.new(b"secreto-ficticio", cuerpo, hashlib.sha256).hexdigest()
+
+    async def cuerpo_que_apaga():
+        yield cuerpo
+        app.state.runtime = None
+
+    async with _cliente(app) as http:
+        r = await http.post("/meta/messenger/webhook", content=cuerpo_que_apaga(), headers={"X-Hub-Signature-256": firma})
+    assert r.status_code == 503

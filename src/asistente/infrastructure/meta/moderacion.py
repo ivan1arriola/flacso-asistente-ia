@@ -83,8 +83,9 @@ class ModeracionStore:
         """Tras un reinicio, lo que quedó en «procesando» vuelve a poder decidirse (o reenviarse si no hubo aviso)."""
         await self.inicializar()
         async with self._lock, self._engine.begin() as conn:
+            # También «pendiente» sin mensaje: el proceso murió entre crear la fila y mandar el aviso.
             sin_aviso = await conn.execute(avisos.update().where(
-                avisos.c.estado == "procesando", avisos.c.mensaje_id.is_(None)).values(estado="aviso_fallido"))
+                avisos.c.estado.in_(("procesando", "pendiente")), avisos.c.mensaje_id.is_(None)).values(estado="aviso_fallido"))
             con_aviso = await conn.execute(avisos.update().where(
                 avisos.c.estado == "procesando").values(estado="pendiente"))
             return sin_aviso.rowcount + con_aviso.rowcount

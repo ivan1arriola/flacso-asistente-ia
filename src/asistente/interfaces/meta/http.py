@@ -190,11 +190,13 @@ def create_app(
         if not isinstance(payload, dict):
             raise HTTPException(400, 'Evento inválido.')
         eventos = normalizar_eventos(payload, configuracion)
-        comentarios = app.state.runtime.comentarios
+        activo = app.state.runtime  # puede haberse apagado mientras se leía el cuerpo
+        if activo is None:
+            raise HTTPException(503, 'Integración desactivada.')
         try:
-            nuevos = await app.state.runtime.store.guardar_eventos(eventos)
-            if comentarios is not None:
-                nuevos += await comentarios.guardar(normalizar_comentarios(payload, configuracion))
+            nuevos = await activo.store.guardar_eventos(eventos)
+            if activo.comentarios is not None:
+                nuevos += await activo.comentarios.guardar(normalizar_comentarios(payload, configuracion))
         except ColaLlena:
             raise HTTPException(503, 'Capacidad temporalmente agotada.') from None
         except Exception as exc:

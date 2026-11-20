@@ -11,7 +11,7 @@ como antes. Todo es solo `GET`, sin autenticación (salvo el registro de consult
 2. **`abreviacion` siempre presente en `/flacso/v1/chatbot/catalogo`** (aunque vacía): evita una
    llamada extra a `/ofertas` en cada actualización del catálogo.
 3. **Cabeceras de paginación** `X-WP-Total` y `X-WP-TotalPages` en `/ofertas`, `/cohortes` y
-   `/ediciones`: hoy el asistente pide 100 por página y se detiene cuando una página viene corta.
+   `/ediciones`: hoy el asistente pide 200 por página y se detiene cuando una página viene corta.
 4. **El resto**: `estado` y `gratuito` en eventos, `link_preinscripcion` en cohortes.
 
 ## Cómo lo usa el asistente (caché)
@@ -19,7 +19,7 @@ como antes. Todo es solo `GET`, sin autenticación (salvo el registro de consult
 - Una respuesta se considera fresca 5 minutos; pasado ese tiempo se vuelve a pedir al sitio.
 - Si el sitio falla, se usa la última copia (en memoria o, con base de datos, la guardada) de hasta
   24 horas, y durante 60 segundos no se reintenta.
-- Los endpoints paginados se leen completos (hasta 10 páginas de 100) y se guardan como una sola lista.
+- Los endpoints paginados se leen completos (hasta 10 páginas de 200) y se guardan como una sola lista.
 
 ## `/wp-json/flacso-charlas/v1/eventos`
 

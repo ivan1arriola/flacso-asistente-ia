@@ -126,12 +126,16 @@ async def test_la_tarea_diaria_busca_cuando_le_toca_y_vuelve_a_dormir(construir)
 
     e.servicio.dormir = dormir
     await e.servicio.iniciar()
-    while len(dormidas) < 2:
-        await asyncio.sleep(0)
+
+    async def dos_vueltas():
+        while len(dormidas) < 2:
+            await asyncio.sleep(0)
+
+    await asyncio.wait_for(dos_vueltas(), 2)
     assert e.instagram.pedidos == 1 and len(e.telegram.mensajes) == 1 and dormidas[0] == 24 * 3600
 
 
-async def test_la_tarea_diaria_si_la_busqueda_lanza_registra_y_sigue(construir):
+async def test_la_tarea_diaria_si_la_busqueda_lanza_registra_y_sigue(construir, caplog):
     e = construir()
     llamadas = []
 
@@ -145,8 +149,14 @@ async def test_la_tarea_diaria_si_la_busqueda_lanza_registra_y_sigue(construir):
 
     e.servicio.dormir, e.servicio.buscar_nuevas = dormir, rota
     await e.servicio.iniciar()
-    while len(llamadas) < 3:
-        await asyncio.sleep(0)
+
+    async def tres_vueltas():
+        while len(llamadas) < 3:
+            await asyncio.sleep(0)
+
+    await asyncio.wait_for(tres_vueltas(), 2)  # sigue pese al fallo: no se cuelga
+    assert "Falló el barrido diario de publicaciones (RuntimeError)" in caplog.text
+    assert "boom" not in caplog.text
 
 
 async def test_iniciar_devuelve_a_pendiente_lo_que_quedo_avisando_antes_de_un_reinicio(construir):
@@ -492,7 +502,7 @@ async def test_avisar_si_se_resolvio_en_el_panel_mientras_se_enviaba_cierra_el_a
     assert await e.servicio.avisar("111") is True
     assert (await e.store.obtener("111"))["estado"] == "etiquetada"
     mensaje_id, texto, botones = e.telegram.ediciones[-1]
-    assert mensaje_id == 1001 and texto.endswith("Ya resuelta en el panel.") and botones is None
+    assert mensaje_id == 1001 and "✅ Vinculada por ana:" in texto and "Ya resuelta" not in texto and botones is None
 
 
 async def test_vinculos_con_un_evento_que_ya_paso_lo_descarta(construir):
@@ -507,3 +517,41 @@ async def test_vinculos_con_los_eventos_caidos_conserva_los_guardados(construir)
     await e.store.insertar("111")
     await e.store.guardar("111", {"programas": [], "seminarios": [], "eventos": [50, 77]}, "ana")
     assert await e.servicio.vinculos("111") == Vinculos((), (50, 77))
+
+
+async def test_avisar_si_se_descarto_en_telegram_mientras_se_enviaba_deja_la_linea_de_quien_decidio(construir):
+    e = construir()
+    await e.store.insertar("111", "https://www.instagram.com/p/COD111/", f"Abrimos {MAESTRIA}")
+    enviar = e.telegram.enviar_con_botones
+
+    async def enviar_y_descartar(texto, botones):
+        await e.store.descartar("111", "beto")
+        return await enviar(texto, botones)
+
+    e.telegram.enviar_con_botones = enviar_y_descartar
+    assert await e.servicio.avisar("111") is True
+    assert e.telegram.ediciones[-1][1].endswith("∅ Sin vínculo, marcada por beto.")
+
+
+async def test_avisar_cuando_la_excepcion_trae_texto_libre_no_lo_guarda_en_el_ultimo_error(construir):
+    e = construir()
+    await e.store.insertar("111", "https://www.instagram.com/p/COD111/", "x")
+
+    async def rota(texto, botones):
+        raise RuntimeError("token=SECRETO")
+
+    e.telegram.enviar_con_botones = rota
+    assert await e.servicio.avisar("111") is False
+    assert e.servicio.ultimo_error == "No se pudo avisar de una publicación (RuntimeError)"
+
+
+async def test_vinculos_cuando_el_evento_de_hoy_ya_empezo_no_lo_cuenta_como_vigente(construir):
+    from datetime import timedelta
+
+    from dataclasses import replace
+
+    ya_empezo = replace(evento(50), inicio=AHORA - timedelta(hours=2))  # el sitio lo devuelve por ser de hoy
+    e = construir(eventos=RepoEventos([ya_empezo]))
+    await e.store.insertar("111")
+    await e.store.guardar("111", {"programas": [], "seminarios": [], "eventos": [50]}, "ana")
+    assert await e.servicio.vinculos("111") == Vinculos((), ())

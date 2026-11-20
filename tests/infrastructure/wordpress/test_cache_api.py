@@ -237,3 +237,30 @@ async def test_memoria_cuando_supera_el_tope_de_claves_descarta_las_mas_viejas(c
         await api.get_json(RUTA, {"search": texto})
     assert len(api._cache) == 2
     assert all("'a'" not in clave for clave in api._cache)
+
+
+async def test_enfriamiento_cuando_el_pedido_fallido_tarda_se_cuenta_desde_que_termino(crear_api, sitio, relojes):
+    api = crear_api()
+
+    def lento_y_caido(request):
+        relojes.avanzar(100)  # el sitio tarda en fallar
+        return httpx.Response(503)
+
+    sitio.manejador = lento_y_caido
+    with pytest.raises(FuenteNoDisponible):
+        await api.get_json(RUTA)
+    relojes.avanzar(30)  # 130 s tras el inicio, 30 s tras el fallo: sigue enfriando
+    with pytest.raises(FuenteNoDisponible):
+        await api.get_json(RUTA)
+    assert len(sitio.pedidos) == 1
+
+
+async def test_guardado_concurrente_cuando_varios_pedidos_fallan_a_la_vez_deja_una_sola_fila(
+    crear_api, sitio, url_db, caplog
+):
+    import asyncio
+
+    api = crear_api(url_db)
+    await asyncio.gather(*(api.get_json(RUTA, {"per_page": 1}) for _ in range(8)))
+    assert len(await _filas(url_db)) == 1
+    assert "No se pudo guardar la copia" not in caplog.text

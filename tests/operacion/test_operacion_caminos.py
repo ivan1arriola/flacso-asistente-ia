@@ -88,8 +88,10 @@ def test_sonda_gemini_cuando_falla_informa_solo_codigo_o_tipo(monkeypatch, error
     assert str(info.value) == esperado
 
 
-def _subprocess(monkeypatch, *, resultado=None, error=None):
+def _subprocess(monkeypatch, *, resultado=None, error=None, llamadas=None):
     def run(orden, **kw):
+        if llamadas is not None:
+            llamadas.append((orden, kw))
         if error:
             raise error
         return resultado
@@ -98,8 +100,12 @@ def _subprocess(monkeypatch, *, resultado=None, error=None):
 
 
 def test_recrear_cuando_docker_sale_bien_no_lanza(monkeypatch):
-    _subprocess(monkeypatch, resultado=subprocess.CompletedProcess([], 0))
+    llamadas = []
+    _subprocess(monkeypatch, resultado=subprocess.CompletedProcess([], 0), llamadas=llamadas)
     _real().recrear()
+    [(orden, kw)] = llamadas
+    assert orden == ["docker", "compose", "--profile", "meta", "up", "-d", "--no-deps", "--force-recreate", "meta"]
+    assert kw["timeout"] == 300
 
 
 @pytest.mark.parametrize(
@@ -224,8 +230,10 @@ class _Salida:
 
 
 def test_main_cuando_reconfigurar_la_salida_falla_sigue_igual(tmp_path, monkeypatch):
-    monkeypatch.setattr(cli.sys, "stdout", _Salida(falla=True))
+    salida = _Salida(falla=True)
+    monkeypatch.setattr(cli.sys, "stdout", salida)
     assert _correr(tmp_path / ".env", "show")[0] == 0
+    assert salida.llamadas == 1  # lo intentó y siguió igual
 
 
 def test_main_cuando_la_salida_no_se_puede_reconfigurar_sigue_igual(tmp_path, monkeypatch):
@@ -253,23 +261,3 @@ def test_set_con_respaldo_y_razonamiento_prepara_ambos(tmp_path):
     assert codigo == 0
     texto = _correr(ruta, "show")[1]
     assert "GEMINI_FALLBACK_MODEL" in texto and "GEMINI_THINKING_LEVEL" in texto
-
-
-class _Salida:
-    def __init__(self, falla):
-        self.falla, self.llamadas = falla, 0
-
-    def reconfigure(self, **kw):
-        self.llamadas += 1
-        if self.falla:
-            raise ValueError("no se puede")
-
-
-def test_main_cuando_reconfigurar_la_salida_falla_sigue_igual(tmp_path, monkeypatch):
-    monkeypatch.setattr(cli.sys, "stdout", _Salida(falla=True))
-    assert _correr(tmp_path / ".env", "show")[0] == 0
-
-
-def test_main_cuando_la_salida_no_se_puede_reconfigurar_sigue_igual(tmp_path, monkeypatch):
-    monkeypatch.setattr(cli.sys, "stdout", object())
-    assert _correr(tmp_path / ".env", "show")[0] == 0

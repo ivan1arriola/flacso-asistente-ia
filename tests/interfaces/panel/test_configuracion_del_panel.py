@@ -204,7 +204,8 @@ async def test_aplicar_cuando_tampoco_se_puede_restaurar_la_integracion_queda_de
 
     config._construir = construir
     error = await config.aplicar({"rate_limit_max_messages": "20"}, [], "admin")
-    assert "Se volvió a la configuración anterior" in error and config._estado.runtime is None
+    assert "quedó detenida" in error and "Se volvió" not in error and config._estado.runtime is None
+    assert all(r.cerrado for r in config_panel.runtimes[-2:])  # ni el fallido ni el de respaldo quedan abiertos
 
 
 async def test_aplicar_cuando_no_hay_integracion_guarda_igual_el_cambio(panel):
@@ -429,7 +430,7 @@ async def test_pagina_cuando_la_ve_el_admin_avisa_antes_que_guardar_reinicia_la_
     http = config_panel.http
     await _csrf_config(http)
     pagina = (await http.get("/admin/configuracion")).text
-    assert "Guardar reinicia la recepción de mensajes y comentarios" in pagina and "10 segundos" in pagina
+    assert "Guardar reinicia la recepción de mensajes y comentarios" in pagina and "30 segundos" in pagina
 
 
 async def test_pagina_cuando_se_arma_separa_los_canales_y_anuncia_whatsapp_sin_campos(config_panel):
@@ -502,3 +503,19 @@ async def test_aplicar_cuando_se_cancela_el_pedido_el_reemplazo_termina_igual(co
         await asyncio.sleep(0.02)
     assert viejo.cerrado and config_panel.runtimes[-1].arrancado
     assert config._estado.runtime is config_panel.runtimes[-1]
+
+
+async def test_configuracion_cuando_un_secreto_llega_solo_con_espacios_no_lo_borra(config_panel):
+    http = config_panel.http
+    csrf = await _csrf_config(http)
+    antes = config_panel.config.efectivos.gemini_api_key.get_secret_value()
+    assert antes
+    await http.post("/admin/configuracion", data={"csrf": csrf, "v__gemini_api_key": "   "})
+    assert config_panel.config.efectivos.gemini_api_key.get_secret_value() == antes
+
+
+async def test_pagina_cuando_se_arma_rotula_la_vinculacion_de_publicaciones(config_panel):
+    http = config_panel.http
+    await _csrf_config(http)
+    pagina = (await http.get("/admin/configuracion")).text
+    assert "Vincular publicaciones de Instagram" in pagina

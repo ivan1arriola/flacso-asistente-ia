@@ -279,22 +279,30 @@ async def test_pulsar_un_boton_viejo_dice_que_ya_se_resolvio(tmp_path):
         await _cerrar(e)
 
 
+def _despachador(e, autorizados=frozenset()):
+    from asistente.interfaces.meta.telegram import DespachadorTelegram
+
+    return DespachadorTelegram(e.telegram, autorizados, e.decisiones)
+
+
 async def test_prueba_botones_confirma_pulsacion_sin_tocar_instagram(tmp_path):
     e = await _sospechoso(tmp_path)
     try:
-        await e.decisiones.desde_telegram(_pulsacion('prueba:ocultar'))
+        await _despachador(e).desde_telegram(_pulsacion('prueba:ocultar'))
         assert e.telegram.respuestas == [('cb1', 'Botón de prueba recibido correctamente.')]
         assert e.instagram.acciones == []
         assert (await e.avisos.obtener('c1'))['estado'] == 'pendiente'
     finally:
         await _cerrar(e)
 
+
 async def test_prueba_botones_respeta_chat_y_usuarios_autorizados(tmp_path):
-    e = await _sospechoso(tmp_path, autorizados=frozenset({'42'}))
+    e = await _sospechoso(tmp_path)
     try:
-        await e.decisiones.desde_telegram(_pulsacion('prueba:ocultar', chat='-999'))
+        d = _despachador(e, frozenset({'42'}))
+        await d.desde_telegram(_pulsacion('prueba:ocultar', chat='-999'))
         assert e.telegram.respuestas == []
-        await e.decisiones.desde_telegram(_pulsacion('prueba:ocultar', usuario={'id': 7}))
+        await d.desde_telegram(_pulsacion('prueba:ocultar', usuario={'id': 7}))
         assert 'autorizado' in e.telegram.respuestas[-1][1]
         assert e.instagram.acciones == []
     finally:

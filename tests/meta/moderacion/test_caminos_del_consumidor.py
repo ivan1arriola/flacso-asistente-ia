@@ -171,3 +171,8 @@ async def test_entregar_cuando_el_privado_ya_salio_envia_solo_la_publica(tmp_pat
     finally:
         await store.close()
         await sesiones.close()
+
+
+def test_texto_privado_cuando_el_texto_ya_trae_la_url_del_enlace_no_la_repite():
+    r = Respuesta("Evento\n  https://flacso.edu.uy/e/50/", (Opcion("Charla", url="https://flacso.edu.uy/e/50/"),))
+    assert texto_privado(r) == "Evento\n  https://flacso.edu.uy/e/50/"

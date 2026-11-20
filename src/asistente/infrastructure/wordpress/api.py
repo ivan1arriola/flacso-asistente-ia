@@ -65,6 +65,7 @@ class WordPressApi:
         )
         self._listo = False
         self._listo_lock = asyncio.Lock()
+        self._guardar_lock = asyncio.Lock()  # borrar+insertar no es atómico entre pedidos concurrentes
 
     async def get_json(self, path: str, params: dict[str, Any] | None = None) -> Any:
         async def obtener() -> Any:
@@ -132,10 +133,10 @@ class WordPressApi:
             try:
                 datos = await obtener()
             except FuenteNoDisponible:
-                self._enfriando_hasta[clave] = ahora + self._enfriamiento
+                self._enfriando_hasta[clave] = self._reloj() + self._enfriamiento  # tras la espera, no antes
             else:
                 if datos is not None:
-                    self._recordar(clave, ahora, datos)
+                    self._recordar(clave, self._reloj(), datos)
                     if persistir:
                         await self._guardar(clave, datos)
                 return datos
@@ -174,7 +175,7 @@ class WordPressApi:
             if engine is None:
                 return
             ahora = a_utc(self._ahora())
-            async with engine.begin() as conn:
+            async with self._guardar_lock, engine.begin() as conn:
                 await conn.execute(
                     delete(wordpress_cache).where(
                         (wordpress_cache.c.clave == clave)

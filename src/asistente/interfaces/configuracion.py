@@ -139,8 +139,9 @@ class ConfiguracionViva:
                 log.warning("No se pudo aplicar la configuración (%s); se vuelve a la anterior", type(exc).__name__)
                 if nuevo_runtime is not None:
                     await nuevo_runtime.close()
-                await self._restaurar(anteriores)
-                return f"No se pudo aplicar ({type(exc).__name__}). Se volvió a la configuración anterior."
+                if await self._restaurar(anteriores):
+                    return f"No se pudo aplicar ({type(exc).__name__}). Se volvió a la configuración anterior."
+                return f"No se pudo aplicar ({type(exc).__name__}) y la integración con Meta quedó detenida: revise la configuración."
 
             self.ajustes = nuevos_ajustes
             self._estado.settings = nuevos
@@ -148,15 +149,21 @@ class ConfiguracionViva:
             log.info("Configuración cambiada por %s: %s", usuario, ", ".join(sorted([*valores, *restaurar])))
             return None
 
-    async def _restaurar(self, anteriores: Settings) -> None:
+    async def _restaurar(self, anteriores: Settings) -> bool:
+        """True si la integración anterior volvió a andar (o no había); False si quedó detenida."""
+        runtime = None
         try:
             runtime = self._construir(anteriores)
             if runtime is not None:
                 await runtime.start()
         except Exception as exc:
             log.error("La integración quedó detenida tras un cambio fallido (%s)", type(exc).__name__)
-            runtime = None
+            self._estado.runtime = None
+            if runtime is not None:
+                await runtime.close()
+            return False
         self._estado.runtime = runtime
+        return True
 
     async def cerrar(self) -> None:
         if self._estado.runtime is not None:

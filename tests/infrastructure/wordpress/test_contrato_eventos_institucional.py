@@ -122,3 +122,13 @@ async def test_convenios_cuando_hay_extracto_y_enlace_los_lee_y_sin_ellos_quedan
     a, b = await repo.convenios()
     assert (a.nombre, a.descripcion, a.url) == ("Convenio A", "Resumen", "https://flacso.edu.uy/a/")
     assert (b.descripcion, b.url) == ("", "")
+
+
+async def test_listar_eventos_cuando_ya_es_otro_dia_en_utc_pide_el_dia_local():
+    from datetime import UTC
+
+    api = _eventos()
+    # 22:30 en Montevideo (UTC-3) ya es 01:30 del día siguiente en UTC.
+    await WordPressEventosRepository(api, ZONA).listar(  # type: ignore[arg-type]
+        texto=None, desde=datetime(2026, 11, 21, 1, 30, tzinfo=UTC), limite=5)
+    assert api.pedidos[0][1]["desde"] == "2026-11-20T00:00"

@@ -747,7 +747,7 @@ def vista_moderacion(sesion: SesionVista, items: list[dict], activa: bool, aviso
             f'<br><small class="texto-suave">Detectado por: {_esc(i.get("fuentes", "").replace(",", " + ") or "—")}</small></td>'
             f'<td data-label="Comentario">{_esc(" ".join(str(i["texto"]).split())[:300])}</td>'
             f'<td data-label="Publicación"><code>{_esc(i["publicacion_id"])}</code></td>'
-            f'<td data-label="Estado"><span class="estado-tag {clase}">{rotulo}</span></td>'
+            f'<td data-label="Estado"><span class="estado-tag {clase}">{_esc(rotulo)}</span></td>'
             f'<td data-label="Acciones">{acciones}</td>'
             "</tr>"
         )
@@ -898,6 +898,7 @@ _ETIQUETAS_CONFIG = {
     "meta_instagram_enabled": "Recibir mensajes de Instagram",
     "meta_messenger_enabled": "Recibir mensajes de Messenger",
     "meta_comentarios_enabled": "Atender comentarios de Instagram",
+    "meta_publicaciones_enabled": "Vincular publicaciones de Instagram (aviso por Telegram)",
     "meta_send_enabled": "Envíos reales (DMs y registro de consultas)",
     "meta_review_retention_enabled": "Purgar mensajes en revisión",
     "meta_review_retention_days": "Días que se guarda un mensaje en revisión",
@@ -1017,7 +1018,7 @@ def vista_configuracion(
             "Los cambios se aplican al guardar, sin reiniciar el servicio. Antes se valida todo y, si cambia Gemini, "
             "se lo prueba. Lo que se fija acá tiene prioridad sobre el <code>.env</code> y sobre <code>asistente-config</code>. "
             "Los secretos nunca se muestran. <strong>Guardar reinicia la recepción de mensajes y comentarios:</strong> "
-            "se espera hasta 10 segundos a que termine lo que se está procesando y, si no termina, ese mensaje queda en revisión."
+            "se espera hasta 30 segundos a que termine lo que se está procesando y, si no termina, ese mensaje queda en revisión."
             '</div>'
             '<button type="button" class="btn-cerrar-alerta" aria-label="Cerrar aviso">&times;</button>'
             '</div>'
