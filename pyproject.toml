@@ -44,5 +44,5 @@ asistente = ["interfaces/static/*.css", "interfaces/static/*.js"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-# El umbral global (--cov-fail-under) lo exigen CI y docker compose; CI y docker compose exigen 91; sube al cerrar los bloques del plan.
+# El umbral global de cobertura de ramas (--cov-fail-under=97) lo exigen CI y docker compose.
 addopts = "--cov=asistente --cov-branch --cov-report=term-missing:skip-covered"

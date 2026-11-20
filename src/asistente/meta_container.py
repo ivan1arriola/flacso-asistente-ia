@@ -134,10 +134,8 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
     catalogo_publicaciones = WordPressProgramasRepository(app.api)
 
     async def clasificar(publicacion_id: str) -> list[str]:
-        instagram = clientes.get('instagram')
-        if instagram is None:
-            return []
-        publicacion = await instagram.obtener_publicacion(publicacion_id)
+        # Solo se arma con comentarios activos, que exigen Instagram configurado.
+        publicacion = await clientes['instagram'].obtener_publicacion(publicacion_id)
         if publicacion is None or not publicacion.titulo:
             return []
         programas = await catalogo_publicaciones.listar()
