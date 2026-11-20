@@ -153,18 +153,19 @@ def ensamblar_catalogo(
     buscar = BuscarProgramas(programas)
     resolver = ResolverPrograma(buscar)
     obtener = ObtenerPrograma(programas, hoy)
+    ficha = PlantillaFichaPrograma(resolver, obtener, correo)
     flujo = ProcesoInformacionFlow(llm, RegistrarConsultaInformacion(registro), resolver, obtener, correo)
 
     catalogo = Catalogo(
         [
             PlantillaSaludo(),
-            PlantillaBuscarProgramas(buscar),
+            PlantillaBuscarProgramas(buscar, ficha, correo),
             PlantillaProximasConvocatorias(BuscarConvocatorias(programas, hoy)),
-            PlantillaFichaPrograma(resolver, obtener, correo),
+            ficha,
             PlantillaElegirPrograma(resolver),
             PlantillaPedirInformacion(flujo),
             PlantillaEventos(ListarEventos(eventos, ahora)),
-            PlantillaPreguntasFrecuentes(BuscarPreguntasFrecuentes(institucional), correo),
+            PlantillaPreguntasFrecuentes(BuscarPreguntasFrecuentes(institucional), ficha, correo),
             PlantillaConvenios(ListarConvenios(institucional), correo),
             PlantillaContacto(resolver, ObtenerContacto(programas, correo)),
             PlantillaFueraDeAlcance(),

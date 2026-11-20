@@ -7,7 +7,7 @@ from datetime import date, datetime
 from asistente.application.respuestas.base import Salida
 from asistente.application.respuesta import Opcion
 from asistente.application.use_cases.programas import FichaPrograma, Resolucion
-from asistente.domain.conversacion import BusquedaRealizada
+from asistente.domain.conversacion import BusquedaRealizada, DerivacionOfrecida
 from asistente.domain.programas import (
     TIPOS,
     TIPOS_SINGULAR,
@@ -20,11 +20,14 @@ from asistente.domain.reglas import EstadoInscripcion
 
 MAX_LISTA = 10
 
+PEDIR_INFORMACION = Opcion("Pedir información", "Quiero pedir más información de un programa")
+ESCRIBIR_INSCRIPCIONES = Opcion("Escribir a Inscripciones", "Quiero el correo de Inscripciones")
+
 MENU_INICIAL = (
     Opcion("Ver posgrados", "Quiero ver los posgrados disponibles"),
     Opcion("Qué abre pronto", "¿Qué posgrados y seminarios abren pronto?"),
     Opcion("Eventos", "¿Qué eventos hay?"),
-    Opcion("Pedir información", "Quiero pedir más información de un programa"),
+    PEDIR_INFORMACION,
 )
 
 TEXTO_NO_ENTENDI = (
@@ -120,6 +123,13 @@ def intro_de_lista(programas, consulta: str) -> str:
     return f"Encontramos {n} {etiqueta}{sobre}{disponibles}. Elija una opción para ver su información:"
 
 
+def intro_de_modalidad(modalidad: str) -> str:
+    return (
+        f"Encontramos propuestas con modalidad {modalidad} en sus convocatorias publicadas. "
+        "Elija una opción para ver su información:"
+    )
+
+
 def lista_de_programas(programas: list[ResumenPrograma] | tuple[ResumenPrograma, ...], intro: str) -> Salida:
     mostrados = programas[:MAX_LISTA]
     nota = f" Mostramos los primeros {MAX_LISTA}." if len(programas) > MAX_LISTA else ""
@@ -129,23 +139,42 @@ def lista_de_programas(programas: list[ResumenPrograma] | tuple[ResumenPrograma,
     return Salida(f"{intro}{nota}", opciones, (BusquedaRealizada(len(programas)),))
 
 
-def sin_coincidencias(consulta: str) -> Salida:
-    sobre = f" sobre «{consulta}»" if consulta.strip() else ""
+def sin_coincidencias(
+    consulta: str, parciales: tuple[ResumenPrograma, ...], correo: str, *, modalidad: str | None = None,
+) -> Salida:
+    sobre = f" sobre «{consulta.strip()}»" if consulta.strip() else ""
+    modo = f" con modalidad {modalidad} en las convocatorias publicadas" if modalidad else ""
+    sugerencia = " Puede consultar estas propuestas relacionadas." if parciales else ""
+    opciones = tuple(Opcion(p.nombre, ver_info(p.nombre), detalle=singular(p.tipo)) for p in parciales[:3])
     return Salida(
-        f"No encontramos propuestas{sobre}. Puede probar con otro tema o nombre, o consultar por "
-        "tipo: maestrías, diplomas, diplomados, especializaciones o seminarios.",
-        (),
+        f"No encontramos propuestas{sobre}{modo}.{sugerencia} Si lo desea, {escribir_a(correo)}.",
+        (*opciones, ESCRIBIR_INSCRIPCIONES),
         (BusquedaRealizada(0),),
     )
 
 
-def salida_de_resolucion(res: Resolucion, consulta: str) -> Salida:
+def aclarar_programa(programas: tuple[ResumenPrograma, ...]) -> Salida:
+    return lista_de_programas(programas[:3], "¿Se refiere a alguna de estas propuestas?")
+
+
+def salida_de_resolucion(res: Resolucion, consulta: str, correo: str) -> Salida:
     """Qué decir cuando el texto no alcanzó para identificar UN programa."""
     if res.estado == "varios_tipos":
         return preguntar_tipo(res.cantidad_por_tipo, acotada=True)
     if res.estado == "varios":
+        if res.aproximadas:
+            return aclarar_programa(res.programas)
         return lista_de_programas(res.programas, intro_de_lista(res.programas, consulta))
-    return sin_coincidencias(consulta)
+    return sin_coincidencias(consulta, res.parciales, correo)
+
+
+def sin_pregunta_frecuente(correo: str) -> Salida:
+    return Salida(
+        "No encontramos una respuesta a esa consulta en las preguntas frecuentes. "
+        f"Para consultar al equipo, {escribir_a(correo)}.",
+        (PEDIR_INFORMACION,),
+        (DerivacionOfrecida(),),
+    )
 
 
 # --- Ficha de un programa ------------------------------------------------------------
@@ -259,6 +288,17 @@ def opciones_de_ficha(f: FichaPrograma) -> tuple[Opcion, ...]:
         Opcion("Pedir información", "Quiero pedir más información de este programa por correo")
     )
     return tuple(opciones)
+
+
+def pedir_programa_para_ficha() -> Salida:
+    return Salida("¿De qué programa desea información? Indíquenos el nombre o el tema.")
+
+
+def ficha_no_publicada(correo: str) -> Salida:
+    return Salida(
+        f"No encontramos ese programa publicado. Indíquenos otro nombre o tema, o {escribir_a(correo)}.",
+        (ESCRIBIR_INSCRIPCIONES,),
+    )
 
 
 # --- Comentarios públicos: el mensaje privado y la respuesta en el comentario ---

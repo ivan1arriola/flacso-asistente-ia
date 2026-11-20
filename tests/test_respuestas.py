@@ -72,11 +72,10 @@ async def test_las_opciones_traen_el_titulo_completo_para_que_tocar_una_la_ident
     assert opcion.texto_al_elegir == "Quiero ver la información de «Género y poder»"
 
 
-async def test_sin_coincidencias_lo_dice_y_sugiere_los_tipos():
+async def test_sin_coincidencias_ofrece_inscripciones():
     r, _ = await _responder(elegir("buscar_programas", consulta="astronomía"), RepoProgramas(CLIMA))
     assert r.texto.startswith("No encontramos propuestas sobre «astronomía».")
-    assert "maestrías, diplomas, diplomados, especializaciones o seminarios" in r.texto
-    assert r.opciones == ()
+    assert [o.titulo for o in r.opciones] == ["Escribir a Inscripciones"]
 
 
 async def test_mas_de_diez_resultados_muestra_diez_y_lo_aclara():
@@ -226,6 +225,96 @@ async def test_un_programa_que_no_esta_publicado_se_dice():
     assert r.texto.startswith("No encontramos ese programa publicado.")
 
 
+@pytest.fixture
+def catalogo_auditoria():
+    infancias = "Diploma en Infancias, Derechos y Políticas públicas"
+    ia = "Diploma en IA y Prácticas de Enseñanza"
+    return RepoProgramas(
+        [resumen(21, infancias, "diploma"), resumen(22, ia, "diploma")],
+        ofertas=[oferta(21, infancias, "diploma"), oferta(22, ia, "diploma")],
+    )
+
+
+async def test_costos_de_infancias_resuelve_el_diploma_aunque_la_persona_diga_diplomado(catalogo_auditoria):
+    agente, store, registro = armar(ScriptLLM(elegir(
+        "pedir_informacion", programa="diplomado en políticas públicas para las infancias",
+        tipo="diplomado", pais="Ecuador",
+    )), catalogo_auditoria)
+    r = await agente.responder(mensaje(
+        "El diplomado en políticas públicas para las infancias. ¿Es gratuito? ¿Cuál es el costo? Soy de Ecuador"
+    ))
+    assert r.texto.startswith("Para enviarle más información de «Diploma en Infancias, Derechos y Políticas públicas»")
+    pedido = (await store.load("consola:u1")).estado.informacion
+    assert pedido.datos.pais == "Ecuador"
+    assert not registro.consultas
+
+
+async def test_diploma_de_ia_en_la_ensenanza_identifica_el_programa_y_da_sus_fechas(catalogo_auditoria):
+    agente, _, _ = armar(ScriptLLM(elegir(
+        "ficha_programa", programa="IA en la enseñanza", tipo="diploma", aspecto="fechas",
+    )), catalogo_auditoria)
+    r = await agente.responder(mensaje("Diploma de IA en la enseñanza que inicia en abril de 2027"))
+    assert r.texto.startswith("Diploma en IA y Prácticas de Enseñanza\n\n")
+    assert "07/04/2027" in r.texto
+
+
+@pytest.mark.parametrize("con_programa", [False, True])
+async def test_presencialidad_sin_faq_usa_el_foco_o_deriva(catalogo_auditoria, con_programa):
+    agente, store, _ = armar(ScriptLLM(elegir(
+        "preguntas_frecuentes", consulta="consulta sobre la presencialidad",
+    )), catalogo_auditoria, correo=CORREO)
+    if con_programa:
+        await con_foco(store, Foco(Categoria.OFERTA, 22, "Diploma en IA y Prácticas de Enseñanza"))
+    r = await agente.responder(mensaje("consulta sobre la presencialidad"))
+    if con_programa:
+        assert r.texto == "Diploma en IA y Prácticas de Enseñanza\n\nModalidad: Virtual"
+    else:
+        assert CORREO in r.texto
+        assert [o.titulo for o in r.opciones] == ["Pedir información"]
+        assert (await store.load("consola:u1")).estado.etapa is Etapa.DERIVADO
+
+
+@pytest.mark.parametrize("con_programa", [False, True])
+async def test_archivistica_es_la_formacion_previa_y_la_ficha_necesita_un_programa(catalogo_auditoria, con_programa):
+    agente, store, _ = armar(ScriptLLM(elegir(
+        "ficha_programa", aspecto="requisitos",
+    )), catalogo_auditoria)
+    if con_programa:
+        await con_foco(store, Foco(Categoria.OFERTA, 22, "Diploma en IA y Prácticas de Enseñanza"))
+    r = await agente.responder(mensaje("mi formación en archivística, ¿puedo cursar la diplomatura?"))
+    if con_programa:
+        assert r.texto == "Diploma en IA y Prácticas de Enseñanza\n\nRequisitos de ingreso:\nTítulo universitario."
+    else:
+        assert r.texto.startswith("¿De qué programa desea información?")
+
+
+async def test_ficha_con_empate_aproximado_ofrece_hasta_tres_programas():
+    repo = RepoProgramas([
+        resumen(i, f"Diploma en Políticas Educativas {i}", "diploma") for i in range(1, 5)
+    ])
+    r, _ = await _responder(elegir("ficha_programa", programa="diplomatura de políticas y educación"), repo)
+    assert r.texto.startswith("¿Se refiere a")
+    assert [o.titulo for o in r.opciones] == [f"Diploma en Políticas Educativas {i}" for i in range(1, 4)]
+
+
+async def test_busqueda_con_ganador_aproximado_muestra_la_ficha(catalogo_auditoria):
+    r, _ = await _responder(elegir(
+        "buscar_programas", consulta="derecho de las infancias", tipo="diplomado",
+    ), catalogo_auditoria)
+    assert r.texto.startswith("Diploma en Infancias, Derechos y Políticas públicas\nDiploma\n")
+
+
+async def test_sin_coincidencias_fuertes_ofrece_hasta_tres_parciales_e_inscripciones():
+    repo = RepoProgramas([
+        resumen(i, f"Diploma en Arte {i}", "diploma") for i in range(1, 5)
+    ])
+    r, _ = await _responder(elegir("buscar_programas", consulta="arte textil"), repo)
+    assert r.texto.startswith("No encontramos propuestas sobre «arte textil».")
+    assert [o.titulo for o in r.opciones] == [
+        *(f"Diploma en Arte {i}" for i in range(1, 4)), "Escribir a Inscripciones",
+    ]
+
+
 # --- eventos, preguntas frecuentes, convenios y contacto ------------------------------------------
 
 
@@ -272,6 +361,9 @@ async def test_contacto_del_programa_o_general():
         "Para consultas sobre «Maestría en Género» puede escribir a programa@flacso.edu.uy."
     )
     assert await agente.reply(mensaje("quiero hablar con una persona")) == f"Puede escribirnos a {CORREO}."
+    agente, store, _ = armar(ScriptLLM(elegir("contacto", institucional=True)), repo, correo=CORREO)
+    await con_foco(store, Foco(Categoria.OFERTA, 7, "Maestría en Género"))
+    assert await agente.reply(mensaje("Quiero el correo de Inscripciones")) == f"Puede escribirnos a {CORREO}."
     sin_correo, _, _ = armar(ScriptLLM(elegir("contacto")), RepoProgramas())
     assert await sin_correo.reply(mensaje("contacto")) == "No tenemos un correo de contacto disponible en este momento."
     assert (await store.load("consola:u1")).estado.etapa is Etapa.DERIVADO

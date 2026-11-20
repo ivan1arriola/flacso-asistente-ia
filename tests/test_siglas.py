@@ -205,6 +205,38 @@ async def test_no_fusiona_diploma_y_diplomado_ante_sigla_o_alias_compartido():
     assert (await ResolverPrograma(BuscarProgramas(solo_diplomado_repo)).ejecutar("diplomado DEIT")).programas[0].id == 27681
 
 
+async def test_diplomado_exacto_no_se_mezcla_con_diploma_aunque_compartan_tema():
+    resolver = ResolverPrograma(BuscarProgramas(RepoProgramas([
+        resumen(1, "Diploma en Mediación", "diploma"),
+        resumen(2, "Diplomado en Mediación", "diplomado"),
+    ])))
+    for consulta, tipo in [("Diplomado en Mediación", None), ("Diplomado Mediación", "diplomado")]:
+        resolucion = await resolver.ejecutar(consulta, tipo)
+        assert resolucion.estado == "unico"
+        assert [p.id for p in resolucion.programas] == [2]
+
+
+async def test_busqueda_estricta_ignora_vacias_y_reintenta_sin_tipo_si_no_hay_resultados():
+    buscar = BuscarProgramas(RepoProgramas([
+        resumen(22, "Diploma en IA y Prácticas de Enseñanza", "diploma"),
+    ]))
+    estricta = await buscar.coincidencias("IA en la enseñanza", tipo="diploma", aproximar=False)
+    assert [p.id for p in estricta.programas] == [22]
+    sin_filtro = await buscar.coincidencias("IA en la enseñanza", tipo="diplomado")
+    assert sin_filtro.aproximadas
+    assert sin_filtro.programas == estricta.programas
+
+
+async def test_el_respaldo_prioriza_mas_coincidencias_y_reconoce_el_plural_en_es():
+    resolver = ResolverPrograma(BuscarProgramas(RepoProgramas([
+        resumen(1, "Diploma en Gestión Pública", "diploma"),
+        resumen(2, "Diploma en Gestión Cultural", "diploma"),
+    ])))
+    resultado = await resolver.ejecutar("diplomatura en gestión y temas culturales")
+    assert resultado.estado == "unico"
+    assert [p.id for p in resultado.programas] == [2]
+
+
 async def test_alias_ambiguo_del_mismo_tipo_pide_aclaracion_listando_opciones():
     repo = RepoProgramas(
         catalogo=[
@@ -253,7 +285,7 @@ async def test_sigla_historica_o_ausente_en_catalogo_no_genera_programa_ficticio
     agente, _, _ = armar(ScriptLLM(elegir("ficha_programa", programa="DAVIA")), repo)
     r = await agente.responder(mensaje("quiero info de DAVIA"))
     assert r.texto.startswith("No encontramos propuestas sobre «DAVIA».")
-    assert r.opciones == ()
+    assert [o.titulo for o in r.opciones] == ["Escribir a Inscripciones"]
 
 
 async def test_wordpress_programas_repository_enriquece_abreviaciones_solo_de_ofertas_publicadas():

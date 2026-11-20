@@ -21,7 +21,7 @@ from asistente.application.use_cases.programas import (
     ResolverPrograma,
 )
 from asistente.domain.conversacion import BusquedaRealizada, ProgramaConsultado
-from asistente.domain.programas import ResumenPrograma
+from asistente.domain.programas import Categoria, ResumenPrograma
 
 
 def _conteo(programas: list[ResumenPrograma]) -> dict[str, int]:
@@ -48,24 +48,36 @@ class PlantillaBuscarProgramas(Plantilla):
             default='cualquiera', description='Modalidad pedida; no es un tema de búsqueda.'
         )
 
-    def __init__(self, buscar: BuscarProgramas) -> None:
+    def __init__(self, buscar: BuscarProgramas, ficha: "PlantillaFichaPrograma", correo: str) -> None:
         self._buscar = buscar
+        self._ficha = ficha
+        self._correo = correo
 
     async def ejecutar(self, params: Params, ctx: Contexto) -> Salida:
-        encontrados = await self._buscar.ejecutar(params.consulta, None, a_tipo(params.tipo))
+        resultado = await self._buscar.coincidencias(params.consulta, tipo=a_tipo(params.tipo))
+        encontrados = list(resultado.programas)
+        parciales = resultado.parciales
         if params.modalidad != 'cualquiera':
-            encontrados = await self._buscar.filtrar_modalidad(encontrados, params.modalidad, ctx.hoy)
-            if not encontrados:
-                return Salida('No encontré propuestas con esa modalidad en las convocatorias publicadas. '
-                              'Podés consultar al equipo en inscripciones@flacso.edu.uy.')
+            if encontrados:
+                encontrados = await self._buscar.filtrar_modalidad(encontrados, params.modalidad, ctx.hoy)
+            elif parciales:
+                parciales = tuple(await self._buscar.filtrar_modalidad(list(parciales), params.modalidad, ctx.hoy))
+        if not encontrados:
+            return vistas.sin_coincidencias(
+                params.consulta, parciales, self._correo,
+                modalidad=None if params.modalidad == "cualquiera" else params.modalidad,
+            )
+        if resultado.aproximadas:
+            if len(encontrados) == 1:
+                elegido = encontrados[0]
+                return await self._ficha.por_id(elegido.categoria, elegido.id, "general")
+            return vistas.aclarar_programa(tuple(encontrados))
         conteo = _conteo(encontrados)
         if params.tipo == "cualquiera" and len(conteo) > 1:
             return vistas.preguntar_tipo(conteo, acotada=bool(params.consulta.strip()))
-        if not encontrados:
-            return vistas.sin_coincidencias(params.consulta)
         intro = vistas.intro_de_lista(encontrados, params.consulta)
-        if params.modalidad != 'cualquiera':
-            intro = f'Encontré estas propuestas con modalidad {params.modalidad} en sus convocatorias publicadas. Elegí una opción para ver su información:'
+        if params.modalidad != "cualquiera":
+            intro = vistas.intro_de_modalidad(params.modalidad)
         return vistas.lista_de_programas(encontrados, intro)
 
 
@@ -146,7 +158,7 @@ class PlantillaElegirPrograma(Plantilla):
     async def ejecutar(self, params: Params, ctx: Contexto) -> Salida:
         elegidos: list[ResumenPrograma] = []
         for nombre in params.programas:
-            resolucion = await self._resolver.ejecutar(nombre, None)
+            resolucion = await self._resolver.ejecutar(nombre, aproximar=False)
             if resolucion.estado == "unico":
                 candidato = resolucion.programas[0]
             else:  # varios tipos o varios resultados: solo vale el título exacto
@@ -172,11 +184,17 @@ class PlantillaFichaPrograma(Plantilla):
     name = "ficha_programa"
     description = (
         "La persona quiere información de UN programa concreto (nombre, sigla o «ese programa»): "
-        "requisitos, modalidad, fechas, inscripción, duración, reconocimiento, o un resumen."
+        "requisitos, modalidad, fechas, inscripción, duración, reconocimiento, o un resumen. "
+        "Usar esta ficha, en lugar de preguntas_frecuentes, para dudas de un programa mencionado o en foco. "
+        "Si pregunta si puede cursarlo por sus estudios previos, usar aspecto=requisitos. "
+        "Dejar programa vacío si solo menciona su formación (por ejemplo, archivística); "
+        "usar el programa en foco o pedir que identifique el programa."
     )
 
     class Params(BaseModel):
-        programa: str = Field(default="", description=AYUDA_PROGRAMA)
+        programa: str = Field(
+            default="", description=f"{AYUDA_PROGRAMA} Excluya la formación previa y las fechas."
+        )
         tipo: Tipo = Field(default="cualquiera", description=AYUDA_TIPO)
         aspecto: Aspecto = Field(
             default="general",
@@ -195,19 +213,22 @@ class PlantillaFichaPrograma(Plantilla):
         if params.programa.strip():
             resolucion = await self._resolver.ejecutar(params.programa, a_tipo(params.tipo))
             if resolucion.estado != "unico":
-                return vistas.salida_de_resolucion(resolucion, params.programa)
+                return vistas.salida_de_resolucion(resolucion, params.programa, self._correo)
             elegido = resolucion.programas[0]
             categoria, id = elegido.categoria, elegido.id
         elif foco is not None:
             categoria, id = foco.categoria, foco.id
         else:
-            return Salida("¿De qué programa desea información? Indíquenos el nombre o el tema.")
+            return vistas.pedir_programa_para_ficha()
 
+        return await self.por_id(categoria, id, params.aspecto)
+
+    async def por_id(self, categoria: Categoria, id: int, aspecto: Aspecto) -> Salida:
         ficha = await self._obtener.ejecutar(categoria, id)
         if ficha is None:
-            return Salida("No encontramos ese programa publicado. Indíquenos otro nombre o tema.")
+            return vistas.ficha_no_publicada(self._correo)
         return Salida(
-            vistas.ficha(ficha, params.aspecto, self._correo),
+            vistas.ficha(ficha, aspecto, self._correo),
             vistas.opciones_de_ficha(ficha),
             (ProgramaConsultado(ficha.foco),),
         )

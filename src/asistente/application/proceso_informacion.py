@@ -225,7 +225,8 @@ class ProcesoInformacionFlow:
             pendiente = ProcesoInformacion(
                 EtapaInformacion.ELIGIENDO_PROGRAMA, datos, None, consulta, **propio
             )
-            sal = vistas.salida_de_resolucion(resolucion, consulta)
+            sal = (vistas.ficha_no_publicada(self._contacto) if resolucion.estado == "unico"
+                   else vistas.salida_de_resolucion(resolucion, consulta, self._contacto))
             return self._salida(pendiente, sal.texto, sal.opciones, redactar, sal.eventos)
         if foco is not None:
             return self._fijar(foco, datos, id_proceso, registro_incierto)

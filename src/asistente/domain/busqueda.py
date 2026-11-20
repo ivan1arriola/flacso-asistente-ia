@@ -34,7 +34,11 @@ _PALABRAS_VACIAS = _palabras(
 
 def palabras_clave(texto: str) -> set[str]:
     """Palabras significativas, sin tildes ni plural simple."""
-    return _palabras(texto) - _PALABRAS_VACIAS
+    palabras = _palabras(texto) - _PALABRAS_VACIAS
+    variantes = {"presenciale", "presencialidad", "presencialidade"}
+    if palabras & variantes:
+        return (palabras - variantes) | {"presencial"}
+    return palabras
 
 
 def puntaje_clave(consulta: str, texto: str) -> float:
@@ -81,6 +85,17 @@ _CONECTORES_SIGLA = frozenset(
 def _tokens(texto: str) -> list[str]:
     """Tokens alfanuméricos en minúscula y sin tildes, sin recortar la «s» final."""
     return re.findall(r"[a-z0-9]+", _sin_tildes(texto))
+
+
+def palabras_aproximadas(texto: str) -> set[str]:
+    """Compara variantes de diploma y plurales en -es en el respaldo del catálogo."""
+    # shortcut: plural regular en -es tras d/l/n/r/z, ampliar si aparecen otros casos reales.
+    tokens = [re.sub(r"([dlnrz])es$", r"\1", p) if len(p) > 5 else p for p in _tokens(texto)]
+    palabras = palabras_clave(" ".join(tokens))
+    variantes = {"diplomado", "diplomatura"}
+    if palabras & variantes:
+        return (palabras - variantes) | {"diploma"}
+    return palabras
 
 
 def siglas_derivadas(nombre: str) -> set[str]:

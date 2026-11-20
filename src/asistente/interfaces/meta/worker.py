@@ -149,7 +149,7 @@ class ConsumidorMeta:
         if not programa or self.resolver_programa is None:
             return None
         try:
-            resolucion = await self.resolver_programa.ejecutar(programa, a_tipo(tipo))
+            resolucion = await self.resolver_programa.ejecutar(programa, a_tipo(tipo), aproximar=False)
         except FuenteNoDisponible:
             return None
         if resolucion.estado == 'unico':

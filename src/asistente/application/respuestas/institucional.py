@@ -6,6 +6,7 @@ from asistente.application.respuesta import Opcion
 from asistente.application.respuestas import vistas
 from asistente.application.respuestas.base import Contexto, Plantilla, Salida
 from asistente.application.respuestas.parametros import AYUDA_PROGRAMA, AYUDA_TIPO, Tipo, a_tipo
+from asistente.application.respuestas.programas import Aspecto, PlantillaFichaPrograma
 from asistente.application.use_cases.contacto import ObtenerContacto
 from asistente.application.use_cases.eventos import ListarEventos
 from asistente.application.use_cases.institucional import (
@@ -13,7 +14,7 @@ from asistente.application.use_cases.institucional import (
     ListarConvenios,
 )
 from asistente.application.use_cases.programas import ResolverPrograma
-from asistente.domain.busqueda import puntaje
+from asistente.domain.busqueda import palabras_clave, puntaje
 from asistente.domain.conversacion import DerivacionOfrecida
 
 
@@ -49,23 +50,38 @@ class PlantillaPreguntasFrecuentes(Plantilla):
     name = "preguntas_frecuentes"
     description = (
         "Duda general de la institución (trámites, becas, certificados, plataforma, "
-        "funcionamiento) que no es sobre un programa puntual."
+        "funcionamiento). Si la duda es sobre un programa mencionado o en foco, usar ficha_programa. "
+        "Para saber si puede cursar por su formación previa, usar ficha_programa con aspecto requisitos."
     )
+
+    _ASPECTOS: dict[Aspecto, set[str]] = {
+        "modalidad": {"modalidad", "presencial", "virtual", "virtualidad", "hibrido", "semipresencial"},
+        "requisitos": {"requisito", "ingreso", "titulo", "formacion"},
+        "duracion": {"duracion", "dura", "hora", "credito"},
+        "fechas": {"fecha", "inicio", "inicia", "empieza", "comienza", "calendario"},
+        "inscripcion": {"inscripcion", "preinscripcion", "inscribirme", "inscribo"},
+        "reconocimiento": {"reconocimiento", "reconocido", "acreditacion", "mec"},
+    }
 
     class Params(BaseModel):
         consulta: str = Field(description="La duda, en pocas palabras, tal como la escribió.")
 
-    def __init__(self, buscar: BuscarPreguntasFrecuentes, correo_general: str) -> None:
+    def __init__(
+        self, buscar: BuscarPreguntasFrecuentes, ficha: PlantillaFichaPrograma, correo_general: str
+    ) -> None:
         self._buscar = buscar
+        self._ficha = ficha
         self._correo = correo_general
 
     async def ejecutar(self, params: Params, ctx: Contexto) -> Salida:
         encontradas = await self._buscar.ejecutar(params.consulta)
         if not encontradas:
-            return Salida(
-                "No encontramos una respuesta a esa consulta en las preguntas frecuentes. "
-                f"Si lo desea, {vistas.escribir_a(self._correo)}."
-            )
+            foco = ctx.estado.foco
+            if foco is None:
+                return vistas.sin_pregunta_frecuente(self._correo)
+            claves = palabras_clave(params.consulta)
+            aspecto = next((a for a, palabras in self._ASPECTOS.items() if claves & palabras), "general")
+            return await self._ficha.por_id(foco.categoria, foco.id, aspecto)
         mejor, otras = encontradas[0], encontradas[1:]
         opciones = tuple(
             Opcion(p.pregunta, p.pregunta, detalle="Pregunta frecuente") for p in otras
@@ -132,6 +148,7 @@ class PlantillaContacto(Plantilla):
     class Params(BaseModel):
         programa: str = Field(default="", description=AYUDA_PROGRAMA)
         tipo: Tipo = Field(default="cualquiera", description=AYUDA_TIPO)
+        institucional: bool = Field(default=False, description="Verdadero si pide el correo general de Inscripciones.")
 
     def __init__(self, resolver: ResolverPrograma, contacto: ObtenerContacto) -> None:
         self._resolver = resolver
@@ -139,12 +156,12 @@ class PlantillaContacto(Plantilla):
 
     async def ejecutar(self, params: Params, ctx: Contexto) -> Salida:
         categoria, id, nombre = None, None, ""
-        if params.programa.strip():
+        if not params.institucional and params.programa.strip():
             res = await self._resolver.ejecutar(params.programa, a_tipo(params.tipo))
             if res.estado == "unico":
                 elegido = res.programas[0]
                 categoria, id, nombre = elegido.categoria, elegido.id, elegido.nombre
-        elif ctx.estado.foco is not None:
+        elif not params.institucional and ctx.estado.foco is not None:
             f = ctx.estado.foco
             categoria, id, nombre = f.categoria, f.id, f.nombre
 

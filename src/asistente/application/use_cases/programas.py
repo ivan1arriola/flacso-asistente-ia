@@ -8,11 +8,13 @@ from asistente.domain.busqueda import (
     cantidad_palabras,
     coincide_alias,
     contiene_titulo,
-    puntaje,
+    palabras_aproximadas,
+    puntaje_clave,
     siglas_derivadas,
 )
 from asistente.domain.ports import ProgramasRepository
 from asistente.domain.programas import (
+    TIPOS,
     Categoria,
     Cohorte,
     Convocatoria,
@@ -23,6 +25,13 @@ from asistente.domain.programas import (
     Seminario,
 )
 from asistente.domain.reglas import EstadoInscripcion
+
+
+@dataclass(frozen=True)
+class Coincidencias:
+    programas: tuple[ResumenPrograma, ...] = ()
+    aproximadas: bool = False
+    parciales: tuple[ResumenPrograma, ...] = ()
 
 
 class BuscarProgramas:
@@ -47,11 +56,31 @@ class BuscarProgramas:
         categoria: Categoria | None = None,
         tipo: str | None = None,
     ) -> list[ResumenPrograma]:
+        return list((await self.coincidencias(consulta, categoria, tipo)).programas)
+
+    async def coincidencias(
+        self,
+        consulta: str,
+        categoria: Categoria | None = None,
+        tipo: str | None = None,
+        *,
+        aproximar: bool = True,
+    ) -> Coincidencias:
         todos = await self._programas.listar()
         if categoria is not None:
             todos = [p for p in todos if p.categoria is categoria]
+        del_tipo = todos if tipo is None else [p for p in todos if p.tipo == tipo]
+        estrictos = self._buscar_en(consulta, del_tipo)
+        if estrictos or not consulta.strip() or not aproximar:
+            return Coincidencias(tuple(estrictos))
         if tipo is not None:
-            todos = [p for p in todos if p.tipo == tipo]
+            sin_tipo = self._buscar_en(consulta, todos)
+            if sin_tipo:
+                return Coincidencias(tuple(sin_tipo[:3]), aproximadas=True)
+        return self._aproximar(consulta, todos)
+
+    @staticmethod
+    def _buscar_en(consulta: str, todos: list[ResumenPrograma]) -> list[ResumenPrograma]:
         if not consulta.strip():
             return todos
         # 1. Si trae un título completo, es ese programa (no los que lo mencionan de pasada).
@@ -75,8 +104,8 @@ class BuscarProgramas:
         ]
         if por_alias:
             return por_alias
-        # 4. Deben estar todas las palabras: «maestría género» no devuelve «diploma».
-        por_palabras = [p for p in todos if puntaje(consulta, f"{p.nombre} {p.tipo}") == 1.0]
+        # 4. Deben estar todas las palabras clave, incluido el tipo si se escribió.
+        por_palabras = [p for p in todos if puntaje_clave(consulta, f"{p.nombre} {p.tipo}") == 1.0]
         if por_palabras:
             return por_palabras
         # 5. Siglas derivadas con reglas explícitas (si coincide más de una propuesta, devuelve todas).
@@ -88,6 +117,25 @@ class BuscarProgramas:
                 for sigla in siglas_derivadas(p.nombre)
             )
         ]
+
+    @staticmethod
+    def _aproximar(consulta: str, todos: list[ResumenPrograma]) -> Coincidencias:
+        buscadas = palabras_aproximadas(consulta)
+        ranking = []
+        for programa in todos:
+            comunes = buscadas & palabras_aproximadas(f"{programa.nombre} {programa.tipo}")
+            tema = comunes - TIPOS.keys()
+            if tema:
+                fuerza = (len(tema), len(comunes))
+                suficiente = len(comunes) >= 2 or any(p.isalpha() and len(p) >= 6 for p in tema)
+                ranking.append((fuerza, suficiente, programa))
+        ranking.sort(key=lambda fila: fila[0], reverse=True)
+        fuertes = [(fuerza, p) for fuerza, suficiente, p in ranking if suficiente]
+        if fuertes:
+            mejor = fuertes[0][0]
+            empatados = tuple(p for fuerza, p in fuertes if fuerza == mejor)
+            return Coincidencias(empatados[:3], aproximadas=True)
+        return Coincidencias(parciales=tuple(p for _, _, p in ranking[:3]))
 
 
 class BuscarConvocatorias:
@@ -167,26 +215,28 @@ class Resolucion:
     estado: Literal["unico", "varios", "varios_tipos", "ninguno"]
     programas: tuple[ResumenPrograma, ...] = ()
     cantidad_por_tipo: dict[str, int] = field(default_factory=dict)
+    aproximadas: bool = False
+    parciales: tuple[ResumenPrograma, ...] = ()
 
 
 class ResolverPrograma:
-    """Traduce lo que escribió la persona a un programa del catálogo, sin elegir por aproximación.
-
-    Si no dijo el tipo y hay propuestas de más de uno, no decide: lo devuelve para preguntar.
-    """
+    """Identifica un programa del catálogo o devuelve las opciones para aclarar la consulta."""
 
     def __init__(self, buscar: BuscarProgramas) -> None:
         self._buscar = buscar
 
-    async def ejecutar(self, consulta: str, tipo: str | None = None) -> Resolucion:
-        encontrados = await self._buscar.ejecutar(consulta, None, tipo)
+    async def ejecutar(
+        self, consulta: str, tipo: str | None = None, *, aproximar: bool = True
+    ) -> Resolucion:
+        resultado = await self._buscar.coincidencias(consulta, tipo=tipo, aproximar=aproximar)
+        encontrados = resultado.programas
         conteo: dict[str, int] = {}
         for p in encontrados:
             conteo[p.tipo] = conteo.get(p.tipo, 0) + 1
-        if tipo is None and len(conteo) > 1:
-            return Resolucion("varios_tipos", tuple(encontrados), conteo)
+        if tipo is None and len(conteo) > 1 and not resultado.aproximadas:
+            return Resolucion("varios_tipos", encontrados, conteo)
         if not encontrados:
-            return Resolucion("ninguno")
+            return Resolucion("ninguno", parciales=resultado.parciales)
         if len(encontrados) == 1:
-            return Resolucion("unico", tuple(encontrados), conteo)
-        return Resolucion("varios", tuple(encontrados), conteo)
+            return Resolucion("unico", encontrados, conteo)
+        return Resolucion("varios", encontrados, conteo, aproximadas=resultado.aproximadas)

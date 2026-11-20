@@ -76,3 +76,12 @@ async def test_la_pregunta_con_la_mitad_de_las_palabras_clave_si_se_acepta():
     assert await buscar.ejecutar("hay becas?") == [becas]
     assert await buscar.ejecutar("planes de pago con becas") == [becas]
 
+
+async def test_presencialidad_encuentra_la_pregunta_con_presencial_y_presenciales():
+    preguntas = [
+        PreguntaFrecuente(1, "¿La modalidad es presencial?", "Depende del programa."),
+        PreguntaFrecuente(2, "¿Hay clases presenciales?", "Depende del programa."),
+    ]
+    buscar = BuscarPreguntasFrecuentes(InstitucionalFalso(preguntas))
+    assert await buscar.ejecutar("consulta sobre la presencialidad") == preguntas
+
