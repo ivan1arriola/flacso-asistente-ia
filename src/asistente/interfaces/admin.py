@@ -3,7 +3,6 @@
 import asyncio
 import hashlib
 import hmac
-import json
 import logging
 import re
 import secrets
@@ -17,17 +16,16 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 
 from pydantic import SecretStr
 
-from asistente.application.comentarios import RESPUESTAS_PERMITIDAS, validar_disparador
+from asistente.application.comentarios import validar_disparador
 from asistente.config import EDITABLES, Settings, valor_visible
 from asistente.domain.comentarios import Disparador, resolver
 from asistente.infrastructure.meta.admin_usuarios import MIN_CLAVE, AdminUsuarioStore, hash_clave, verificar_clave
 from asistente.infrastructure.meta.comentarios import ComentarioStore, DisparadorStore
 from asistente.infrastructure.meta.store import MetaEventStore
+from asistente.interfaces import admin_vistas
 from asistente.interfaces.admin_vistas import CampoConfig, vista_configuracion
 from asistente.infrastructure.wordpress.api import WordPressApi
 from asistente.infrastructure.wordpress.programas import WordPressProgramasRepository
-from asistente.domain.ports import FuenteNoDisponible
-from asistente.interfaces.admin_vistas import CampoConfig
 
 log = logging.getLogger(__name__)
 COOKIE = "admin_sesion"
@@ -35,7 +33,6 @@ DURACION = 8 * 3600
 RUTA = "/admin"
 _PARAMETRO = {"ficha_programa": "programa", "contacto": "programa", "buscar_programas": "consulta", "eventos": "consulta", "preguntas_frecuentes": "consulta", "convenios": "institucion"}
 _CON_TIPO = {"ficha_programa", "buscar_programas", "proximas_convocatorias", "contacto"}
-_TIPOS = ("cualquiera", "maestria", "diploma", "diplomado", "especializacion", "seminario")
 _fallos: dict[str, tuple[int, float]] = {}
 
 
@@ -67,16 +64,8 @@ def _hash(token: str, payload: str) -> str:
 
 
 def _pagina(titulo: str, contenido: str) -> HTMLResponse:
-    # Respaldo transitorio hasta que admin_vistas.py esté disponible.
+    # Página mínima para mensajes de bloqueo, sin pasar por las vistas.
     return HTMLResponse(f"<!doctype html><html lang='es'><meta charset='utf-8'><title>{escape(titulo)}</title><body><h1>{escape(titulo)}</h1>{contenido}</body></html>", headers={"Cache-Control": "no-store"})
-
-
-def _vista(nombre: str, *args, **kwargs) -> str | None:
-    try:
-        from asistente.interfaces import admin_vistas
-        return getattr(admin_vistas, nombre)(*args, **kwargs)
-    except (ImportError, AttributeError):
-        return None
 
 
 def crear_router(settings: Settings) -> APIRouter:
@@ -157,25 +146,16 @@ def crear_router(settings: Settings) -> APIRouter:
 
     @router.get("/admin/static/admin.css")
     async def css():
-        try:
-            from asistente.interfaces.admin_vistas import css as emitir
-            return Response(emitir(), media_type="text/css", headers={"Cache-Control": "public, max-age=60"})
-        except ImportError:
-            return Response("", media_type="text/css", headers={"Cache-Control": "public, max-age=60"})
+        return Response(admin_vistas.css(), media_type="text/css", headers={"Cache-Control": "public, max-age=60"})
 
     @router.get("/admin/static/admin.js")
     async def js():
-        try:
-            from asistente.interfaces.admin_vistas import js as emitir
-            return Response(emitir(), media_type="application/javascript", headers={"Cache-Control": "public, max-age=60"})
-        except ImportError:
-            return Response("", media_type="application/javascript", headers={"Cache-Control": "public, max-age=60"})
+        return Response(admin_vistas.js(), media_type="application/javascript", headers={"Cache-Control": "public, max-age=60"})
 
     @router.get("/admin/entrar", response_class=HTMLResponse)
     async def entrar(request: Request):
         persistente(request)
-        vista = _vista("vista_login")
-        return HTMLResponse(vista) if vista else _pagina("Entrar", "<form method='post'><label>Usuario<input name='usuario' required autocomplete='username'></label><label>Clave<input name='clave' type='password' required autocomplete='current-password'></label><button>Entrar</button></form>")
+        return HTMLResponse(admin_vistas.vista_login())
 
     @router.post("/admin/entrar")
     async def entrar_post(request: Request):
@@ -184,12 +164,14 @@ def crear_router(settings: Settings) -> APIRouter:
         nombre, clave = datos.get("usuario", "").strip(), datos.get("clave", "")
         ip = request.client.host if request.client else "desconocida"
         ahora = time.monotonic()
+        for llave in [k for k, (_, hasta) in _fallos.items() if hasta < ahora]:
+            del _fallos[llave]
         for llave in ("u:" + nombre.casefold(), "i:" + ip):
             n, hasta = _fallos.get(llave, (0, 0))
             if ahora < hasta:
                 return _pagina("Entrar", "<p>Demasiados intentos. Esperá un momento.</p>")
         cuenta = await usuarios.obtener(nombre)
-        valido = bool(cuenta and cuenta["activo"] and verificar_clave(clave, cuenta["hash_clave"]))
+        valido = bool(cuenta and cuenta["activo"] and await asyncio.to_thread(verificar_clave, clave, cuenta["hash_clave"]))
         bootstrap = bool(valido and nombre == "admin" and token and hmac.compare_digest(clave.encode(), token.encode()))
         if not valido and not cuenta and nombre == "admin" and token and await usuarios.cantidad() == 0 and hmac.compare_digest(clave.encode(), token.encode()):
             await usuarios.crear("admin", token, "admin")
@@ -202,8 +184,7 @@ def crear_router(settings: Settings) -> APIRouter:
                 espera = min(300, 2 ** min(n, 8))
                 _fallos[llave] = (n, ahora + espera)
             await asyncio.sleep(0.15)
-            html = _vista("vista_login", "Usuario o clave incorrectos.")
-            return _pagina("Entrar", "<p>Usuario o clave incorrectos.</p>") if html is None else HTMLResponse(html)
+            return HTMLResponse(admin_vistas.vista_login("Usuario o clave incorrectos."))
         _fallos.pop("u:" + nombre.casefold(), None); _fallos.pop("i:" + ip, None)
         if not bootstrap:
             await usuarios.registrar_ingreso(nombre)
@@ -217,16 +198,15 @@ def crear_router(settings: Settings) -> APIRouter:
     @router.get("/admin/clave")
     async def clave_get(request: Request):
         s = await exigir(request)
-        html = _vista("vista_cambiar_clave", type("SesionVista", (), s)())
-        return HTMLResponse(html) if html else _pagina("Cambiar clave", f"<form method='post'><input type='hidden' name='csrf' value='{escape(s['csrf'])}'><label>Clave actual<input type='password' name='actual' required></label><label>Nueva clave<input type='password' name='nueva' minlength='11' required></label><label>Repetir<input type='password' name='repetir' required></label><button>Guardar</button></form>")
+        return HTMLResponse(admin_vistas.vista_cambiar_clave(type("SesionVista", (), s)()))
 
     @router.post("/admin/clave")
     async def clave_post(request: Request):
         s, d = await formulario(request); usuarios, _ = persistente(request)
         cuenta = await usuarios.obtener(s['usuario'])
-        if not verificar_clave(d.get('actual',''), cuenta['hash_clave']) or len(d.get('nueva','')) < MIN_CLAVE or d.get('nueva') != d.get('repetir') or (token and hmac.compare_digest(d.get('nueva','').encode(), token.encode())):
-            html = _vista("vista_cambiar_clave", type("SesionVista", (), s)(), f"La clave debe tener al menos {MIN_CLAVE} caracteres y coincidir.")
-            return HTMLResponse(html or "Clave inválida.", status_code=400)
+        if not await asyncio.to_thread(verificar_clave, d.get('actual',''), cuenta['hash_clave']) or len(d.get('nueva','')) < MIN_CLAVE or d.get('nueva') != d.get('repetir') or (token and hmac.compare_digest(d.get('nueva','').encode(), token.encode())):
+            html = admin_vistas.vista_cambiar_clave(type("SesionVista", (), s)(), f"La clave debe tener al menos {MIN_CLAVE} caracteres y coincidir.")
+            return HTMLResponse(html, status_code=400)
         await usuarios.cambiar_clave(s['usuario'], d['nueva'])
         return cookie(s['usuario'], s['rol'])
 
@@ -286,13 +266,9 @@ def crear_router(settings: Settings) -> APIRouter:
         if probar:
             d = resolver(probar, publicacion, filas)
             result = d.accion + (f" → {d.disparador.id}" if d.disparador else "")
-        vista = _vista("vista_palabras", type("SesionVista", (), s)(), filas, probar, publicacion, result, aviso, error,
+        vista = admin_vistas.vista_palabras(type("SesionVista", (), s)(), filas, probar, publicacion, result, aviso, error,
                        nombres_publicaciones=nombres)
-        if vista is not None: return HTMLResponse(vista)
-        csrf = escape(s['csrf'])
-        tabla = "".join(f"<tr><td>{escape(d.id)}</td><td>{escape(', '.join(d.palabras))}</td><td>{escape(d.respuesta)}</td><td>{escape(d.publicacion)}</td><td>{'Sí' if d.activo else 'No'}</td></tr>" for d in filas)
-        resp = "".join(f"<option>{escape(x)}</option>" for x in RESPUESTAS_PERMITIDAS); tipos = "".join(f"<option>{x}</option>" for x in _TIPOS)
-        return _pagina("Palabras clave", f"<p>{escape(aviso)} {escape(error)}</p><table>{tabla}</table><form method='post' action='/admin/palabras/guardar'><input name='csrf' type='hidden' value='{csrf}'><label>Identificador<input name='id' required></label><label>Palabras<input name='palabras'></label><label>Respuesta<select name='respuesta'>{resp}</select></label><label>Programa o tema<input name='objetivo'></label><label>Tipo<select name='tipo'>{tipos}</select></label><label>Publicación<input name='publicacion'></label><button>Guardar</button></form>")
+        return HTMLResponse(vista)
 
     @router.post("/admin/palabras/guardar")
     async def guardar(request: Request):
@@ -339,8 +315,7 @@ def crear_router(settings: Settings) -> APIRouter:
         s=await exigir(request); meta_store, comentario_store=bandejas(request)
         mensajes=await meta_store.recuentos(); rm=await meta_store.revisiones()
         comentarios=await comentario_store.recuentos() if comentario_store else {}; rc=await comentario_store.revisiones() if comentario_store else []
-        vista=_vista('vista_estado',type('SesionVista',(),s)(),comentarios,mensajes,rc,rm,ia=estado_ia(request))
-        return HTMLResponse(vista) if vista else _pagina('Estado',escape(json.dumps({'comentarios':comentarios,'mensajes':mensajes,'revisiones_comentarios':rc,'revisiones_mensajes':rm},ensure_ascii=False)))
+        return HTMLResponse(admin_vistas.vista_estado(type('SesionVista',(),s)(),comentarios,mensajes,rc,rm,ia=estado_ia(request)))
 
     @router.post("/admin/estado/cerrar")
     async def cerrar(request: Request):
@@ -460,10 +435,10 @@ def crear_router(settings: Settings) -> APIRouter:
     async def moderacion(request: Request, aviso: str = "", error: str = ""):
         s = await exigir(request)
         avisos, _ = almacenes_moderacion(request)
-        vista = _vista("vista_moderacion", type("SesionVista", (), s)(), await avisos.listar(),
+        vista = admin_vistas.vista_moderacion(type("SesionVista", (), s)(), await avisos.listar(),
                        vigente(request).meta_moderacion_enabled, aviso, error,
                        estadisticas=await avisos.estadisticas())
-        return HTMLResponse(vista or "Moderación no disponible.")
+        return HTMLResponse(vista)
 
     @router.post("/admin/moderacion/accion")
     async def moderacion_accion(request: Request):
@@ -550,8 +525,7 @@ def crear_router(settings: Settings) -> APIRouter:
         s = await exigir(request)
         app_prueba, motivo = await aplicacion_de_prueba(request)
         conversacion = secrets.token_hex(6)
-        return HTMLResponse(_vista("vista_chat", type("SesionVista", (), s)(), conversacion, app_prueba is not None, motivo)
-                            or "Chat no disponible.")
+        return HTMLResponse(admin_vistas.vista_chat(type("SesionVista", (), s)(), conversacion, app_prueba is not None, motivo))
 
     @router.post("/admin/api/chat")
     async def chat_post(request: Request):
@@ -585,8 +559,7 @@ def crear_router(settings: Settings) -> APIRouter:
     async def usuarios_get(request: Request):
         s=await exigir(request,'admin'); users,_=persistente(request); filas=[]
         for u in await users.listar(): filas.append({'usuario':u['usuario'],'rol':u['rol'],'activo':u['activo'],'ultimo_ingreso':str(u['ultimo_ingreso'] or '')})
-        vista=_vista('vista_usuarios',type('SesionVista',(),s)(),filas)
-        return HTMLResponse(vista) if vista else _pagina('Usuarios',escape(json.dumps(filas,ensure_ascii=False)))
+        return HTMLResponse(admin_vistas.vista_usuarios(type('SesionVista',(),s)(),filas))
 
     @router.post("/admin/usuarios/crear")
     async def usuarios_crear(request: Request):
@@ -623,8 +596,6 @@ def crear_router(settings: Settings) -> APIRouter:
             needle=q.casefold().strip()
             return JSONResponse([{'nombre':p.nombre,'tipo':p.tipo} for p in programas if needle in p.nombre.casefold()][:8])
         except Exception:
-            return JSONResponse([])
-        except FuenteNoDisponible:
             return JSONResponse([])
 
     return router

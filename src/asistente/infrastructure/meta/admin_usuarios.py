@@ -1,5 +1,6 @@
 """Persistencia de cuentas locales para el panel de administración."""
 
+import asyncio
 import hashlib
 import hmac
 import secrets
@@ -65,16 +66,18 @@ class AdminUsuarioStore:
 
     async def crear(self, usuario: str, clave: str, rol: str) -> bool:
         await self.inicializar()
+        calculado = await asyncio.to_thread(hash_clave, clave)
         async with self._engine.begin() as conn:
             if await conn.scalar(select(usuarios.c.usuario).where(usuarios.c.usuario == usuario)):
                 return False
-            await conn.execute(usuarios.insert().values(usuario=usuario, hash_clave=hash_clave(clave), rol=rol, activo=True))
+            await conn.execute(usuarios.insert().values(usuario=usuario, hash_clave=calculado, rol=rol, activo=True))
             return True
 
     async def cambiar_clave(self, usuario: str, clave: str) -> bool:
         await self.inicializar()
+        calculado = await asyncio.to_thread(hash_clave, clave)
         async with self._engine.begin() as conn:
-            r = await conn.execute(update(usuarios).where(usuarios.c.usuario == usuario).values(hash_clave=hash_clave(clave), activo=True))
+            r = await conn.execute(update(usuarios).where(usuarios.c.usuario == usuario).values(hash_clave=calculado, activo=True))
             return r.rowcount == 1
 
     async def desactivar(self, usuario: str) -> bool:

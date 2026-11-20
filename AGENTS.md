@@ -192,6 +192,7 @@ por defecto).
 - **Plan gratuito:** topes bajos por modelo y por día. Con una llamada por mensaje alcanza para
   probar, pero producción necesita plan pago.
 - Si el proveedor falla, `Agent` registra el error y responde `FALLBACK_REPLY`.
+- **Panel `/admin` y avisos:** El panel web local permite gestionar disparadores de palabras clave para comentarios y publicaciones de Instagram, moderar intervenciones, ajustar la configuración en caliente (credenciales, modelos y parámetros sin reiniciar), administrar cuentas y probar respuestas en un chat integrado. Además, cuenta con avisos por Telegram para alertas operativas y decisiones de moderación asistida.
 
 ## Pendientes, en orden sugerido
 

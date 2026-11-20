@@ -121,8 +121,7 @@ def create_app(
             recuentos = await activo.store.recuentos()
         except Exception:
             raise HTTPException(503, 'Persistencia no disponible.') from None
-        tarea = activo.consumidor._tarea
-        if tarea is None or tarea.done():
+        if not activo.consumidor.activo():
             raise HTTPException(503, 'Consumidor no disponible.')
         return {'status': 'ready', 'events': recuentos, 'requires_review': recuentos.get('review', 0) > 0,
                 'ia': _estado_ia(activo)['status']}

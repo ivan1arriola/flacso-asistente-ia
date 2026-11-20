@@ -58,6 +58,10 @@ los otros sitios.
 Entrar con `ssh servidor-flacso` y ejecutar desde `/srv/apps/flacso-asistente-ia`:
 
 ```sh
+# Despliegue de una nueva versión (actualiza RELEASE_ID, el enlace current y verifica salud)
+sh deploy/deploy.sh <RELEASE_ID>
+
+# Monitoreo y control del servicio
 docker compose --env-file .env -f deploy/compose.production.yml ps
 docker compose --env-file .env -f deploy/compose.production.yml restart api
 docker compose --env-file .env -f deploy/compose.production.yml logs --tail=100 api

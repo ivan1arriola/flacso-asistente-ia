@@ -208,7 +208,7 @@ def _runtime(salud):
         pass
 
     store = MetaEventStore("sqlite+aiosqlite:///:memory:")
-    consumidor = SimpleNamespace(_tarea=SimpleNamespace(done=lambda: False), iniciar=lambda: None, close=noop)
+    consumidor = SimpleNamespace(activo=lambda: True, iniciar=lambda: None, close=noop)
     app_chat = SimpleNamespace(start=noop, close=noop, salud=salud)
     return MetaRuntime(app_chat, store, {}, {}, consumidor)
 

@@ -44,6 +44,9 @@ class ConsumidorMeta:
         if self._tarea is None:
             self._tarea = asyncio.create_task(self._bucle())
 
+    def activo(self) -> bool:
+        return self._tarea is not None and not self._tarea.done()
+
     def _vigente(self, evento) -> bool:
         diferencia = self.ahora() - evento.occurred_at
         return -timedelta(minutes=5) <= diferencia < timedelta(hours=24)
