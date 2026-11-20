@@ -20,7 +20,7 @@ def _app(decisiones):
     async def noop():
         pass
 
-    runtime = SimpleNamespace(decisiones=decisiones, start=noop, close=noop, cuentas={})
+    runtime = SimpleNamespace(despachador=decisiones, start=noop, close=noop, cuentas={})
     return create_app(Settings(_env_file=None), runtime)
 
 
@@ -64,7 +64,7 @@ async def test_sin_moderacion_el_webhook_no_existe():
     async def noop():
         pass
 
-    for runtime in (None, SimpleNamespace(decisiones=None, start=noop, close=noop, cuentas={})):
+    for runtime in (None, SimpleNamespace(despachador=None, start=noop, close=noop, cuentas={})):
         app = create_app(Settings(_env_file=None), runtime)
         assert (await _post(app, b"{}", "cualquiera")).status_code == 404
 
@@ -78,7 +78,7 @@ async def test_al_arrancar_se_registra_el_webhook_en_telegram():
     almacen = SimpleNamespace(inicializar=noop, recuperar_interrumpidos=noop)
     aplicacion = SimpleNamespace(start=noop)
     consumidor = SimpleNamespace(iniciar=lambda: None)
-    runtime = MetaRuntime(aplicacion, almacen, {}, {}, consumidor, decisiones=decisiones,
+    runtime = MetaRuntime(aplicacion, almacen, {}, {}, consumidor, despachador=decisiones,
                           webhook_telegram="https://ia.ejemplo.uy/telegram/webhook")
     await runtime.start()
     assert telegram.webhooks == ["https://ia.ejemplo.uy/telegram/webhook"]
@@ -126,7 +126,7 @@ async def test_arrancar_guarda_si_el_webhook_de_telegram_quedo_registrado_y_por_
 
     decisiones = DecisionesModeracion(None, None, None, TelegramFalso(webhook=respuesta))
     runtime = MetaRuntime(SimpleNamespace(start=noop), SimpleNamespace(inicializar=noop, recuperar_interrumpidos=noop),
-                          {}, {}, SimpleNamespace(iniciar=lambda: None), decisiones=decisiones,
+                          {}, {}, SimpleNamespace(iniciar=lambda: None), despachador=decisiones,
                           webhook_telegram="https://ia.ejemplo.uy/telegram/webhook")
     assert runtime.webhook_telegram_ok is None  # todavía no se intentó
     await runtime.start()

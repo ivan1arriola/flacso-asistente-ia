@@ -134,7 +134,7 @@ async def test_responder_la_pulsacion_y_registrar_el_webhook_con_el_secreto():
     assert pedidos[0] == ("answerCallbackQuery", {"callback_query_id": "cb1", "text": "Listo"})
     metodo, cuerpo = pedidos[1]
     assert metodo == "setWebhook" and cuerpo["url"] == "https://ia.ejemplo.uy/telegram/webhook"
-    assert cuerpo["allowed_updates"] == ["callback_query"] and cuerpo["secret_token"] == secreto_de_webhook(TOKEN)
+    assert cuerpo["allowed_updates"] == ["callback_query", "message"] and cuerpo["secret_token"] == secreto_de_webhook(TOKEN)
 
 
 def test_el_secreto_del_webhook_depende_del_token_y_no_lo_revela():

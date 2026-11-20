@@ -19,6 +19,7 @@ from asistente.application.respuestas.institucional import (
     PlantillaContacto,
     PlantillaConvenios,
     PlantillaEventos,
+    PlantillaVinculosPublicacion,
     PlantillaPreguntasFrecuentes,
 )
 from asistente.application.respuestas.programas import (
@@ -157,15 +158,20 @@ def ensamblar_catalogo(
     ficha = PlantillaFichaPrograma(resolver, obtener, correo)
     flujo = ProcesoInformacionFlow(llm, RegistrarConsultaInformacion(registro), resolver, obtener, correo)
 
+    elegir = PlantillaElegirPrograma(resolver)
+    listar_eventos = ListarEventos(eventos, ahora)
+    plantilla_eventos = PlantillaEventos(listar_eventos)
+
     catalogo = Catalogo(
         [
             PlantillaSaludo(),
             PlantillaBuscarProgramas(buscar, correo),
             PlantillaProximasConvocatorias(BuscarConvocatorias(programas, hoy)),
             ficha,
-            PlantillaElegirPrograma(resolver),
+            elegir,
             PlantillaPedirInformacion(flujo),
-            PlantillaEventos(ListarEventos(eventos, ahora)),
+            plantilla_eventos,
+            PlantillaVinculosPublicacion(elegir, plantilla_eventos, listar_eventos),
             PlantillaPreguntasFrecuentes(BuscarPreguntasFrecuentes(institucional), ficha, correo),
             PlantillaConvenios(ListarConvenios(institucional), correo),
             PlantillaContacto(resolver, ObtenerContacto(programas, correo)),

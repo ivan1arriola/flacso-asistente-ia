@@ -1362,6 +1362,15 @@ def js() -> str:
     });
     nota("Probás el bot real, en modo prueba: no se registran consultas ni se envían correos.");
   }
+
+  document.querySelectorAll("input[data-filtrar]").forEach(function (campo) {
+    campo.addEventListener("input", function () {
+      var aguja = campo.value.toLowerCase();
+      document.querySelectorAll("#" + campo.getAttribute("data-filtrar") + " label").forEach(function (casilla) {
+        casilla.hidden = aguja !== "" && casilla.textContent.toLowerCase().indexOf(aguja) === -1;
+      });
+    });
+  });
 })();
 """
 
@@ -1553,6 +1562,7 @@ def _marco(
         ("chat", "/admin/chat", "Probar chat"),
         ("estado", "/admin/estado", "Estado"),
         ("moderacion", "/admin/moderacion", "Moderación"),
+        ("publicaciones", "/admin/publicaciones", "Publicaciones"),
         ("configuracion", "/admin/configuracion", "Configuración"),
     ]
     if sesion.rol == "admin":
@@ -2072,6 +2082,79 @@ def vista_moderacion(sesion: SesionVista, items: list[dict], activa: bool, aviso
         + _tabla_estadisticas(estadisticas or {})
     )
     return _marco(sesion, "moderacion", "Moderación de comentarios", contenido, aviso=aviso, error=error)
+
+
+_FILTROS_PUBLICACIONES = (("pendientes", "Pendientes", ("pendiente", "avisando", "preguntada")),
+                          ("etiquetadas", "Etiquetadas", ("etiquetada",)),
+                          ("sin_vinculo", "Sin vínculo", ("sin_vinculo",)))
+_ESTADOS_PUBLICACION = {"pendiente": "Sin avisar", "avisando": "Avisando", "preguntada": "Esperando decisión",
+                        "etiquetada": "Etiquetada", "sin_vinculo": "Sin vínculo"}
+
+
+def vista_publicaciones(sesion: SesionVista, filas: list[dict], filtro: str, activa: bool, error_servicio: str = "",
+                        aviso: str = "", error: str = "") -> str:
+    """Publicaciones con sus vínculos, filtradas por estado, y el botón para buscar nuevas ahora."""
+    pestanas = " ".join(
+        f'<a class="btn btn-chico {"btn-primario" if clave == filtro else "btn-secundario"}" '
+        f'href="/admin/publicaciones?filtro={clave}">{rotulo}</a>' for clave, rotulo, _ in _FILTROS_PUBLICACIONES)
+    estados = next(e for c, _, e in _FILTROS_PUBLICACIONES if c == filtro)
+    filas_html = []
+    for f in (f for f in filas if f["estado"] in estados):
+        vinculos = " · ".join(f"{t}: {len(f[t])}" for t in ("programas", "seminarios", "eventos") if f[t]) or "—"
+        filas_html.append(
+            "<tr>"
+            f'<td data-label="Publicación">{_esc(" ".join(str(f["epigrafe"]).split())[:120] or "(sin epígrafe)")}'
+            f'<br><small class="texto-suave"><code>{_esc(f["publicacion_id"])}</code></small></td>'
+            f'<td data-label="Estado">{_ESTADOS_PUBLICACION.get(f["estado"], _esc(f["estado"]))}</td>'
+            f'<td data-label="Vínculos">{_esc(vinculos)}</td>'
+            f'<td data-label="Acciones"><a class="btn btn-secundario btn-chico" '
+            f'href="/admin/publicaciones/{_esc(f["publicacion_id"])}">Editar</a></td></tr>')
+    if not filas_html:
+        filas_html.append('<tr><td colspan="4" data-label="Estado">No hay publicaciones en esta lista.</td></tr>')
+    buscar = (
+        '<form method="post" action="/admin/publicaciones/buscar" class="form-inline">'
+        f'<input type="hidden" name="csrf" value="{_esc(sesion.csrf)}">'
+        '<button type="submit" class="btn-primario">Buscar nuevas ahora</button></form>'
+        if activa else
+        '<p class="texto-suave">La búsqueda y los avisos por Telegram están apagados: se activan en Configuración '
+        "(bloque de Instagram, «Vincular publicaciones»). Igual podés etiquetar a mano.</p>")
+    problema = f'<div class="alerta" role="alert">Último problema: {_esc(error_servicio)}</div>' if error_servicio else ""
+    contenido = (
+        f'<section class="panel"><p>{pestanas}</p>{buscar}{problema}'
+        '<table class="tabla-responsiva"><thead><tr><th>Publicación</th><th>Estado</th><th>Vínculos</th>'
+        f'<th>Acciones</th></tr></thead><tbody>{"".join(filas_html)}</tbody></table></section>')
+    return _marco(sesion, "publicaciones", "Publicaciones", contenido, aviso=aviso, error=error,
+                  subtitulo="Con qué programas, seminarios y eventos se vincula cada publicación.")
+
+
+def _casillas(nombre: str, titulo: str, opciones: list[tuple[int, str]], marcadas: list[int]) -> str:
+    conocidos = {i for i, _ in opciones}
+    todas = opciones + [(i, f"#{i} (ya no figura en el sitio)") for i in marcadas if i not in conocidos]
+    items = "".join(
+        f'<label class="casilla"><input type="checkbox" name="{nombre}" value="{i}"'
+        f'{" checked" if i in marcadas else ""}> {_esc(t)}</label>' for i, t in todas)
+    return (f'<fieldset class="panel"><legend>{titulo}</legend>'
+            f'<input type="search" data-filtrar="lista-{nombre}" placeholder="Buscar…" aria-label="Buscar en {titulo}">'
+            f'<div id="lista-{nombre}">{items or "<p class=\"texto-suave\">No hay opciones.</p>"}</div></fieldset>')
+
+
+def vista_editor_publicacion(sesion: SesionVista, fila: dict, programas: list[tuple[int, str]],
+                             seminarios: list[tuple[int, str]], eventos: list[tuple[int, str]],
+                             aviso: str = "", error: str = "") -> str:
+    """Tres listas de casillas (posgrados, seminarios, eventos) con buscador, para vincular 0..N de cada tipo."""
+    pid = _esc(fila["publicacion_id"])
+    enlace = f'<p><a href="{_esc(fila["enlace"])}" rel="noreferrer noopener">Ver publicación</a></p>' if str(
+        fila["enlace"]).startswith("https://") else ""
+    contenido = (
+        f'<section class="panel"><p>{_esc(" ".join(str(fila["epigrafe"]).split()) or "(sin epígrafe)")}</p>{enlace}</section>'
+        f'<form method="post" action="/admin/publicaciones/{pid}">'
+        f'<input type="hidden" name="csrf" value="{_esc(sesion.csrf)}">'
+        + _casillas("programas", "Posgrados", programas, fila["programas"])
+        + _casillas("seminarios", "Seminarios", seminarios, fila["seminarios"])
+        + _casillas("eventos", "Eventos", eventos, fila["eventos"])
+        + '<button type="submit" class="btn-primario">Guardar</button> '
+        '<a class="btn btn-secundario" href="/admin/publicaciones">Volver</a></form>')
+    return _marco(sesion, "publicaciones", "Vincular publicación", contenido, aviso=aviso, error=error)
 
 
 def vista_chat(sesion: SesionVista, conversacion: str, listo: bool, motivo: str = "") -> str:

@@ -6,7 +6,7 @@ from asistente.application.respuesta import Opcion
 from asistente.application.respuestas import vistas
 from asistente.application.respuestas.base import Contexto, Plantilla, Salida
 from asistente.application.respuestas.parametros import Tipo, a_tipo
-from asistente.application.respuestas.programas import Aspecto, PlantillaFichaPrograma
+from asistente.application.respuestas.programas import Aspecto, PlantillaElegirPrograma, PlantillaFichaPrograma
 from asistente.application.use_cases.contacto import ObtenerContacto
 from asistente.application.use_cases.eventos import ListarEventos
 from asistente.application.use_cases.institucional import (
@@ -15,7 +15,7 @@ from asistente.application.use_cases.institucional import (
 )
 from asistente.application.use_cases.programas import ResolverPrograma
 from asistente.domain.busqueda import palabras_clave, puntaje
-from asistente.domain.conversacion import DerivacionOfrecida
+from asistente.domain.conversacion import BusquedaRealizada, DerivacionOfrecida
 
 
 class PlantillaEventos(Plantilla):
@@ -29,9 +29,13 @@ class PlantillaEventos(Plantilla):
         self._listar = listar
 
     async def ejecutar(self, params: Params, ctx: Contexto) -> Salida:
-        eventos = await self._listar.ejecutar(params.consulta, True)
+        return self.presentar(await self._listar.ejecutar(params.consulta, True), params.consulta)
+
+    @staticmethod
+    def presentar(eventos: list, consulta: str = "") -> Salida:
+        """El texto y los botones de enlace de una lista de eventos (también para los de una publicación)."""
         if not eventos:
-            sobre = f" sobre «{params.consulta.strip()}»" if params.consulta.strip() else ""
+            sobre = f" sobre «{consulta.strip()}»" if consulta.strip() else ""
             return Salida(f"No hay eventos próximos publicados{sobre}.")
         bloques = []
         for e in eventos:
@@ -47,7 +51,7 @@ class PlantillaEventos(Plantilla):
             elif e.url:
                 lineas.append(f"  {e.url}")
             bloques.append("\n".join(lineas))
-        tema = f" sobre «{vistas.recortar(params.consulta, 60)}»" if params.consulta else ""
+        tema = f" sobre «{vistas.recortar(consulta, 60)}»" if consulta else ""
         titulos = ", ".join(e.titulo for e in eventos)
         cierre = (
             "\n\nPara inscribirse, ingrese a la página del evento y use el botón «Inscribirme»."
@@ -56,12 +60,38 @@ class PlantillaEventos(Plantilla):
         return Salida(
             "Próximos eventos:\n\n" + "\n\n".join(bloques) + cierre,
             opciones=tuple(
-                Opcion(e.titulo, url=enlace, corto="Inscribirme" if len(eventos) == 1 else "")
+                Opcion(e.titulo, url=enlace, corto="Inscribirme" if len(eventos) == 1 and enlace != e.url else "")
                 for e in eventos
                 if (enlace := (e.inscripcion_url if e.inscripcion_abierta else "") or e.url)
             ),
             resumen_historial=vistas.resumen_historial(f"eventos mostrados{tema}: {titulos}"),
         )
+
+
+class PlantillaVinculosPublicacion(Plantilla):
+    """La publicación está vinculada a eventos (y quizá a varios programas): se muestran con sus enlaces."""
+
+    name = "vinculos_publicacion"
+    description = "Solo para publicaciones etiquetadas: programas y eventos vinculados."
+    para_ia = False
+
+    class Params(BaseModel):
+        programas: list[str] = Field(default_factory=list, max_length=10)
+        eventos: list[int] = Field(default_factory=list, max_length=10)
+
+    def __init__(self, elegir: PlantillaElegirPrograma, eventos: PlantillaEventos, listar: ListarEventos) -> None:
+        self._elegir, self._eventos, self._listar = elegir, eventos, listar
+
+    async def ejecutar(self, params: Params, ctx: Contexto) -> Salida:
+        vigentes = [e for e in await self._listar.ejecutar("", True, 50) if e.id in params.eventos]
+        salida = self._eventos.presentar(vigentes)
+        opciones = await self._elegir.opciones(params.programas)
+        if not opciones:
+            return salida
+        if not vigentes:
+            return Salida(vistas.TEXTO_ELEGIR_PROGRAMA, opciones, (BusquedaRealizada(len(opciones)),))
+        return Salida(f"{vistas.TEXTO_ELEGIR_PROGRAMA}\n\n{salida.texto}", opciones + salida.opciones,
+                      (BusquedaRealizada(len(opciones)),), resumen_historial=salida.resumen_historial)
 
 
 class PlantillaPreguntasFrecuentes(Plantilla):

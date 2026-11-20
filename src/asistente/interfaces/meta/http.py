@@ -63,7 +63,7 @@ def create_app(
             propio = getattr(app.state, 'admin_disparadores', None)
             if propio is not None:
                 await propio.close()
-            for nombre in ('admin_usuarios', 'admin_eventos', 'admin_comentarios', 'admin_moderacion'):
+            for nombre in ('admin_usuarios', 'admin_eventos', 'admin_comentarios', 'admin_moderacion', 'admin_vinculos'):
                 propio = getattr(app.state, nombre, None)
                 if propio is not None:
                     await propio.close()
@@ -141,9 +141,9 @@ def create_app(
 
     @app.post('/telegram/webhook')
     async def telegram_webhook(request: Request):
-        """Pulsaciones de los botones de moderación. Solo con el secreto que Telegram devuelve en cada llamada."""
+        """Pulsaciones de los botones y comandos de Telegram (moderación y publicaciones). Solo con el secreto que Telegram devuelve en cada llamada."""
         activo = app.state.runtime
-        decisiones = getattr(activo, 'decisiones', None) if activo is not None else None
+        decisiones = getattr(activo, 'despachador', None) if activo is not None else None
         if decisiones is None or not decisiones.secreto:
             raise HTTPException(404)
         recibido = request.headers.get('x-telegram-bot-api-secret-token', '')

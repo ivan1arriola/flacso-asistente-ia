@@ -12,4 +12,4 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -e ".[dev]"
-      - run: pytest -q --cov-fail-under=89
+      - run: pytest -q --cov-fail-under=90

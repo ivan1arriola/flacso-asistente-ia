@@ -35,7 +35,7 @@ CONSERVACION = 'Diploma en Conservación Preventiva de Documentos Históricos'
 
 
 def cargar(nombre):
-    return json.loads((Path(__file__).parent / 'fixtures' / 'meta' / f'{nombre}.json').read_text(encoding='utf-8'))
+    return json.loads((Path(__file__).parents[2] / 'fixtures' / 'meta' / f'{nombre}.json').read_text(encoding='utf-8'))
 
 
 @pytest.fixture

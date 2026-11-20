@@ -41,5 +41,5 @@ where = ["src"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-# El umbral global (--cov-fail-under) lo exigen CI y docker compose; sube a 90 al cerrar los bloques del plan.
+# El umbral global (--cov-fail-under) lo exigen CI y docker compose; CI y docker compose exigen 90; sube al cerrar los bloques del plan.
 addopts = "--cov=asistente --cov-branch --cov-report=term-missing:skip-covered"

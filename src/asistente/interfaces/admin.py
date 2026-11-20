@@ -22,7 +22,8 @@ from asistente.config import EDITABLES, Settings, valor_visible
 from asistente.domain.comentarios import Disparador, resolver
 from asistente.infrastructure.meta.admin_usuarios import MIN_CLAVE, AdminUsuarioStore, hash_clave, verificar_clave
 from asistente.infrastructure.meta.comentarios import ComentarioStore, DisparadorStore
-from asistente.infrastructure.meta.publicaciones import codigo_de_publicacion
+from asistente.domain.programas import Categoria
+from asistente.infrastructure.meta.publicaciones import PublicacionStore, codigo_de_publicacion
 from asistente.infrastructure.meta.store import MetaEventStore
 from asistente.interfaces import admin_vistas
 from asistente.interfaces.admin_vistas import CampoConfig, vista_configuracion
@@ -63,6 +64,14 @@ async def _leer_form(request: Request) -> dict[str, str]:
     if len(cuerpo) > 64 * 1024:
         raise HTTPException(413)
     return {k: v[0] for k, v in parse_qs(cuerpo.decode("utf-8", "replace"), keep_blank_values=True).items()}
+
+
+async def _leer_form_multiple(request: Request) -> dict[str, list[str]]:
+    """Como `_leer_form`, pero conserva todos los valores de un campo (casillas de verificación)."""
+    cuerpo = await request.body()
+    if len(cuerpo) > 64 * 1024:
+        raise HTTPException(413)
+    return parse_qs(cuerpo.decode("utf-8", "replace"), keep_blank_values=True)
 
 
 def _codificar(valor: str) -> str:
@@ -647,6 +656,113 @@ def crear_router(settings: Settings) -> APIRouter:
             raise HTTPException(400)
         await users.cambiar_clave(d.get("usuario", ""), clave, reactivar=True)
         return RedirectResponse("/admin/usuarios", status_code=303)
+
+    # --- Vínculo de publicaciones con programas, seminarios y eventos --------------------------------
+
+    def servicio_publicaciones(request: Request):
+        return getattr(getattr(request.app.state, "runtime", None), "publicaciones", None)
+
+    def almacen_publicaciones(request: Request):
+        servicio = servicio_publicaciones(request)
+        if servicio is not None:
+            return servicio.store
+        estado = request.app.state
+        if getattr(estado, "admin_vinculos", None) is None:
+            estado.admin_vinculos = PublicacionStore(settings.database_url)
+        return estado.admin_vinculos
+
+    async def vinculables(request: Request):
+        """(posgrados, seminarios, eventos) como listas de (id, título); lanza si el sitio no responde."""
+        servicio = servicio_publicaciones(request)
+        if servicio is not None:
+            catalogo, eventos = await servicio.catalogo_y_eventos()
+        else:
+            from zoneinfo import ZoneInfo
+
+            from asistente.infrastructure.wordpress.eventos import WordPressEventosRepository
+
+            api = api_compartida(request)
+            zona = ZoneInfo(settings.timezone)
+            catalogo = await WordPressProgramasRepository(api).listar()
+            eventos = await WordPressEventosRepository(api, zona).listar(
+                texto=None, desde=datetime.now(zona), limite=100)
+        return (
+            [(p.id, p.nombre) for p in catalogo if p.categoria is Categoria.OFERTA],
+            [(p.id, p.nombre) for p in catalogo if p.categoria is Categoria.SEMINARIO],
+            [(e.id, e.titulo) for e in eventos],
+        )
+
+    @router.get("/admin/publicaciones")
+    async def publicaciones_lista(request: Request, filtro: str = "pendientes", aviso: str = "", error: str = ""):
+        s = await exigir(request)
+        servicio = servicio_publicaciones(request)
+        filtro = filtro if filtro in ("pendientes", "etiquetadas", "sin_vinculo") else "pendientes"
+        filas = await almacen_publicaciones(request).listar()
+        return HTMLResponse(admin_vistas.vista_publicaciones(
+            type("SesionVista", (), s)(), filas, filtro, servicio is not None,
+            servicio.ultimo_error if servicio is not None else "", aviso, error))
+
+    @router.post("/admin/publicaciones/buscar")
+    async def publicaciones_buscar(request: Request):
+        await formulario(request)
+        servicio = servicio_publicaciones(request)
+        destino = RUTA + "/publicaciones?"
+        if servicio is None:
+            return RedirectResponse(destino + urlencode({"error": "Activá «Vincular publicaciones» en Configuración."}),
+                                    status_code=303)
+        if servicio.ocupado:
+            return RedirectResponse(destino + urlencode({"error": "Ya hay una búsqueda en curso."}), status_code=303)
+        servicio.lanzar(servicio.buscar_nuevas())
+        return RedirectResponse(destino + urlencode({"aviso": "Buscando publicaciones nuevas; los avisos llegan por Telegram."}),
+                                status_code=303)
+
+    @router.get("/admin/publicaciones/{publicacion_id}")
+    async def publicaciones_editar(request: Request, publicacion_id: str, aviso: str = "", error: str = ""):
+        s = await exigir(request)
+        fila = await almacen_publicaciones(request).obtener(publicacion_id)
+        if fila is None:
+            raise HTTPException(404)
+        try:
+            programas, seminarios, eventos = await vinculables(request)
+        except Exception:
+            programas = seminarios = eventos = []
+            error = error or "No se pudo leer el catálogo del sitio: solo se muestran los vínculos ya guardados."
+        return HTMLResponse(admin_vistas.vista_editor_publicacion(
+            type("SesionVista", (), s)(), fila, programas, seminarios, eventos, aviso, error))
+
+    @router.post("/admin/publicaciones/{publicacion_id}")
+    async def publicaciones_guardar(request: Request, publicacion_id: str):
+        actual = await exigir(request)
+        datos = await _leer_form_multiple(request)
+        if not hmac.compare_digest(datos.get("csrf", [""])[0], actual["csrf"]):
+            raise HTTPException(403, "Formulario vencido o inválido.")
+        almacen = almacen_publicaciones(request)
+        fila = await almacen.obtener(publicacion_id)
+        if fila is None:
+            raise HTTPException(404)
+        destino = f"{RUTA}/publicaciones/{publicacion_id}?"
+        try:
+            posgrados, seminarios, eventos = await vinculables(request)
+        except Exception:
+            return RedirectResponse(destino + urlencode({"error": "No se pudo leer el catálogo del sitio. Probá de nuevo."}),
+                                    status_code=303)
+        # Un evento ya vinculado que dejó de figurar en la lista (pasó) se puede conservar.
+        validos = {"programas": {i for i, _ in posgrados}, "seminarios": {i for i, _ in seminarios},
+                   "eventos": {i for i, _ in eventos} | set(fila["eventos"])}
+        elegidos: dict[str, list[int]] = {}
+        for tipo, permitidos in validos.items():
+            crudos = datos.get(tipo, [])
+            if len(crudos) > 50 or not all(re.fullmatch(r"[1-9][0-9]{0,9}", c) and int(c) in permitidos for c in crudos):
+                return RedirectResponse(destino + urlencode({"error": "Hay elecciones inválidas o son más de 50."}),
+                                        status_code=303)
+            elegidos[tipo] = sorted({int(c) for c in crudos})
+        servicio = servicio_publicaciones(request)
+        if servicio is not None:
+            ok = (await servicio.guardar(publicacion_id, elegidos, actual["usuario"])).ok
+        else:
+            ok = await almacen.guardar(publicacion_id, elegidos, actual["usuario"])
+        return RedirectResponse(destino + urlencode({"aviso": "Guardada."} if ok else {"error": "No se pudo guardar."}),
+                                status_code=303)
 
     @router.get('/admin/api/programas')
     async def api_programas(request: Request, q: str=''):

@@ -32,7 +32,7 @@ async def test_eventos_sin_inscripcion_en_el_sitio_explica_como_inscribirse_y_en
         "\n\nPara inscribirse, ingrese a la página del evento y use el botón «Inscribirme»."
     )
     assert [(o.titulo, o.url, o.corto) for o in salida.opciones] == [
-        ("Charla sobre género", "https://flacso.edu.uy/e/", "Inscribirme")
+        ("Charla sobre género", "https://flacso.edu.uy/e/", "")
     ]
 
 

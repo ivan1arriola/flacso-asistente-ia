@@ -155,8 +155,15 @@ class PlantillaElegirPrograma(Plantilla):
         self._resolver = resolver
 
     async def ejecutar(self, params: Params, ctx: Contexto) -> Salida:
+        opciones = await self.opciones(params.programas)
+        if not opciones:
+            return Salida(vistas.TEXTO_COMENTARIO_ACLARAR, vistas.MENU_INICIAL)
+        return Salida(vistas.TEXTO_ELEGIR_PROGRAMA, opciones, (BusquedaRealizada(len(opciones)),))
+
+    async def opciones(self, nombres: list[str]) -> tuple:
+        """Una opción por cada título que se resuelve a un programa del sitio."""
         elegidos: list[ResumenPrograma] = []
-        for nombre in params.programas:
+        for nombre in nombres:
             resolucion = await self._resolver.ejecutar(nombre, aproximar=False)
             if resolucion.estado == "unico":
                 candidato = resolucion.programas[0]
@@ -166,12 +173,7 @@ class PlantillaElegirPrograma(Plantilla):
                 )
             if candidato is not None and all(candidato.id != e.id or candidato.categoria != e.categoria for e in elegidos):
                 elegidos.append(candidato)
-        if not elegidos:
-            return Salida(vistas.TEXTO_COMENTARIO_ACLARAR, vistas.MENU_INICIAL)
-        opciones = tuple(
-            vistas.opcion_programa(p, vistas.singular(p.tipo)) for p in elegidos
-        )
-        return Salida(vistas.TEXTO_ELEGIR_PROGRAMA, opciones, (BusquedaRealizada(len(opciones)),))
+        return tuple(vistas.opcion_programa(p, vistas.singular(p.tipo)) for p in elegidos)
 
 
 Aspecto = Literal[

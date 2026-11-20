@@ -204,6 +204,7 @@ por defecto).
 - **Búsqueda tolerante:** el paso por palabras ignora palabras vacías; sin resultados reintenta sin
   tipo y luego ordena por palabras en común (Diploma/Diplomado tolerados solo ahí). Una coincidencia
   aproximada siempre se confirma con la persona. Fichas y FAQ ocultan importes copiados de WordPress.
+- **Vínculo de publicaciones (`META_PUBLICACIONES_ENABLED`):** tabla `meta_publicaciones` (`infrastructure/meta/publicaciones.py`); `interfaces/meta/publicaciones.py` detecta publicaciones nuevas (barrido diario 09:00, `/publicaciones`, «Buscar nuevas ahora» o un comentario/DM), sugiere programas, seminarios y eventos y avisa por Telegram (confirmar, sin vínculo o editar en `/admin/publicaciones`). `interfaces/meta/telegram.py` reparte el webhook (`m:` moderación, `p:` publicaciones, comandos). Las respuestas usan las etiquetas después del disparador explícito y antes del epígrafe y la IA (`vinculos_publicacion` para eventos).
 - **Tokens:** elegir una opción por número o botón no llama a Gemini; el historial guarda resúmenes de
   fichas y listas; prefijo de system y herramientas estable (fecha y foco van en el último mensaje);
   `max_output_tokens=256`. Medir con `scripts/medir_prompt.py`.

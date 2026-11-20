@@ -13,7 +13,7 @@ import httpx
 log = logging.getLogger(__name__)
 MAX_TEXTO = 4096  # límite de Telegram por mensaje
 
-Botones = list[list[tuple[str, str]]]  # filas de (texto, callback_data)
+Botones = list[list[tuple[str, str]]]  # filas de (texto, callback_data o, si empieza con https://, enlace)
 
 
 def secreto_de_webhook(token: str) -> str:
@@ -22,7 +22,10 @@ def secreto_de_webhook(token: str) -> str:
 
 
 def _teclado(botones: Botones | None) -> dict:
-    filas = [[{"text": t, "callback_data": d} for t, d in fila] for fila in (botones or [])]
+    filas = [
+        [{"text": t, "url": d} if d.startswith("https://") else {"text": t, "callback_data": d} for t, d in fila]
+        for fila in (botones or [])
+    ]
     return {"inline_keyboard": filas}
 
 
@@ -95,9 +98,9 @@ class TelegramClient:
         return motivo == "", motivo
 
     async def registrar_webhook(self, url: str) -> tuple[bool, str]:
-        """Pide a Telegram que mande las pulsaciones de los botones a `url`, firmadas con el secreto."""
+        """Pide a Telegram que mande las pulsaciones de los botones y los comandos a `url`, firmados con el secreto."""
         _, motivo = await self._llamar("setWebhook", {
-            "url": url, "secret_token": self.secreto, "allowed_updates": ["callback_query"],
+            "url": url, "secret_token": self.secreto, "allowed_updates": ["callback_query", "message"],
         })
         return motivo == "", motivo
 

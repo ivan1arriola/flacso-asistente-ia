@@ -7,7 +7,9 @@ from datetime import UTC, datetime, timedelta
 
 from asistente.application.agent import PrepararRespuesta
 from asistente.application.clasificacion_publicaciones import clasificar_publicacion
-from asistente.application.comentarios import RepositorioDisparadores, es_apertura_referencia, resolver_publicacion
+from asistente.application.comentarios import (
+    RepositorioDisparadores, Vinculos, es_apertura_referencia, resolver_publicacion,
+)
 from asistente.application.formato import enmascarar_datos_personales
 from asistente.application.messages import IncomingMessage
 from asistente.application.ports import Sesion
@@ -60,7 +62,7 @@ class ConsumidorMeta:
                  ahora=lambda: datetime.now(UTC), pausa: float = 0.25, procesamiento_timeout: float = 180,
                  disparadores: RepositorioDisparadores | None = None,
                  programas: ProgramasRepository | None = None,
-                 sesiones: SqlSessionStore | None = None):
+                 sesiones: SqlSessionStore | None = None, publicaciones=None):
         self.chat, self.store, self.clientes = chat, store, clientes
         self.enviar, self.ahora, self.pausa = enviar, ahora, pausa
         self._tarea = None
@@ -68,6 +70,7 @@ class ConsumidorMeta:
         self.procesamiento_timeout = procesamiento_timeout
         self.disparadores, self.programas = disparadores, programas
         self.sesiones = sesiones
+        self.publicaciones = publicaciones  # vínculos de publicaciones con programas y eventos (opcional)
         self.resolver_programa = ResolverPrograma(BuscarProgramas(programas)) if programas is not None else None
         self.obtener_programa = ObtenerPrograma(programas, lambda: self.ahora().date()) if programas is not None else None
 
@@ -163,10 +166,18 @@ class ConsumidorMeta:
                 return []
             return [p.nombre for p in clasificar_publicacion(titulo, await self.programas.listar())]
 
+        async def etiquetas(media_id: str):
+            """Lo vinculado a esa publicación o reel (con id numérico); de paso, se pregunta por ella si era nueva."""
+            if self.publicaciones is None or evento.referencia_tipo not in ('publicacion', 'reel'):
+                return Vinculos()
+            await self.publicaciones.registrar_interaccion(media_id)
+            return await self.publicaciones.vinculos(media_id)
+
         decision = await resolver_publicacion(
             evento.text, evento.referencia_id, disparadores, None, desde_mensaje=True,
             ids_alternativos=(evento.referencia_post_id, evento.referencia_ref, evento.referencia_codigo),
             por_titulo=lambda: clasificar(evento.referencia_titulo),
+            por_etiquetas=lambda: etiquetas(evento.referencia_id),
         )
         if decision.disparador or (decision.accion == 'aclarar' and not decision.pedido_generico):
             return decision.disparador
@@ -184,6 +195,7 @@ class ConsumidorMeta:
                 evento.text, publicacion.id, disparadores, None, desde_mensaje=True,
                 ids_alternativos=(codigo_de_publicacion(publicacion.permalink, solo_enlace=True),),
                 por_titulo=lambda: clasificar(publicacion.titulo),
+                por_etiquetas=lambda: etiquetas(publicacion.id),
             )
         return decision.disparador
 

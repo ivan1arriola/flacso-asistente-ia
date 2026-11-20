@@ -62,6 +62,8 @@ class Settings(BaseSettings):
     # Detecta comentarios sospechosos y los manda por Telegram con botones (ocultar / eliminar / falsa alarma).
     # Nunca actúa por su cuenta. Requiere Telegram y la dirección pública del servicio.
     meta_moderacion_enabled: bool = False
+    # Vincula cada publicación con programas, seminarios y eventos: la revisa una vez por día y pregunta por Telegram.
+    meta_publicaciones_enabled: bool = False
     # Reglas propias: palabras extra a marcar y palabras que nunca se marcan (separadas por coma).
     moderacion_palabras_extra: str = ''
     moderacion_palabras_permitidas: str = ''
@@ -103,6 +105,19 @@ class Settings(BaseSettings):
             problemas.append("Para recibir los botones de Telegram hace falta la dirección pública del servicio (https://…).")
         return problemas
 
+    def problemas_publicaciones(self) -> list[str]:
+        """Lo que hace falta para vincular publicaciones preguntando por Telegram. Nunca incluye valores."""
+        if not self.meta_publicaciones_enabled:
+            return []
+        problemas = []
+        if not (self.meta_instagram_enabled and self.meta_instagram_access_token.get_secret_value()):
+            problemas.append("Para vincular publicaciones hay que activar Instagram y configurar su token de acceso.")
+        if not (self.telegram_bot_token.get_secret_value() and self.telegram_chat_id.strip()):
+            problemas.append("Para vincular publicaciones hay que configurar Telegram (token del bot y chat).")
+        if not self.public_base_url.strip().lower().startswith("https://"):
+            problemas.append("Para recibir los botones de Telegram hace falta la dirección pública del servicio (https://…).")
+        return problemas
+
     def problemas_produccion(self) -> list[str]:
         """Condiciones de prueba que no deben llegar a producción. Nunca incluye valores."""
         problemas = []
@@ -140,6 +155,7 @@ EDITABLES: dict[str, Editable] = {
     "meta_instagram_enabled": Editable(_INSTAGRAM, "bool"),
     "meta_comentarios_enabled": Editable(_INSTAGRAM, "bool"),
     "meta_moderacion_enabled": Editable(_INSTAGRAM, "bool"),
+    "meta_publicaciones_enabled": Editable(_INSTAGRAM, "bool"),
     "moderacion_palabras_extra": Editable(_INSTAGRAM, "texto"),
     "moderacion_palabras_permitidas": Editable(_INSTAGRAM, "texto"),
     "meta_instagram_account_id": Editable(_INSTAGRAM, "texto"),
