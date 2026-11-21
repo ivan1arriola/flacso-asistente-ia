@@ -84,10 +84,12 @@ class WordPressApi:
         async def obtener() -> Any:
             todos: list[Any] = []
             vistos: set[Any] = set()
+            total = 0
             for pagina in range(1, max_paginas + 1):
-                datos, headers = await self._pedir(
-                    path, {**base, "page": pagina}, vacio=(404,) if pagina == 1 else (400, 404)
-                )
+                # Pasada la primera, solo el 400 de página inexistente (y sin total anunciado) es el fin;
+                # con total anunciado, cualquier fallo es una lista parcial y no se debe tomar como completa.
+                fin = _es_404 if pagina == 1 else (_es_pagina_inexistente if not total else _nunca)
+                datos, headers = await self._pedir(path, {**base, "page": pagina}, vacio=fin)
                 if datos is None:
                     return todos or None
                 if not isinstance(datos, list):
@@ -110,11 +112,14 @@ class WordPressApi:
         )
 
     async def _pedir(
-        self, path: str, params: dict[str, Any] | None, vacio: tuple[int, ...] = (404,)
+        self,
+        path: str,
+        params: dict[str, Any] | None,
+        vacio: Callable[[httpx.Response], bool] = lambda r: _es_404(r),
     ) -> tuple[Any, Mapping[str, str]]:
         try:
             response = await self._http.get(path, params=params)
-            if response.status_code in vacio and not _sin_ruta(response):
+            if vacio(response):
                 return None, response.headers
             response.raise_for_status()
             return response.json(), response.headers
@@ -232,6 +237,22 @@ def _total_paginas(headers: Mapping[str, str]) -> int:
 
 def _id(item: Any) -> Any:
     return item.get("id") if isinstance(item, dict) else None
+
+
+def _es_404(response: httpx.Response) -> bool:
+    return response.status_code == 404 and not _sin_ruta(response)
+
+
+def _es_pagina_inexistente(response: httpx.Response) -> bool:
+    """Respuesta de WordPress al pedir una página que no existe: 400 `rest_post_invalid_page_number`."""
+    try:
+        return response.status_code == 400 and response.json().get("code") == "rest_post_invalid_page_number"
+    except (ValueError, AttributeError):
+        return False
+
+
+def _nunca(response: httpx.Response) -> bool:
+    return False
 
 
 def _sin_ruta(response: httpx.Response) -> bool:

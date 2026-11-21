@@ -78,7 +78,7 @@ Listas (`per_page` hasta 200 y `parent_id` en cohortes y ediciones). **Hoy el pl
 
 | Campo | Tipo | Estado | Uso |
 |---|---|---|---|
-| cabecera `X-WP-TotalPages` | entero | **nuevo** | Cuántas páginas pedir. Sin ella, se corta en la primera página con menos ítems que `per_page`. |
+| cabecera `X-WP-TotalPages` | entero | **nuevo** | Cuántas páginas pedir. Con ella, cualquier fallo (400, 404, 5xx, timeout) en una página ≤ total deja la fuente no disponible y se conserva la última copia completa: nunca se guarda una lista parcial. Sin ella, el fin se reconoce solo por la respuesta estándar de WordPress (400 con `code` `rest_post_invalid_page_number`), una página con menos ítems que `per_page` o una página sin ítems nuevos; cualquier otro 400/404 es no disponible. |
 | `id` | entero | requerido | Si falta, el ítem se descarta y se registra. |
 | `estado_publicacion` | string | recomendado | **Si falta se toma como publicada**, igual en ofertas, seminarios, cohortes y ediciones. Cualquier valor distinto de `publish` oculta el ítem. |
 | `preinscripcion` | `{abierta, url}` | ya existe | Prioridad sobre `link_preinscripcion`. |
