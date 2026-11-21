@@ -13,7 +13,10 @@ from helpers import (
 )
 
 from asistente.application.ports import Sesion
-from asistente.application.proceso_informacion import TEXTO_ELEGIR_PROGRAMA
+from asistente.application.proceso_informacion import (
+    TEXTO_ELEGIR_PROGRAMA,
+    TEXTO_ELEGIR_PROGRAMA_DE_NUEVO,
+)
 from asistente.domain.consulta_informacion import DatosContacto, EtapaInformacion, ProcesoInformacion, aplicar
 from asistente.domain.conversacion import EstadoConversacion
 from asistente.domain.programas import Categoria, Foco
@@ -25,10 +28,46 @@ async def _con_proceso(store, proceso, foco=None):
     await store.save("consola:u1", Sesion(estado=EstadoConversacion(foco=foco, informacion=proceso)))
 
 
-async def test_eligiendo_programa_sin_pista_nueva_repite_la_pregunta_de_cual():
+async def test_eligiendo_programa_sin_pista_nueva_no_repite_la_pregunta_y_ofrece_salidas():
     agente, store, _ = armar(ScriptLLM(interpretar("continuar")))
     await _con_proceso(store, ProcesoInformacion(EtapaInformacion.ELIGIENDO_PROGRAMA, DatosContacto(), None, ""))
-    assert await agente.reply(mensaje("no sé")) == TEXTO_ELEGIR_PROGRAMA
+    r = await agente.responder(mensaje("no sé"))
+    assert r.texto == TEXTO_ELEGIR_PROGRAMA_DE_NUEVO
+    assert [o.titulo for o in r.opciones] == [
+        "Ver posgrados", "Qué abre pronto", "Cancelar", "Escribir a Inscripciones"
+    ]
+
+
+async def test_pedir_informacion_sin_programa_ni_foco_pregunta_de_cual_con_opciones():
+    agente, _, _ = armar(ScriptLLM(elegir("pedir_informacion")))
+    r = await agente.responder(mensaje("quiero información"))
+    assert r.texto == TEXTO_ELEGIR_PROGRAMA
+    assert [o.titulo for o in r.opciones] == ["Ver posgrados", "Qué abre pronto", "Cancelar"]
+
+
+async def test_cancelar_desde_las_opciones_de_elegir_programa_cierra_el_pedido():
+    agente, store, _ = armar(ScriptLLM(elegir("pedir_informacion")))
+    await agente.responder(mensaje("quiero información"))
+    r = await agente.responder(mensaje("3"))
+    assert "No se envió ni se guardó nada" in r.texto
+    assert (await store.load("consola:u1")).estado.informacion is None
+
+
+async def test_nivel_pendiente_con_profesion_respondida_se_guarda_como_profesion():
+    agente, store, _ = armar(ScriptLLM(interpretar("continuar", profesion="Docente")))
+    datos, _ = aplicar(DatosContacto(), {k: v for k, v in DATOS.items() if k not in ("nivel_academico", "profesion")})
+    await _con_proceso(store, ProcesoInformacion(EtapaInformacion.RECOPILANDO, datos, FOCO), FOCO)
+    r = await agente.responder(mensaje("Docente"))
+    assert (await store.load("consola:u1")).estado.informacion.datos.profesion == "Docente"
+    assert r.texto == "¿Cuál es su nivel académico?"
+
+
+async def test_solo_falta_el_nivel_y_no_dieron_profesion_la_pregunta_no_ofrece_enviar_todo_junto():
+    agente, store, _ = armar(ScriptLLM(interpretar("continuar")))
+    datos, _ = aplicar(DatosContacto(), {k: v for k, v in DATOS.items() if k not in ("nivel_academico", "profesion")})
+    await _con_proceso(store, ProcesoInformacion(EtapaInformacion.RECOPILANDO, datos, FOCO), FOCO)
+    r = await agente.responder(mensaje("no sé"))
+    assert r.texto == "¿Cuál es su nivel académico? Si quiere, indíquenos también su profesión."
 
 
 async def test_eligiendo_programa_con_nombre_exacto_lo_identifica_y_conserva_el_id_del_pedido():

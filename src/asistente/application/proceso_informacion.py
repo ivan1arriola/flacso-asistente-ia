@@ -49,6 +49,10 @@ _CORTO_NIVEL = {
     NivelAcademico.EN_CURSO: "Estudiante",
     NivelAcademico.SIN_FORMACION_TERCIARIA: "Sin terciaria",
 }
+_OPCIONES_PROGRAMA = (
+    *vistas.MENU_INICIAL[:2],
+    Opcion("Cancelar", "Cancelar, no quiero recibir más información"),
+)
 _OPCIONES_NIVEL = tuple(Opcion(n.value, n.value, corto=_CORTO_NIVEL[n]) for n in NivelAcademico)
 
 # Cómo debe ser cada dato, para cuando no se pudo validar.
@@ -64,6 +68,10 @@ _PISTAS = {
 TEXTO_ELEGIR_PROGRAMA = (
     "¿De qué programa desea recibir más información (fechas, precios, etc.)? "
     "Indíquenos el nombre o el tema."
+)
+TEXTO_ELEGIR_PROGRAMA_DE_NUEVO = (
+    "Todavía no pudimos identificar el programa. Puede ver las propuestas disponibles, "
+    "cancelar el pedido o escribir a Inscripciones."
 )
 TEXTO_CANCELADO = (
     "Entendido. No se envió ni se guardó nada. Quedamos a su disposición para lo que necesite."
@@ -173,7 +181,13 @@ class ProcesoInformacionFlow:
                     id_proceso=proceso.id_proceso,
                     registro_incierto=proceso.registro_incierto,
                 )
-            return self._salida(proceso, TEXTO_ELEGIR_PROGRAMA, redactar=any(nuevos.values()))
+            # Segunda vuelta seguida sin programa: no se repite la pregunta, se ofrece otra salida.
+            return self._salida(
+                proceso,
+                TEXTO_ELEGIR_PROGRAMA_DE_NUEVO,
+                (*_OPCIONES_PROGRAMA, vistas.ESCRIBIR_INSCRIPCIONES),
+                redactar=any(nuevos.values()),
+            )
 
         if proceso.etapa is EtapaInformacion.CONFIRMANDO:
             if it.accion == "confirmar" and sin_cambios and not datos.faltantes():
@@ -236,7 +250,7 @@ class ProcesoInformacionFlow:
         if foco is not None:
             return self._fijar(foco, datos, id_proceso, registro_incierto)
         pendiente = ProcesoInformacion(EtapaInformacion.ELIGIENDO_PROGRAMA, datos, **propio)
-        return self._salida(pendiente, TEXTO_ELEGIR_PROGRAMA, redactar=redactar)
+        return self._salida(pendiente, TEXTO_ELEGIR_PROGRAMA, _OPCIONES_PROGRAMA, redactar=redactar)
 
     def _fijar(
         self,
@@ -298,9 +312,11 @@ class ProcesoInformacionFlow:
             )
         elif faltantes == ["nivel_academico"]:
             partes.append("¿Cuál es su nivel académico?")
+            if "profesion" in pedidos:
+                partes.append("Si quiere, indíquenos también su profesión.")
         else:
             partes.append(f"Todavía necesitamos: {_lista(pedidos)}.")
-        if len(pedidos) > 1:
+        if len(pedidos) > 1 and (intro or faltantes != ["nivel_academico"]):
             partes.append("Puede enviarlos todos juntos en un mismo mensaje.")
         opciones = _OPCIONES_NIVEL if faltantes == ["nivel_academico"] else ()
         return self._salida(
@@ -382,7 +398,8 @@ class ProcesoInformacionFlow:
             "Completá solo lo que la persona escribió, tal cual; dejá vacío lo que no dijo. "
             "`programa` y `tipo` solo si nombra o elige un programa o un tipo. "
             "`nivel_academico` solo puede ser una de las opciones de la función. La profesión es "
-            "opcional: si la persona no quiere informarla, dejala vacía. "
+            "opcional: si la persona no quiere informarla, dejala vacía. Si se le pidió el nivel y "
+            "responde un oficio o profesión (docente, psicóloga), va en `profesion`, no en `nivel_academico`. "
             "Si dice «no» o «no está bien» sin cancelar, es `continuar` sin datos. "
             "Llamá a la función; no respondas con texto."
         )
