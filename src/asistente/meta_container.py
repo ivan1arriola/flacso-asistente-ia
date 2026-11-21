@@ -155,10 +155,11 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
             catalogo_publicaciones, WordPressEventosRepository(app.api, zona), zona=zona,
             base_url=settings.public_base_url,
         )
+    cuentas_runtime = frozenset((canal, c.account_id) for canal, c in cuentas.items())
     consumidor = ConsumidorMeta(app.agent, store, clientes, enviar=settings.meta_send_enabled,
                                procesamiento_timeout=settings.meta_processing_timeout_seconds,
                                disparadores=disparadores, programas=catalogo_publicaciones, sesiones=app.store,
-                               publicaciones=publicaciones)
+                               publicaciones=publicaciones, cuentas=cuentas_runtime)
     runtime = MetaRuntime(app, store, cuentas, clientes, consumidor,
                           disparadores=disparadores, publicaciones=publicaciones)
     if publicaciones is not None:
@@ -215,6 +216,7 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
             sesiones=app.store,
             enviar=settings.meta_send_enabled, ventana_horas=settings.meta_comentarios_ventana_horas,
             procesamiento_timeout=settings.meta_processing_timeout_seconds, moderacion=moderacion,
+            cuentas=cuentas_runtime,
         )
     # El webhook de Telegram sirve a la moderación y a las publicaciones: existe si alguna de las dos está activa.
     telegram = telegram_publicaciones if publicaciones is not None else telegram_moderacion

@@ -62,7 +62,9 @@ class ConsumidorMeta:
                  ahora=lambda: datetime.now(UTC), pausa: float = 0.25, procesamiento_timeout: float = 180,
                  disparadores: RepositorioDisparadores | None = None,
                  programas: ProgramasRepository | None = None,
-                 sesiones: SqlSessionStore | None = None, publicaciones=None):
+                 sesiones: SqlSessionStore | None = None, publicaciones=None,
+                 cuentas: frozenset[tuple[str, str]] | None = None):
+        self.cuentas = cuentas  # (canal, id de cuenta) del runtime actual; None = sin filtro
         self.chat, self.store, self.clientes = chat, store, clientes
         self.enviar, self.ahora, self.pausa = enviar, ahora, pausa
         self._tarea = None
@@ -98,6 +100,8 @@ class ConsumidorMeta:
             raise
 
     async def _procesar_paso(self) -> bool:
+        if self.cuentas is not None:
+            await self.store.descartar_ajenas(self.cuentas)
         preparado = await self.store.siguiente_preparado()
         if preparado is not None:
             await self._entregar(preparado)

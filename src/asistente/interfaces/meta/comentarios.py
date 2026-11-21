@@ -38,7 +38,9 @@ def texto_privado(respuesta: Respuesta) -> str:
 class ConsumidorComentarios:
     def __init__(self, atender: AtenderComentario, store: ComentarioStore, clientes: dict, *,
                  sesiones: SqlSessionStore, enviar: bool = False, ahora=lambda: datetime.now(UTC), pausa: float = 0.25,
-                 procesamiento_timeout: float = 180, ventana_horas: float = 24, moderacion=None):
+                 procesamiento_timeout: float = 180, ventana_horas: float = 24, moderacion=None,
+                 cuentas: frozenset[tuple[str, str]] | None = None):
+        self.cuentas = cuentas  # (canal, id de cuenta) del runtime actual; None = sin filtro
         self.atender, self.store, self.clientes = atender, store, clientes
         self.sesiones = sesiones
         self.moderacion = moderacion  # opcional: oculta lo hostil antes de atender
@@ -69,6 +71,8 @@ class ConsumidorComentarios:
             raise
 
     async def _procesar_paso(self) -> bool:
+        if self.cuentas is not None:
+            await self.store.descartar_ajenos(self.cuentas)
         preparado = await self.store.siguiente_preparado()
         if preparado is not None:
             await self._entregar(*preparado)

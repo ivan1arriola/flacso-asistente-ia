@@ -4,7 +4,9 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import JSON, Column, DateTime, Integer, MetaData, String, Table, Text, cast, func, inspect, or_, select
+from sqlalchemy import (
+    JSON, Column, DateTime, Integer, MetaData, String, Table, Text, and_, cast, func, inspect, not_, or_, select,
+)
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
 from asistente.application.formato import enmascarar_datos_personales
@@ -216,6 +218,12 @@ class MetaEventStore:
         if limpiar:
             self._proxima_limpieza = ahora + timedelta(hours=1)
         return _evento(row) if row is not None else None
+
+    async def descartar_ajenas(self, cuentas: frozenset[tuple[str, str]]) -> None:
+        """Pendientes y preparados de una cuenta que ya no está configurada: a revisión, sin enviarse."""
+        propias = or_(*(and_(inbox.c.channel == c, inbox.c.account_id == a) for c, a in cuentas))
+        async with self._lock, self._engine.begin() as conn:
+            await _pasar_a_revision(conn, inbox.c.status.in_(('pending', 'prepared')) & not_(propias), 'account_not_configured')
 
     async def preparar(
         self, key: str, mensajes: list[dict], *, guardar_sesion: Callable[[AsyncConnection], Awaitable[None]] | None = None,
