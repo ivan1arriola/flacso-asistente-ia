@@ -579,6 +579,80 @@ flowchart LR
 
 **Pendiente del lado de Meta:** suscribir `message_echoes` y confirmar el permiso de lectura de conversaciones.
 
+## H. Errores conocidos sin arreglo
+
+Lo que se sabe roto y **no** está implementado ni planeado en A–G. Fuentes: contraste de 105 conversaciones reales de Instagram (T001–T105, 2026-11-01 a 11-18) contra la rama, y pendientes de las revisiones. No repite lo que ya cubren F.1–F.4 (moderación en ensayo, cambio de cuenta, botón viejo, paginación) ni G (contexto y ecos). «Reproducido» = verificado en el código de esta rama; los hilos se citan solo por id. Ningún arreglo del 11-20 está validado con tráfico real (H.31).
+
+### H.1 Conversación y pedido de información
+| Id | Sev. | Evidencia | Reproducido | Arreglo mínimo | Test |
+|---|---|---|---|---|---|
+| H.1 | media | T072, T012. `proceso_informacion.py:304` agrega «Puede enviarlos todos juntos…» al pedir solo el nivel; la profesión nunca se nombra y «Docente» se rechaza | Sí | Si `faltantes == ["nivel_academico"]`, omitir la frase y decir «Si quiere, indíquenos también su profesión» | `test_proceso_informacion.py`: texto exacto sin la frase; «Docente» en esa etapa se guarda como profesión |
+| H.2 | media | T036, T079, T005, T006, T075. `proceso_informacion.py:176` y `:239` devuelven `TEXTO_ELEGIR_PROGRAMA` sin opciones, en bucle | Sí | Acompañar con opciones («Ver posgrados», «Qué abre pronto», «Cancelar»); en la 2.ª vuelta, mostrar los tipos | `test_proceso_ramas.py`: dos respuestas sin programa seguidas → la segunda trae opciones y una cancela |
+| H.3 | media | T070, T049. Al registrar se pierde el contacto: un segundo programa vuelve a pedir los 6 datos; «los tres» no se entiende | Sí | Conservar `DatosContacto` del pedido cerrado durante `ttl_pedido_pendiente` y ofrecer «Usar los mismos datos» (se siguen redactando del historial) | `test_proceso_informacion.py`: registrar A, pedir B → resumen directo con `id_proceso` nuevo |
+| H.4 | alta | T017, T041, T055, T090, T092, T100 (menú numerado vencido). Con la expiración activa en producción las opciones vencen a la hora; el comentario invita a responder horas después; hoy contesta «Elija una opción del menú» | Sí | Sin opciones guardadas y con el saludo del comentario en el historial, resolver 1–4 contra `MENU_INICIAL` (estático); alternativa `SESSION_OPTIONS_TTL_SECONDS=86400` | `test_menu_instagram.py`: caso `vencido=True`, «1» → lista de tipos sin IA |
+| H.5 | media | T004, T013, T029, T035, T075, T077. Cada evento es un turno: «gracias» cierra con una pregunta pendiente; «Sí, enviar» sale duplicado (ya anotado en AGENTS.md, pendiente 1) | Sí | En el worker, juntar eventos `pending` de la misma conversación con ≤3 s de diferencia y descartar uno idéntico al anterior en 5 s | `test_meta_cola.py`: «pregunta» + «gracias» en el mismo segundo → un turno; «Sí, enviar» ×2 → una respuesta |
+| H.6 | media | T057. Mensaje prearmado de un formulario o anuncio («Todavía no sé») va a la IA como búsqueda | Sí | Heurística en `heuristicas.py` que extrae la respuesta del patrón | `test_agent.py`: texto prearmado → lista de tipos con `llm.cantidad == 0` |
+| H.7 | baja | T026, T038. «Hola información» se toma como solo saludo; errores de tipeo caen en fuera de alcance | Depende de la IA | Saludo + «info/consulta» sin más → menú o `pedir_informacion` sin programa, sin IA | `test_agent.py`: `llm.cantidad == 0` |
+| H.8 | baja | T095, T056. «Master» y «carrera» sin resultados (`PALABRAS_DE_CATALOGO`, `busqueda.palabras_aproximadas`) | Sí | «carrera(s)» al catálogo; «master/magister» → «maestria» | `test_busqueda_y_consultas_caminos.py` |
+| H.9 | baja | T035, T067. Menú del comentario enviado dos veces: `ComentarioStore.ya_atendido` filtra por persona y publicación | Sí | Ignorar si la persona recibió un privado en los últimos 30 min, de cualquier publicación | `test_consumidor_comentarios.py`: dos publicaciones con 1 min de diferencia → un privado |
+| H.10 | baja | T035, T074, T079. Teléfono o correo suelto en la confirmación → «¿Qué dato desea corregir?» | Sí | Volver al resumen aclarando que el teléfono no es necesario | `test_proceso_ramas.py` |
+| H.11 | baja | T066. Convenio buscado literal (`PlantillaConvenios`, `puntaje == 1.0`) deriva al correo | Sí | Usar `palabras_clave` y sugerir los más cercanos | `test_plantillas_ramas.py` |
+| H.12 | baja | T076, T088, T090. El precio se pasa al correo sin explicar por qué no se informa en el chat | Sí | Frase fija en `vistas.py` | test de texto exacto |
+
+### H.2 Mensajes sin texto, adjuntos y anuncios
+| Id | Sev. | Evidencia | Reproducido | Arreglo mínimo | Test |
+|---|---|---|---|---|---|
+| H.13 | alta | ~17 hilos (T085 ×7 en 9 días, T039 ×3, T046, T018, T028, T037, T064…). Imagen, archivo o audio sin texto → silencio total: `eventos.py::_procesar_item` descarta. Contradice CU-02 de `docs/analisis/2026-10-31-instagram` y lo que dice AGENTS.md («adjunto sin texto abre la ficha») | Sí | Normalizar el adjunto sin texto a evento de texto vacío y responder **una vez por sesión** con texto fijo en `vistas.py` + `MENU_INICIAL`; desde la 2.ª vez, aviso al equipo (H.15) | `test_eventos_caminos.py`: imagen sin texto → evento; `test_meta_cola.py`: dos imágenes → una respuesta |
+| H.14 | alta | T022, T023, T027, T045, T040, T070. Anuncio con solo `referral`: `docs/meta-mensajes-privados.md` («sin generar un turno») → nadie responde | Sí | Si el referral no se reclama en 10 s: ficha si hay vínculo (bloque B) o saludo con `MENU_INICIAL` | `test_referencias_en_mensajes_directos.py`: referral solo, ventana vencida → un turno |
+
+### H.3 Derivación a una persona
+| Id | Sev. | Evidencia | Reproducido | Arreglo mínimo | Test |
+|---|---|---|---|---|---|
+| H.15 | alta | T004, T014, T015, T034, T048, T059, T061, T066, T077. Requisitos, certificados, «no me llegó el correo», horarios → «No encontramos…» o correo, sin persona (CU-11/CU-12 «sin transferencia humana»; no figura en Pendientes de AGENTS.md). Abandono en T059, T061, T077 | Sí | Puerto `AvisoEquipo` sobre el notificador de Telegram existente; ante «sin respuesta», insistencia o pedido explícito, avisar con id de conversación (sin datos personales) y decir que el equipo responde por este medio | `test_catalogo_respuestas.py`: FAQ sin coincidencia → un aviso en el doble, sin texto personal |
+
+### H.4 Resiliencia, proveedor y WordPress
+| Id | Sev. | Evidencia | Reproducido | Arreglo mínimo | Test |
+|---|---|---|---|---|---|
+| H.16 | alta | T025, T040, T051, T052, T058: 8 `FALLBACK_REPLY` entre 11-08 y 11-10 (~55 h, facturación vencida, `98657ef`). `agent.py:27` no ofrece menú ni correo real | Sí | `FALLBACK_REPLY` con `MENU_INICIAL` y el correo de Inscripciones (el menú ya funciona sin IA) | `test_agent_caminos.py`: LLM lanza → `opciones == MENU_INICIAL` y el texto trae el correo; luego «1» sin IA |
+| H.17 | alta | Misma caída. `llm_respaldo.py` solo conmuta ante `ProveedorNoDisponible` (429/5xx/timeout, `gemini/client.py:134-137`); facturación llega como 402/403 y el respaldo usa la misma clave | Sí | Tratar 402/403 como no disponible y permitir clave o cuenta propia para `GEMINI_FALLBACK_MODEL`; aviso a Telegram cuando el principal falla N veces | `test_llm_respaldo.py`: 403 → conmuta; el aviso sale una sola vez |
+| H.18 | media | T041, T067: «No pudimos consultar el sitio». La copia de `360adc5` está solo en esta rama y no se validó contra el sitio real | Corregido en la rama | Mergear y validar con el sitio caído en el ensayo de despliegue | `caso_a…con_cache` (existe); falta la prueba manual |
+
+### H.5 Configuración y documentación
+| Id | Sev. | Evidencia | Reproducido | Arreglo mínimo | Test |
+|---|---|---|---|---|---|
+| H.19 | alta | AGENTS.md dice límites y expiración «desactivados por defecto, pendientes de aprobación»; `deploy/compose.production.yml:34-35` activa `RATE_LIMIT_ENABLED` y `RETENTION_EXPIRATION_ENABLED` desde el 11-02. Rigen valores no aprobados (origen de H.4) | Sí | Decidir: aprobar y documentar los TTL vigentes, o desactivarlos; corregir AGENTS.md y `docs/operacion.md` | `tests/config`: compose de producción y documento coinciden |
+| H.20 | media | AGENTS.md: «adjunto sin texto abre la ficha» y «Verificado con Gemini real: elige bien» frente a H.13, H.6, H.7 | Sí | Reescribir esas frases con lo cierto tras H.13 | revisión de docs |
+| H.21 | media | 8 hilos (T027, T039, T044, T045, T063, T085, T098, T103; solo 11-01 y 11-02) con voseo y textos que no existen en ningún commit del repo (`git log -S` vacío) | n/a | Confirmar que ninguna otra automatización responde desde la cuenta; no es código | checklist operativo |
+| H.22 | baja | `config.py::get_settings()` sin test | Sí | Test con entorno controlado (caché y variables) | `tests/config/test_settings.py` |
+
+### H.6 Telegram, publicaciones y moderación
+| Id | Sev. | Evidencia | Reproducido | Arreglo mínimo | Test |
+|---|---|---|---|---|---|
+| H.23 | media | `interfaces/meta/telegram.py:13` `_COMANDO = /publicaciones(?:@\w+)?`: `/publicaciones@otro_bot` también dispara este bot con la privacidad de grupo apagada | Sí | Comparar el sufijo con el usuario del bot (`getMe`, una vez) | `test_telegram.py`: `@otro_bot` ignorado, `@mi_bot` y sin sufijo aceptados |
+| H.24 | media | `interfaces/meta/moderacion.py::_armar_aviso` no muestra programas ni eventos vinculados a la publicación (B.5 lo pedía) | Sí | Leer los vínculos de `meta_publicaciones` y listarlos en el aviso | `test_moderacion.py`: aviso con vínculos → aparecen sus títulos |
+| H.25 | baja | `telegram.py:83` revisa `ocupado` antes de tomar el candado: `/publicaciones` y «Buscar nuevas ahora» pueden correr dos barridos seguidos | Sí | Tomar el candado y ahí decidir (no bloqueante) | `test_publicaciones.py`: dos disparos concurrentes → un barrido |
+| H.26 | baja | `interfaces/meta/publicaciones.py:189` `sugerir` lista 50 eventos próximos; panel y vínculos usan 100 | Sí | Usar la misma constante | `test_publicaciones.py`: evento 51.º se sugiere |
+| H.27 | media | `infrastructure/meta/comentarios.py:65` descarta los comentarios con `parent_id`: las respuestas en hilos nunca se moderan (decisión pendiente) | Sí | Decidir; si se moderan, quitar el filtro y evitar bucles con respuestas propias | `test_comentarios.py` |
+
+### H.7 Tests y operación
+| Id | Sev. | Evidencia | Reproducido | Arreglo mínimo | Test |
+|---|---|---|---|---|---|
+| H.28 | baja | Tests movidos sin reescribir: `tests/application/agent/test_agent.py` mezcla KeyedLock, Gemini y `trim_history`; `test_menu_instagram.py` tiene tests del consumidor de comentarios; muchos no siguen `test_<qué>_<cuando>_<entonces>` | Sí | Moverlos a su módulo y renombrar al cerrar T.5 | cobertura y recuento sin cambios |
+| H.29 | alta | Nada se probó contra Telegram, Graph/Instagram ni WordPress reales | n/a | Prueba manual de «Verificación» con cuentas de prueba y registro del resultado | checklist de Verificación |
+| H.30 | media | No hay registro de qué commit corría en producción antes del 11-17 | n/a | Tag o línea en `docs/operacion.md` por despliegue | n/a |
+| H.31 | alta | Ningún fallo se observó después de su arreglo (todos son del 11-20) | n/a | Tras desplegar, repetir este contraste sobre las conversaciones del 11-21 en adelante | informe de contraste |
+
+**Totales:** alta 9 (H.4, H.13–H.17, H.19, H.29, H.31) · media 12 (H.1–H.3, H.5, H.6, H.18, H.20, H.21, H.23, H.24, H.27, H.30) · baja 10 (H.7–H.12, H.22, H.25, H.26, H.28).
+
+### Orden de trabajo (reconciliado con F y G)
+1. **F.1 → F.2 → F.4 → F.3** (bloquean el despliegue, ya definidos).
+2. **H.13 + H.14** (silencio ante imágenes y anuncios, ~20 hilos): bajo esfuerzo.
+3. **H.16 + H.4 + H.19** (texto de respaldo con menú, menú vencido, TTL de producción): un cambio chico que explica varios abandonos.
+4. **H.15** (derivación a una persona), apoyándose en el Telegram de A y B.
+5. **H.17** (respaldo ante caída de cuenta) y **H.1 + H.2** (pedido de información).
+6. **G** (contexto), después de lo anterior: depende de ecos y de permisos de Meta aún sin confirmar.
+7. Despliegue, **H.29** y **H.31** (validar con tráfico real); luego H.5, H.3, H.6, H.9 y el resto de media/baja.
+
 ## Verificación
 1. `pytest -q` verde por bloque, con la cobertura de ramas global en 90% o más (falla si baja) y el informe de ramas faltantes del área en 0.
 2. `docker build` y prueba de que la imagen sirve `/admin/static/admin.css`.
