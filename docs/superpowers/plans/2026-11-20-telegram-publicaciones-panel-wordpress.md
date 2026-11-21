@@ -527,6 +527,58 @@ Codex revisó la rama contra `main` y pidió frenar el despliegue hasta corregir
 - `pytest -q --cov-fail-under=97` verde.
 - Opus revisa el diff de F; otra pasada de Codex adversarial sobre la rama.
 
+## G. Contexto de la conversación: toda la conversación de Instagram, acotada por tiempo y cantidad
+
+**Pedido.** Que el bot tenga en cuenta los mensajes anteriores de la conversación, incluso los de antes del bot y los que escribió una persona del equipo desde Instagram, sin que ese contexto sea infinito. Decisiones: **toda la conversación de Instagram**; límite **por tiempo y cantidad**.
+
+**Hoy.**
+- La sesión guarda hasta 30 mensajes (`trim_history`, `HISTORY_MAX_MESSAGES`), recortados solo por cantidad.
+- El selector manda al modelo los últimos 6 turnos de texto (`selector._solo_texto`), sin importar si son de hace 5 minutos o de hace 3 meses (la sesión vive 180 días).
+- No entra nada que el bot no procesó: los ecos de lo que escribe la cuenta se descartan (`infrastructure/meta/eventos.py:151`) y no se lee la conversación previa.
+
+```mermaid
+flowchart LR
+  G[Graph: conversación previa] -->|una vez, si no hay historial reciente| H[(historial de la sesión)]
+  E[Eco de un mensaje del equipo] -->|webhook message_echoes| H
+  P[Mensaje de la persona] --> H
+  B[Respuesta del bot] --> H
+  H -->|últimas 72 h y como máximo 12 turnos| S[Selector → Gemini]
+```
+
+### G.1 Límite por tiempo y cantidad (núcleo, sin canales)
+- `Message` suma `momento: datetime | None` (UTC). Serialización tolerante: un mensaje guardado sin `momento` cuenta como viejo.
+- Nuevas variables: `HISTORY_WINDOW_HOURS=72` y `HISTORY_MAX_TURNS=12` (en el panel, grupo Límites; en caliente no, como el resto).
+- El selector toma los turnos de texto dentro de la ventana y, de esos, los últimos `HISTORY_MAX_TURNS`. El programa en foco se conserva aunque los turnos hayan vencido, para que la persona que vuelve no tenga que repetirlo.
+- `trim_history` sigue acotando lo guardado (30) y además descarta lo que pasó la ventana.
+- Los datos personales se siguen enmascarando antes de guardar (`enmascarar_datos_personales`).
+
+### G.2 Mensajes del equipo (ecos)
+- Suscribir `message_echoes` en la app de Meta (documentar en `docs/meta-mensajes-privados.md`).
+- `normalizar_eventos` deja de descartar los ecos: un eco **sin el `app_id` de nuestra app** (lo escribió una persona desde Instagram) se guarda en el historial de esa conversación como turno de la cuenta, marcado «(equipo)», enmascarado y recortado a 300 caracteres. Los ecos de lo que mandó el propio bot se siguen ignorando.
+- Un eco nunca dispara una respuesta del bot.
+- Fuera de alcance (decisión aparte): que el bot se calle si el equipo respondió hace poco.
+
+### G.3 Conversación previa desde Graph
+- Puerto neutral en `application/ports.py`: `ContextoPrevio.mensajes(conversation_id, desde) -> list[Message]`. El núcleo no sabe que viene de Instagram.
+- Implementación en `infrastructure/meta/historial.py` con `MetaClient`: busca la conversación del usuario y sus mensajes más recientes (Graph solo entrega el detalle de los ~20 últimos), filtra los de la ventana, enmascara y recorta los textos largos de la cuenta.
+- Se llama **una sola vez por sesión**: cuando llega un mensaje y la sesión no tiene historial dentro de la ventana (persona nueva para el bot o que vuelve después). Tope de 2,5 s y caché; si falla, se sigue sin contexto previo y se registra solo el tipo de error.
+- **Verificar contra la documentación actual de Meta** los endpoints, campos y permisos (`instagram_manage_messages` / `instagram_business_manage_messages`) antes de implementar.
+
+### G.4 Casos y tests
+| Caso | Resultado |
+|---|---|
+| G-1 | Turnos de hace 4 días → no van al modelo; el programa en foco sí. |
+| G-2 | 20 turnos recientes → el modelo recibe los últimos 12. |
+| G-3 | Mensaje guardado antes del cambio (sin `momento`) → se trata como vencido, sin error. |
+| G-4 | Eco escrito por el equipo → queda en el historial como «(equipo)» y no genera respuesta. |
+| G-5 | Eco de un mensaje del propio bot → se ignora. |
+| G-6 | Primera vez que escribe una persona con conversación previa en Instagram → el historial arranca con los mensajes de las últimas 72 h, enmascarados. |
+| G-7 | Graph tarda o falla → responde igual, sin contexto previo, y no reintenta en cada mensaje. |
+| G-8 | Sesión con historial reciente → no se consulta Graph. |
+| G-9 | Ningún correo ni teléfono del contexto previo llega a logs ni al historial sin enmascarar. |
+
+**Pendiente del lado de Meta:** suscribir `message_echoes` y confirmar el permiso de lectura de conversaciones.
+
 ## Verificación
 1. `pytest -q` verde por bloque, con la cobertura de ramas global en 90% o más (falla si baja) y el informe de ramas faltantes del área en 0.
 2. `docker build` y prueba de que la imagen sirve `/admin/static/admin.css`.
