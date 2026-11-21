@@ -474,6 +474,20 @@ TEXTO_COMENTARIO_ORIGEN = "(comentario en una publicación)"
 
 
 TEXTO_REFERENCIA_ACLARAR = "¿Sobre qué programa o tema le gustaría consultar?"
+TEXTO_ADJUNTO_SIN_TEXTO = (
+    "No podemos ver imágenes ni archivos por este medio. Cuéntenos por escrito en qué podemos "
+    "ayudarle o elija una de estas opciones."
+)
+# Queda en el historial en lugar del adjunto.
+TEXTO_ADJUNTO_ORIGEN = "(adjunto sin texto)"
+
+
+def texto_fallo_proveedor(correo: str) -> str:
+    return (
+        "No pudimos completar su consulta en este momento. Intente nuevamente en unos minutos, "
+        f"elija una de estas opciones o {escribir_a(correo)}."
+    )
+
 
 _ORIGEN_REFERENCIA = {
     "historia": "respondió a la historia",

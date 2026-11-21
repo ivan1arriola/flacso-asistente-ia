@@ -122,6 +122,18 @@ async def test_atribucion_expira_y_se_limita_a_cuenta_y_conversacion():
         await store.close()
 
 
+async def test_anuncio_sin_mensaje_pasa_a_pendiente_recien_despues_de_la_tolerancia():
+    store = MetaEventStore('sqlite+aiosqlite:///:memory:')
+    ref = replace(evento('ref'), text='', solo_atribucion=True, referencia_tipo='anuncio', referencia_id='123')
+    try:
+        await store.guardar_eventos([ref])
+        assert await store.reclamar(ref.occurred_at + timedelta(seconds=5)) is None
+        reclamado = await store.reclamar(ref.occurred_at + timedelta(seconds=11))
+        assert (reclamado.key, reclamado.referencia_tipo, reclamado.text) == (ref.key, 'anuncio', '')
+    finally:
+        await store.close()
+
+
 @pytest.mark.parametrize('desfase_ms', [-1000, 1])
 async def test_referral_ignora_mensaje_terminado_y_se_asocia_al_pendiente(desfase_ms):
     store = MetaEventStore('sqlite+aiosqlite:///:memory:')

@@ -147,6 +147,11 @@ class ConsumidorMeta:
             await self.chat.responder(mensaje, preparar=preparar)
             return
 
+        if evento.referencia_tipo == 'adjunto':
+            if await self.chat.adjunto_sin_texto(mensaje, preparar=preparar) is None:
+                await self.store.marcar(evento.key, 'done', 'attachment_repeated')
+            return
+
         disparador = await self._resolver_referencia(evento)
         parametros = disparador.parametros if disparador else {}
         programa = parametros.get('programa', '')

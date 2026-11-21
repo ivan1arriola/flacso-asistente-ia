@@ -192,6 +192,9 @@ def _procesar_item(item: Any, cuenta: MetaCuenta) -> EventoMeta | None:
         elif tipo_ref and tipo_ref != 'anuncio':
             texto = ""
             tipo = "message"
+        elif not tipo_ref and isinstance(msg_dict.get("attachments"), list) and msg_dict["attachments"]:
+            # Imagen, audio o archivo sin texto: el núcleo avisa una vez que no los puede ver.
+            texto, tipo, tipo_ref = "", "message", "adjunto"
 
     # GET_STARTED identifica el botón de inicio, mientras otros payloads son opciones del turno.
     payload_postback = ''

@@ -293,6 +293,7 @@ def build_application(
         informacion=flujo,
         limits=build_limits(settings),
         hoy=lambda: datetime.now(ZoneInfo(settings.timezone)).date(),
+        correo=settings.inscripciones_email,
     )
     return Aplicacion(
         agent=agent,

@@ -2,7 +2,7 @@ import hashlib
 import hmac
 import json
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -135,16 +135,16 @@ async def test_referencias_desde_webhook_hasta_respuesta(construir_runtime, caso
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='https://prueba') as http:
         respuesta = await http.post('/meta/instagram/webhook', content=cuerpo,
                                    headers={'X-Hub-Signature-256': f'sha256={firma}'})
-    assert respuesta.json() == {'accepted': int(caso != 'foto')}
+    assert respuesta.json() == {'accepted': 1}
     assert not cliente.enviados
-    if caso == 'foto':
-        assert not await runtime.consumidor.paso()
-        return
 
     assert await runtime.consumidor.paso()
     assert await runtime.consumidor.paso()
     textos = [m.texto for _, m in cliente.enviados if hasattr(m, 'texto')]
-    if caso == 'sin_programa':
+    if caso == 'foto':
+        assert vistas.TEXTO_ADJUNTO_SIN_TEXTO in textos
+        assert any(m.opciones for _, m in cliente.enviados if hasattr(m, 'opciones'))
+    elif caso == 'sin_programa':
         assert vistas.TEXTO_REFERENCIA_ACLARAR in textos
         assert any(m.opciones for _, m in cliente.enviados if hasattr(m, 'opciones'))
     elif caso == 'solo_titulo':
@@ -165,6 +165,49 @@ async def test_referencias_desde_webhook_hasta_respuesta(construir_runtime, caso
         assert ('Programa en foco:' in turns[-1].text) == (caso == 'anuncio')
     else:
         assert llm.cantidad == 0
+
+
+async def test_adjunto_repetido_se_avisa_una_sola_vez_y_sin_ia(construir_runtime):
+    payload = cargar('instagram_publicacion_compartida')
+    entrada = payload['entry'][0]['messaging'][0]
+    entrada['message']['attachments'][0]['type'] = 'image'
+    llm = ScriptLLM()
+    _, runtime, cliente = construir_runtime(llm, entrada)
+    [primero] = normalizar_eventos(payload, runtime.cuentas['instagram'])
+    segundo = replace(primero, key=f'{primero.key}-2', event_id='mid.otro')
+    await runtime.store.guardar_eventos([primero])
+    assert await runtime.consumidor.paso() and await runtime.consumidor.paso()
+    await runtime.store.guardar_eventos([segundo])
+    cliente.enviados.clear()
+    assert await runtime.consumidor.paso()
+    assert not await runtime.consumidor.paso()
+    assert not cliente.enviados and llm.cantidad == 0
+    assert await runtime.store.estado(segundo.key) == 'done'
+
+
+@pytest.mark.parametrize('con_disparador', [False, True])
+async def test_anuncio_sin_texto_se_responde_tras_la_tolerancia_con_ficha_o_menu(construir_runtime, con_disparador):
+    payload = cargar('instagram_anuncio_click_to_direct')
+    entrada = payload['entry'][0]['messaging'][0]
+    anuncio = entrada.pop('message')['referral']
+    entrada['referral'] = anuncio
+    llm = ScriptLLM()
+    _, runtime, cliente = construir_runtime(llm, entrada)
+    if con_disparador:
+        await runtime.disparadores.guardar(
+            Disparador('anuncio', (), 'ficha_programa', {'programa': SALUD}, anuncio['ad_id']))
+    ts = runtime.consumidor.ahora()
+    [evento] = normalizar_eventos(payload, runtime.cuentas['instagram'])
+    await runtime.store.guardar_eventos([evento])
+    assert not await runtime.consumidor.paso()
+    runtime.consumidor.ahora = lambda: ts + timedelta(seconds=11)
+    assert await runtime.consumidor.paso() and await runtime.consumidor.paso()
+    textos = [m.texto for _, m in cliente.enviados if hasattr(m, 'texto')]
+    if con_disparador:
+        assert any(SALUD in t for t in textos)
+    else:
+        assert vistas.TEXTO_REFERENCIA_ACLARAR in textos
+    assert llm.cantidad == 0
 
 
 async def test_referencia_sin_epigrafe_del_webhook_usa_publicacion_de_graph(construir_runtime):

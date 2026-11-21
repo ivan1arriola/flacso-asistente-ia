@@ -154,6 +154,32 @@ async def test_registrar_apertura_guarda_un_turno_con_la_respuesta_fija():
     assert [m.text for m in llamadas[0].history] == ["(comentario)", "Le enviamos un mensaje."]
 
 
+async def test_adjunto_sin_texto_la_primera_vez_responde_el_aviso_fijo_con_menu_sin_ia():
+    llm = ScriptLLM()
+    agente, store, _ = armar(llm, DIPLOMAS)
+    r = await agente.adjunto_sin_texto(mensaje(""))
+    assert r.texto == vistas.TEXTO_ADJUNTO_SIN_TEXTO
+    assert r.opciones == vistas.MENU_INICIAL
+    assert (await sesion_de(store)).opciones == vistas.MENU_INICIAL
+    assert llm.cantidad == 0
+
+
+async def test_adjunto_sin_texto_cuando_ya_se_aviso_no_repite_y_no_guarda_nada():
+    agente, store, _ = armar(ScriptLLM(), DIPLOMAS)
+    await agente.adjunto_sin_texto(mensaje(""))
+    historial = list((await sesion_de(store)).history)
+    assert await agente.adjunto_sin_texto(mensaje("")) is None
+    assert (await sesion_de(store)).history == historial
+
+
+async def test_adjunto_sin_texto_cuando_el_aviso_salio_del_historial_vuelve_a_avisar():
+    agente, store, _ = armar(ScriptLLM(), DIPLOMAS, limits=Limits(history_max_messages=2))
+    await agente.adjunto_sin_texto(mensaje(""))
+    await agente.reply(mensaje("hola"))
+    r = await agente.adjunto_sin_texto(mensaje(""))
+    assert r.texto == vistas.TEXTO_ADJUNTO_SIN_TEXTO
+
+
 async def test_un_pedido_vencido_y_una_confirmacion_suelta_explica_que_venció_y_ofrece_el_menu():
     agente, store, _ = armar(ScriptLLM(), DIPLOMAS)
     await _guardar(store, estado=EstadoConversacion(pedido_expirado=True))

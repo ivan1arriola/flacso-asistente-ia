@@ -325,7 +325,7 @@ def test_normalizar_eventos_ignora_casos_no_elegibles(cuenta_instagram: MetaCuen
     }
     assert normalizar_eventos(payload_recibos, cuenta_instagram) == []
 
-    # 6. Adjuntos sin texto
+    # 6. Adjuntos sin texto: ya no se ignoran, el núcleo avisa una vez (ver test_eventos_caminos)
     payload_adjunto_sin_texto = {
         "object": "instagram",
         "entry": [
@@ -345,7 +345,8 @@ def test_normalizar_eventos_ignora_casos_no_elegibles(cuenta_instagram: MetaCuen
             }
         ],
     }
-    assert normalizar_eventos(payload_adjunto_sin_texto, cuenta_instagram) == []
+    [adjunto] = normalizar_eventos(payload_adjunto_sin_texto, cuenta_instagram)
+    assert (adjunto.text, adjunto.referencia_tipo) == ("", "adjunto")
 
     # 7. Payload corrupto o no dict
     assert normalizar_eventos({}, cuenta_instagram) == []

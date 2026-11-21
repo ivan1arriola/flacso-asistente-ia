@@ -15,7 +15,6 @@ from helpers import (
     sesion_de,
 )
 
-from asistente.application.agent import FALLBACK_REPLY
 from asistente.application.guardrails import trim_history
 from asistente.application.llm import Message, ToolCall, ToolResult
 from asistente.application.respuestas import vistas
@@ -114,8 +113,23 @@ async def test_si_falla_el_proveedor_se_responde_el_mensaje_alternativo():
         async def generate(self, *args, **kwargs):
             raise RuntimeError("sin red")
 
+    agente, store, _ = armar(Roto(), correo="inscripciones@ejemplo.test")
+    r = await agente.responder(mensaje("qué propuestas hay sobre educación"))
+    assert r.texto == vistas.texto_fallo_proveedor("inscripciones@ejemplo.test")
+    assert "inscripciones@ejemplo.test" in r.texto
+    assert r.opciones == vistas.MENU_INICIAL
+    assert (await sesion_de(store)).opciones == vistas.MENU_INICIAL
+    # El menú sigue funcionando sin IA: elegir «Eventos» no llama al proveedor roto.
+    assert "eventos" in (await agente.reply(mensaje("3"))).lower()
+
+
+async def test_fallo_del_proveedor_sin_correo_configurado_remite_a_inscripciones():
+    class Roto:
+        async def generate(self, *args, **kwargs):
+            raise RuntimeError("sin red")
+
     agente, _, _ = armar(Roto())
-    assert await agente.reply(mensaje("qué propuestas hay sobre educación")) == FALLBACK_REPLY
+    assert "escriba a Inscripciones" in await agente.reply(mensaje("algo"))
 
 
 # --- Lo que se guarda --------------------------------------------------------------------

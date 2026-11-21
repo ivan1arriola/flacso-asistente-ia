@@ -66,6 +66,7 @@ def test_normalizar_en_messenger_acepta_el_objeto_page():
         _item({"mid": "m", "text": "x"}, read={}),
         _item({"mid": "m", "text": "x"}, reaction={}),
         _item({"mid": "m", "text": "x", "is_echo": True}),
+        _item({"mid": "m", "is_echo": True, "attachments": [{"type": "image", "payload": {"url": "u"}}]}),
     ],
 )
 def test_normalizar_descarta_items_ajenos_propios_ecos_y_recibos(item):
@@ -94,6 +95,17 @@ def test_normalizar_cuando_un_item_lanza_descarta_solo_ese():
     assert [e.event_id for e in eventos] == ["m2"]
 
 
+@pytest.mark.parametrize("tipo", ["image", "audio", "file", "video"])
+def test_adjunto_sin_texto_es_un_evento_de_texto_vacio_marcado_como_adjunto(tipo):
+    e = _uno(_item({"mid": "m1", "attachments": [{"type": tipo, "payload": {"url": "u"}}]}))
+    assert (e.text, e.referencia_tipo, e.event_id, e.solo_atribucion) == ("", "adjunto", "m1", False)
+
+
+def test_adjunto_con_texto_sigue_siendo_un_mensaje_de_texto_normal():
+    e = _uno(_item({"mid": "m1", "text": "mirá", "attachments": [{"type": "image", "payload": {}}]}))
+    assert (e.text, e.referencia_tipo) == ("mirá", "")
+
+
 # --- texto, quick replies y postbacks ----------------------------------------------------------
 
 
@@ -110,7 +122,7 @@ def test_quick_reply_tiene_prioridad_sobre_el_texto():
 
 @pytest.mark.parametrize(
     "mensaje",
-    [{"text": "sin mid"}, {"mid": "m1", "text": ""}, {"mid": "m1"}, {"mid": "m1", "attachments": [{"type": "image"}]}],
+    [{"text": "sin mid"}, {"mid": "m1", "text": ""}, {"mid": "m1"}, {"attachments": [{"type": "image"}]}],
 )
 def test_mensaje_sin_mid_o_sin_texto_ni_referencia_se_descarta(mensaje):
     _ninguno(_item(mensaje))
@@ -176,9 +188,9 @@ def test_adjunto_con_enlace_de_instagram_extrae_el_codigo_de_la_publicacion():
     assert (e.referencia_tipo, e.referencia_codigo) == ("publicacion", "CODIGO1")
 
 
-def test_adjuntos_de_tipo_desconocido_vacios_o_mal_formados_se_ignoran():
-    _ninguno(_adjuntos({"type": "image", "payload": {"url": "https://x"}}, {"type": "share", "payload": {}}, "x"))
+def test_adjuntos_mal_formados_o_vacios_no_generan_evento():
     _ninguno(_item({"mid": "m", "attachments": "no es lista"}))
+    _ninguno(_item({"mid": "m", "attachments": []}))
 
 
 def test_mencion_de_historia_sin_texto_se_descarta_y_con_texto_se_conserva():

@@ -24,11 +24,6 @@ from asistente.domain.conversacion import ProgramaConsultado, transicion
 log = logging.getLogger(__name__)
 PrepararRespuesta = Callable[[Respuesta, Sesion | None], Awaitable[None]]
 
-FALLBACK_REPLY = (
-    "No pudimos completar su consulta en este momento. Intente nuevamente en unos minutos "
-    "o escriba a Inscripciones."
-)
-
 # Lo que queda en el historial en lugar de datos personales.
 _USUARIO_REDACTADO = "(datos para el pedido de información)"
 _RESPUESTA_REDACTADA = "(respuesta del pedido de información)"
@@ -97,7 +92,9 @@ class Agent:
         hoy: Callable[[], date] = date.today,
         reloj: Callable[[], float] = time.monotonic,
         limitador: LimitadorFrecuencia | None = None,
+        correo: str = "",
     ) -> None:
+        self._correo = correo
         self._store = store
         self._catalogo = catalogo
         self._selector = selector
@@ -153,8 +150,8 @@ class Agent:
                     respuesta = await self._turno(sesion, message, texto_efectivo, elegida)
                 except Exception:
                     log.exception("Falló el proveedor de IA")
-                    respuesta = Respuesta(FALLBACK_REPLY)
-                    sesion.opciones = ()
+                    respuesta = Respuesta(vistas.texto_fallo_proveedor(self._correo), vistas.MENU_INICIAL)
+                    sesion.opciones = vistas.MENU_INICIAL
             await self._guardar_turno(message, sesion, respuesta, preparar)
             return respuesta
 
@@ -171,6 +168,25 @@ class Agent:
             return await self._catalogo.ejecutar(nombre, args, ctx)
 
         return await self._abrir(message, salida, preparar)
+
+    async def adjunto_sin_texto(
+        self, message: IncomingMessage, *, preparar: PrepararRespuesta | None = None,
+    ) -> Respuesta | None:
+        """Aviso fijo con el menú, sin IA; None si ya se le avisó en esta conversación.
+
+        shortcut: «ya se avisó» se lee del historial guardado (sin marca de tiempo); vuelve a avisar
+        cuando el historial lo recorta o la sesión vence.
+        """
+        async with self._locks.acquire(message.session_key):
+            sesion = await self._store.load(message.session_key)
+            if any(m.role == "assistant" and m.text == vistas.TEXTO_ADJUNTO_SIN_TEXTO for m in sesion.history):
+                return None
+            respuesta = self._cerrar(
+                sesion, vistas.TEXTO_ADJUNTO_ORIGEN,
+                Salida(vistas.TEXTO_ADJUNTO_SIN_TEXTO, vistas.MENU_INICIAL),
+            )
+            await self._guardar_turno(message, sesion, respuesta, preparar)
+            return respuesta
 
     async def registrar_apertura(
         self, message: IncomingMessage, respuesta: Respuesta, *, preparar: PrepararRespuesta | None = None,

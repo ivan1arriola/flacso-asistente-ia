@@ -208,6 +208,10 @@ class MetaEventStore:
                 await conn.execute(inbox.update().where(
                     inbox.c.status == 'attribution', inbox.c.occurred_at < ahora - _VENTANA_ATRIBUCION,
                 ).values(status='expired', text='', **_SIN_REFERENCIA))
+                # Un anuncio que ningún mensaje reclamó en la tolerancia se responde solo (ficha o menú).
+                await conn.execute(inbox.update().where(
+                    inbox.c.status == 'attribution', inbox.c.occurred_at < ahora - _TOLERANCIA_ATRIBUCION,
+                ).values(status='pending', codigo=''))
             row = (await conn.execute(select(inbox).where(
                 inbox.c.status == 'pending'
             ).order_by(inbox.c.orden).limit(1))).mappings().first()
