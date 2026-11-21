@@ -469,6 +469,64 @@ Cómo se hace:
 
 Paralelismo: 2 o 3 subagentes Sonnet por grupos de módulos, con Haiku para el armado mecánico.
 
+## F. Revisión adversarial de Codex (posterior a la implementación)
+
+Codex revisó la rama contra `main` y pidió frenar el despliegue hasta corregir estos cuatro puntos. Cada uno lleva su test y entra antes de fusionar. Orden: F.1 → F.2 → F.4 → F.3.
+
+### F.1 Moderación en modo ensayo con acciones reales (alta) — **decisión pendiente**
+
+**Problema.** Al desatar la moderación de `meta_send_enabled` (A.1), un aviso llega con botones aunque `META_SEND_ENABLED=false`. Las decisiones de Telegram y del panel llaman al cliente real de Instagram: «Eliminar» en un ensayo borra un comentario real de forma irreversible. `docs/operacion.md` dice que en ensayo no se ofrecen esas decisiones.
+
+**Choque con lo decidido.** Elegiste «moderar aunque no se envíen DMs». La propuesta mantiene esa decisión (los avisos siguen llegando) y limita lo que se puede tocar en Instagram:
+
+| Opción | En ensayo |
+|---|---|
+| **a. Avisos informativos (propuesta de Codex)** | El aviso llega sin botones de acción; no se modifica nada en Instagram. |
+| b. Solo acciones reversibles | Se ofrecen «Ocultar», «Mostrar» y «Falsa alarma»; «Eliminar» desaparece. |
+| c. Permiso propio | Nueva variable `META_MODERACION_ACCIONES_ENABLED`, independiente de los DMs, en la Zona de riesgo. |
+
+**Cambio (cualquiera de las tres).** El permiso de escritura se valida en el ejecutor compartido (`DecisionesModeracion.aplicar`), no solo al armar el aviso: así cubre Telegram, el panel y los avisos ya emitidos antes de cambiar la configuración. Una pulsación sobre una acción no permitida responde «En modo ensayo no se modifica Instagram.» y no cambia el estado.
+
+**Tests.** Ensayo + pulsar «Eliminar» en Telegram → sin llamada a Graph; ídem desde el panel; aviso emitido con envíos activos y pulsado después de pasar a ensayo → rechazado; con envíos activos → la acción se ejecuta.
+
+### F.2 Cambio de cuenta durante el recambio de configuración (alta)
+
+**Problema.** Durante el drenado (C, [agy 12]) el webhook sigue guardando eventos de la cuenta anterior. Si el cambio trae otro ID de cuenta, el consumidor nuevo lee la misma bandeja sin filtrar por `account_id` y responde con las credenciales de la cuenta nueva: Meta lo rechaza y el mensaje, que ya recibió 200, termina en revisión.
+
+**Cambio.**
+- `MetaEventStore` filtra pendientes y preparados por `(channel, account_id)` de las cuentas configuradas en el runtime (`infrastructure/meta/store.py`, `ConsumidorMeta.paso`).
+- Los eventos de una cuenta que ya no está configurada quedan en `review` con el motivo «cuenta ya no configurada», visibles en Estado, sin intentar enviarlos.
+- Mismo criterio para `ComentarioStore` (comentarios de otra cuenta de Instagram).
+
+**Tests.** Evento de la cuenta A pendiente + runtime con cuenta B → no se envía y queda en revisión con su motivo; evento de B → se procesa; recambio A→A (mismo ID, otro token) → se procesa normalmente.
+
+### F.3 Botón viejo de Telegram confirma otra sugerencia (media)
+
+**Problema.** Los botones identifican la publicación, no el intento de aviso. Si Telegram entrega el mensaje pero se pierde la respuesta HTTP, la publicación vuelve a `pendiente`; el siguiente intento recalcula y pisa `sugerido_*`. Pulsar «Confirmar» en el primer mensaje guarda vínculos que la persona no vio.
+
+**Cambio.**
+- Columna `intento` (entero) en `meta_publicaciones`, incrementada al reclamar (`pendiente → avisando`). Sin Alembic: se agrega con `ALTER TABLE … ADD COLUMN` idempotente al inicializar, documentado con un comentario `shortcut:`.
+- `callback_data`: `p:c:<media_id>:<intento>` y `p:n:<media_id>:<intento>` (sigue por debajo de 64 bytes).
+- `confirmar`/`descartar` exigen `intento` en el mismo `UPDATE … WHERE` que cambia el estado; si no coincide: «Ese aviso fue reemplazado por uno más nuevo.».
+- Un mensaje de un intento reemplazado se cierra sin botones cuando se detecta.
+
+**Tests.** Dos avisos de la misma publicación con sugerencias distintas → pulsar el primero se rechaza y no guarda; pulsar el segundo guarda lo que mostró; `callback_data` del caso más largo ≤ 64 bytes; fila creada antes de la columna nueva → se migra y funciona.
+
+### F.4 Paginación parcial tomada como lista completa (media)
+
+**Problema.** En `get_json_paginado`, desde la segunda página cualquier 400 o 404 (salvo `rest_no_route`) se toma como fin de la lista, aunque la primera página anunciara más páginas con `X-WP-TotalPages`. La lista parcial se cachea en memoria y en SQL como válida: puede faltar una cohorte o edición abierta y se pierde la copia completa.
+
+**Cambio.**
+- Con `X-WP-TotalPages`: cualquier fallo en una página ≤ total → `FuenteNoDisponible` (se conserva la última copia completa).
+- Sin el header: el fin solo se reconoce por la respuesta del contrato de WordPress (400 con `code == "rest_post_invalid_page_number"`) o por una página corta / sin ítems nuevos; cualquier otro 400/404 → `FuenteNoDisponible`.
+- Actualizar `docs/contrato-plugin-wordpress.md` con ese criterio.
+
+**Tests.** Total 3 y la página 2 da 404 → se sirve la copia completa anterior; sin header y 400 `rest_post_invalid_page_number` → fin normal; sin header y 400 con otro código → no disponible y copia anterior.
+
+### Verificación de F
+- `pytest -q --cov-fail-under=97` verde.
+- Opus revisa el diff de F; otra pasada de Codex adversarial sobre la rama.
+
 ## Verificación
 1. `pytest -q` verde por bloque, con la cobertura de ramas global en 90% o más (falla si baja) y el informe de ramas faltantes del área en 0.
 2. `docker build` y prueba de que la imagen sirve `/admin/static/admin.css`.
