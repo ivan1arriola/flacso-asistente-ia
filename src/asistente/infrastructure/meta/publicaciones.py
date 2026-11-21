@@ -10,7 +10,9 @@ import re
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
-from sqlalchemy import JSON, BigInteger, Column, DateTime, MetaData, String, Table, Text, select
+from sqlalchemy import (
+    JSON, BigInteger, Column, DateTime, Integer, MetaData, String, Table, Text, inspect, select, text,
+)
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -35,6 +37,7 @@ publicaciones = Table(
     _lista("sugerido_eventos"),
     Column("estado", String(20), nullable=False, index=True),
     Column("mensaje_id", BigInteger),  # del aviso de Telegram, para editarlo
+    Column("intento", Integer, nullable=False, default=0, server_default="0"),  # cuenta los avisos; los botones lo llevan
     Column("creado_en", DateTime(timezone=True), nullable=False),
     Column("actualizado_en", DateTime(timezone=True), nullable=False),
     Column("actualizado_por", String(80), nullable=False, default=""),
@@ -71,6 +74,12 @@ class PublicacionStore:
             if not self._ready:
                 async with self._engine.begin() as conn:
                     await conn.run_sync(_metadata.create_all)
+                    # shortcut: sin Alembic, la columna nueva se agrega a mano si falta; pasar a migraciones si el esquema crece.
+                    columnas = await conn.run_sync(
+                        lambda c: {x["name"] for x in inspect(c).get_columns(publicaciones.name)})
+                    if "intento" not in columnas:
+                        await conn.execute(text(
+                            f"ALTER TABLE {publicaciones.name} ADD COLUMN intento INTEGER NOT NULL DEFAULT 0"))
                 self._ready = True
 
     async def _actualizar(self, donde: list, valores: dict) -> bool:
@@ -113,9 +122,10 @@ class PublicacionStore:
             return [dict(f) for f in (await conn.execute(consulta)).mappings()]
 
     async def reclamar(self, publicacion_id: str) -> bool:
-        """pendiente → avisando, atómico: solo quien lo logra manda el aviso."""
+        """pendiente → avisando, atómico: solo quien lo logra manda el aviso. Cada reclamo es un intento nuevo."""
         return await self._actualizar([publicaciones.c.publicacion_id == publicacion_id,
-                                       publicaciones.c.estado == "pendiente"], {"estado": "avisando"})
+                                       publicaciones.c.estado == "pendiente"],
+                                      {"estado": "avisando", "intento": publicaciones.c.intento + 1})
 
     async def sugerir(self, publicacion_id: str, sugerido: dict[str, list[int]], enlace: str, epigrafe: str) -> None:
         """Guarda lo que se va a mostrar, antes de enviarlo, para que un toque rápido confirme exactamente eso."""
@@ -134,16 +144,22 @@ class PublicacionStore:
         await self._actualizar([publicaciones.c.publicacion_id == publicacion_id,
                                 publicaciones.c.estado == "avisando"], {"estado": "pendiente"})
 
-    async def confirmar(self, publicacion_id: str, quien: str) -> bool:
-        """Aplica lo sugerido; solo desde preguntada o avisando (dos toques no se pisan)."""
+    async def confirmar(self, publicacion_id: str, quien: str, intento: int | None) -> bool:
+        """Aplica lo sugerido; solo desde preguntada o avisando y solo si el botón es del último aviso."""
+        if intento is None:  # botón anterior a los intentos: no se sabe qué mostró
+            return False
         c = publicaciones.c
-        return await self._actualizar([c.publicacion_id == publicacion_id, c.estado.in_(_ABIERTOS)], {
+        return await self._actualizar([c.publicacion_id == publicacion_id, c.estado.in_(_ABIERTOS),
+                                       c.intento == intento], {
             "programas": c.sugerido_programas, "seminarios": c.sugerido_seminarios, "eventos": c.sugerido_eventos,
             "estado": "etiquetada", "actualizado_por": quien[:80]})
 
-    async def descartar(self, publicacion_id: str, quien: str) -> bool:
+    async def descartar(self, publicacion_id: str, quien: str, intento: int | None) -> bool:
+        if intento is None:
+            return False
         c = publicaciones.c
-        return await self._actualizar([c.publicacion_id == publicacion_id, c.estado.in_(_ABIERTOS)], {
+        return await self._actualizar([c.publicacion_id == publicacion_id, c.estado.in_(_ABIERTOS),
+                                       c.intento == intento], {
             "estado": "sin_vinculo", "actualizado_por": quien[:80]})
 
     async def guardar(self, publicacion_id: str, vinculos: dict[str, list[int]], quien: str) -> bool:

@@ -78,7 +78,7 @@ async def test_avisada_cuando_alguien_ya_decidio_guarda_el_mensaje_sin_reabrirla
     await store.insertar("111")
     await store.reclamar("111")
     await store.sugerir("111", SUGERIDO, "https://i/p/A/", "Epígrafe")
-    await store.confirmar("111", "ana")
+    await store.confirmar("111", "ana", 1)
     await store.avisada("111", 1001)
     fila = await store.obtener("111")
     assert fila["estado"] == "etiquetada" and fila["mensaje_id"] == 1001
@@ -102,7 +102,7 @@ async def test_confirmar_desde_preguntada_aplica_exactamente_lo_sugerido(store):
     await store.reclamar("111")
     await store.sugerir("111", SUGERIDO, "https://i/p/A/", "Epígrafe")
     await store.avisada("111", 1001)
-    assert await store.confirmar("111", "ana") is True
+    assert await store.confirmar("111", "ana", 1) is True
     fila = await store.obtener("111")
     assert (fila["programas"], fila["seminarios"], fila["eventos"]) == ([1], [3], [50])
     assert fila["estado"] == "etiquetada" and fila["actualizado_por"] == "ana"
@@ -112,13 +112,13 @@ async def test_confirmar_desde_avisando_tambien_vale_si_el_toque_llega_antes_que
     await store.insertar("111")
     await store.reclamar("111")
     await store.sugerir("111", SUGERIDO, "", "x")
-    assert await store.confirmar("111", "ana") is True
+    assert await store.confirmar("111", "ana", 1) is True
 
 
 @pytest.mark.parametrize("estado", ["pendiente", "etiquetada", "sin_vinculo"])
 async def test_confirmar_desde_un_estado_que_no_espera_decision_no_cambia_nada(store, estado):
     await store.insertar("111", estado=estado)
-    assert await store.confirmar("111", "ana") is False
+    assert await store.confirmar("111", "ana", 1) is False
     assert (await store.obtener("111"))["estado"] == estado
 
 
@@ -126,19 +126,19 @@ async def test_dos_confirmaciones_simultaneas_aplican_una_sola(store):
     await store.insertar("111")
     await store.reclamar("111")
     await store.sugerir("111", SUGERIDO, "", "x")
-    assert (await asyncio.gather(store.confirmar("111", "ana"), store.confirmar("111", "beto"))).count(True) == 1
+    assert (await asyncio.gather(store.confirmar("111", "ana", 1), store.confirmar("111", "beto", 1))).count(True) == 1
 
 
 async def test_descartar_desde_preguntada_la_deja_sin_vinculo(store):
     await store.insertar("111")
     await store.reclamar("111")
-    assert await store.descartar("111", "ana") is True
+    assert await store.descartar("111", "ana", 1) is True
     assert (await store.obtener("111"))["estado"] == "sin_vinculo"
 
 
 async def test_descartar_desde_un_estado_final_no_cambia_nada(store):
     await store.insertar("111", estado="etiquetada")
-    assert await store.descartar("111", "ana") is False
+    assert await store.descartar("111", "ana", 1) is False
 
 
 async def test_guardar_con_varios_vinculos_la_deja_etiquetada(store):
@@ -178,3 +178,43 @@ def test_codigo_de_publicacion_con_una_url_malformada_devuelve_vacio():
     from asistente.infrastructure.meta.publicaciones import codigo_de_publicacion
 
     assert codigo_de_publicacion("https://[::1/p/ABCDE/") == ""
+
+
+async def test_reclamar_cada_vez_suma_un_intento_y_el_boton_del_anterior_no_confirma(store):
+    await store.insertar("111")
+    await store.reclamar("111")
+    await store.sugerir("111", SUGERIDO, "", "x")
+    await store.devolver("111")
+    await store.reclamar("111")
+    assert (await store.obtener("111"))["intento"] == 2
+    assert await store.confirmar("111", "ana", 1) is False
+    assert await store.descartar("111", "ana", 1) is False
+    assert await store.confirmar("111", "ana", None) is False
+    assert await store.descartar("111", "ana", None) is False
+    assert (await store.obtener("111"))["estado"] == "avisando"
+    assert await store.confirmar("111", "ana", 2) is True
+
+
+async def test_inicializar_con_la_tabla_creada_sin_la_columna_intento_la_migra_y_funciona(tmp_path):
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    url = f"sqlite+aiosqlite:///{tmp_path / 'vieja.db'}"
+    viejo = create_async_engine(url)
+    async with viejo.begin() as conn:
+        await conn.execute(text(
+            "CREATE TABLE meta_publicaciones (publicacion_id VARCHAR(64) PRIMARY KEY, enlace TEXT NOT NULL, "
+            "epigrafe VARCHAR(300) NOT NULL, fecha DATETIME, programas JSON NOT NULL, seminarios JSON NOT NULL, "
+            "eventos JSON NOT NULL, sugerido_programas JSON NOT NULL, sugerido_seminarios JSON NOT NULL, "
+            "sugerido_eventos JSON NOT NULL, estado VARCHAR(20) NOT NULL, mensaje_id BIGINT, creado_en DATETIME NOT NULL, "
+            "actualizado_en DATETIME NOT NULL, actualizado_por VARCHAR(80) NOT NULL)"))
+        await conn.execute(text(
+            "INSERT INTO meta_publicaciones VALUES ('111', '', '', NULL, '[]', '[]', '[]', '[]', '[]', '[]', "
+            "'pendiente', NULL, '2026-11-01', '2026-11-01', '')"))
+    await viejo.dispose()
+    s = PublicacionStore(url)
+    try:
+        assert (await s.obtener("111"))["intento"] == 0
+        assert await s.reclamar("111") is True and (await s.obtener("111"))["intento"] == 1
+    finally:
+        await s.close()

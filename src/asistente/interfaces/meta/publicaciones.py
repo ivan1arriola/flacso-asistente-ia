@@ -30,7 +30,8 @@ ANTIGUEDAD = timedelta(days=30)
 MAX_AVISOS = 10
 PAUSA_AVISOS = 1.5  # Telegram admite unos 20 mensajes por minuto en un grupo
 _UMBRAL_EVENTO = 0.75
-_ID = re.compile(r"[0-9]{1,40}")  # con 40 dígitos «p:c:<id>» cabe de sobra en los 64 bytes de callback_data
+REEMPLAZADO = "Ese aviso fue reemplazado por uno más nuevo."
+_ID = re.compile(r"[0-9]{1,40}")  # con 40 dígitos «p:c:<id>:<intento>» (intento de hasta 9) cabe de sobra en los 64 bytes de callback_data
 
 
 @dataclass(frozen=True)
@@ -197,9 +198,9 @@ class Publicaciones:
             (*(p.nombre for p in programas), *(f"{e.titulo} (evento)" for e in eventos)),
         )
 
-    def _botones(self, publicacion_id: str, hay_sugerencia: bool) -> list[list[tuple[str, str]]]:
-        fila = [("✅ Confirmar sugerencia", f"{PREFIJO}:c:{publicacion_id}")] if hay_sugerencia else []
-        fila.append(("∅ Sin vínculo", f"{PREFIJO}:n:{publicacion_id}"))
+    def _botones(self, publicacion_id: str, intento: int, hay_sugerencia: bool) -> list[list[tuple[str, str]]]:
+        fila = [("✅ Confirmar sugerencia", f"{PREFIJO}:c:{publicacion_id}:{intento}")] if hay_sugerencia else []
+        fila.append(("∅ Sin vínculo", f"{PREFIJO}:n:{publicacion_id}:{intento}"))
         if self.base_url.strip().lower().startswith("https://"):
             fila.append(("✏️ Editar en el panel", f"{self.base_url.rstrip('/')}/admin/publicaciones/{publicacion_id}"))
         return [fila]
@@ -210,7 +211,7 @@ class Publicaciones:
             return False
         try:
             fila = await self.store.obtener(publicacion_id)
-            epigrafe, enlace = fila["epigrafe"], fila["enlace"]
+            epigrafe, enlace, intento = fila["epigrafe"], fila["enlace"], fila["intento"]
             if not epigrafe or not enlace:
                 publicacion = await self.instagram.obtener_publicacion(publicacion_id)
                 if publicacion is not None:
@@ -221,7 +222,7 @@ class Publicaciones:
             sugerido = " · ".join(sugerencia.nombres) or "ningún programa, seminario ni evento (elija en el panel)"
             texto = (f"📌 Publicación nueva\n«{epigrafe[:300] or 'sin epígrafe'}»\n{enlace}\n\nSugerido: {sugerido}")
             mensaje_id, motivo = await self.telegram.enviar_con_botones(
-                texto, self._botones(publicacion_id, bool(sugerencia.nombres)))
+                texto, self._botones(publicacion_id, intento, bool(sugerencia.nombres)))
             if mensaje_id is None:
                 raise _AvisoRechazado(motivo)
         except Exception as exc:
@@ -269,19 +270,34 @@ class Publicaciones:
         nombres = await self._nombres(fila) if fila["estado"] == "etiquetada" else ""
         return f"✅ Vinculada por {quien}: {nombres}" if nombres else f"∅ Sin vínculo, marcada por {quien}."
 
-    async def confirmar(self, publicacion_id: str, quien: str, mensaje_id: int | None = None) -> Resultado:
-        if not await self.store.confirmar(publicacion_id, quien):
-            return Resultado(False, "Esa publicación ya fue resuelta o no existe.")
+    async def _decidir(self, aplicar, publicacion_id: str, quien: str, intento: int | None, mensaje_id: int | None,
+                       linea: Callable[[dict], Awaitable[str]], hecho: str) -> Resultado:
+        if await aplicar(publicacion_id, quien, intento):
+            fila = await self.store.obtener(publicacion_id)
+            await self._cerrar_aviso(fila, await linea(fila), mensaje_id)
+            return Resultado(True, hecho)
         fila = await self.store.obtener(publicacion_id)
-        await self._cerrar_aviso(fila, f"✅ Vinculada por {quien}: {await self._nombres(fila)}", mensaje_id)
-        return Resultado(True, "Vinculada.")
+        if fila and fila["estado"] in ("preguntada", "avisando"):
+            # Sigue abierta: el botón es de un aviso anterior. Ese mensaje se cierra, si sabemos cuál es.
+            if mensaje_id and mensaje_id != fila["mensaje_id"]:
+                await self._cerrar_aviso(fila, f"⚠️ {REEMPLAZADO}", mensaje_id)
+            return Resultado(False, REEMPLAZADO)
+        return Resultado(False, "Esa publicación ya fue resuelta o no existe.")
 
-    async def descartar(self, publicacion_id: str, quien: str, mensaje_id: int | None = None) -> Resultado:
-        if not await self.store.descartar(publicacion_id, quien):
-            return Resultado(False, "Esa publicación ya fue resuelta o no existe.")
-        fila = await self.store.obtener(publicacion_id)
-        await self._cerrar_aviso(fila, f"∅ Sin vínculo, marcada por {quien}.", mensaje_id)
-        return Resultado(True, "Marcada sin vínculo.")
+    async def confirmar(self, publicacion_id: str, quien: str, intento: int | None,
+                        mensaje_id: int | None = None) -> Resultado:
+        async def linea(fila):
+            return f"✅ Vinculada por {quien}: {await self._nombres(fila)}"
+
+        return await self._decidir(self.store.confirmar, publicacion_id, quien, intento, mensaje_id, linea, "Vinculada.")
+
+    async def descartar(self, publicacion_id: str, quien: str, intento: int | None,
+                        mensaje_id: int | None = None) -> Resultado:
+        async def linea(fila):
+            return f"∅ Sin vínculo, marcada por {quien}."
+
+        return await self._decidir(self.store.descartar, publicacion_id, quien, intento, mensaje_id, linea,
+                                   "Marcada sin vínculo.")
 
     async def guardar(self, publicacion_id: str, vinculos: dict[str, list[int]], quien: str) -> Resultado:
         """Edición desde el panel (0..N de cada tipo); también deja el aviso de Telegram al día."""

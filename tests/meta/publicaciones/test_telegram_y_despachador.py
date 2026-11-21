@@ -69,7 +69,7 @@ async def test_una_pulsacion_con_prefijo_m_va_a_la_moderacion(mundo):
 
 async def test_una_pulsacion_p_c_confirma_la_sugerencia_y_responde_a_quien_pulso(mundo):
     await mundo.servicio.buscar_nuevas()
-    await mundo.despachador.desde_telegram(_pulsacion("p:c:111"))
+    await mundo.despachador.desde_telegram(_pulsacion("p:c:111:1"))
     assert (await mundo.store.obtener("111"))["estado"] == "etiquetada"
     assert mundo.telegram.respuestas == [("cb1", "Vinculada.")]
     assert "Vinculada por ana" in mundo.telegram.ediciones[0][1] and mundo.telegram.ediciones[0][0] == 1001
@@ -77,15 +77,15 @@ async def test_una_pulsacion_p_c_confirma_la_sugerencia_y_responde_a_quien_pulso
 
 async def test_una_pulsacion_p_n_marca_sin_vinculo(mundo):
     await mundo.servicio.buscar_nuevas()
-    await mundo.despachador.desde_telegram(_pulsacion("p:n:111", usuario={"first_name": "Beto", "id": 7}))
+    await mundo.despachador.desde_telegram(_pulsacion("p:n:111:1", usuario={"first_name": "Beto", "id": 7}))
     assert (await mundo.store.obtener("111"))["actualizado_por"] == "Beto"
     assert mundo.telegram.respuestas == [("cb1", "Marcada sin vínculo.")]
 
 
 async def test_una_pulsacion_repetida_responde_que_ya_fue_resuelta(mundo):
     await mundo.servicio.buscar_nuevas()
-    await mundo.despachador.desde_telegram(_pulsacion("p:c:111"))
-    await mundo.despachador.desde_telegram(_pulsacion("p:c:111"))
+    await mundo.despachador.desde_telegram(_pulsacion("p:c:111:1"))
+    await mundo.despachador.desde_telegram(_pulsacion("p:c:111:1"))
     assert "ya fue resuelta" in mundo.telegram.respuestas[-1][1]
 
 
@@ -97,7 +97,7 @@ async def test_una_pulsacion_con_datos_invalidos_o_prefijo_desconocido_solo_apag
 
 async def test_una_pulsacion_de_publicaciones_sin_el_servicio_activo_solo_apaga_el_cargando(mundo):
     sin_servicio = DespachadorTelegram(mundo.telegram, frozenset(), mundo.decisiones, None)
-    await sin_servicio.desde_telegram(_pulsacion("p:c:111"))
+    await sin_servicio.desde_telegram(_pulsacion("p:c:111:1"))
     assert mundo.telegram.respuestas == [("cb1", "")]
 
 
@@ -108,11 +108,11 @@ async def test_una_pulsacion_de_moderacion_sin_moderacion_activa_solo_apaga_el_c
 
 
 async def test_una_pulsacion_de_otro_chat_se_ignora_sin_responder(mundo):
-    await mundo.despachador.desde_telegram(_pulsacion("p:c:111", chat="-999"))
+    await mundo.despachador.desde_telegram(_pulsacion("p:c:111:1", chat="-999"))
     assert mundo.telegram.respuestas == [] and mundo.decisiones.recibidas == []
 
 
-@pytest.mark.parametrize("dato", ["p:c:111", "m:h:c1"])
+@pytest.mark.parametrize("dato", ["p:c:111:1", "m:h:c1"])
 async def test_una_pulsacion_de_un_usuario_no_autorizado_responde_no_autorizado(mundo, dato):
     d = DespachadorTelegram(mundo.telegram, frozenset({"7"}), mundo.decisiones, mundo.servicio)
     await d.desde_telegram(_pulsacion(dato))
@@ -276,3 +276,15 @@ async def test_boton_de_prueba_cuando_llega_por_el_webhook_responde_que_se_recib
     assert r.status_code == 200
     assert mundo.telegram.respuestas == [("cb1", "Botón de prueba recibido correctamente.")]
     assert mundo.decisiones.recibidas == []
+
+
+async def test_una_pulsacion_con_el_formato_viejo_sin_intento_se_rechaza_y_lo_dice(mundo):
+    await mundo.servicio.buscar_nuevas()
+    await mundo.despachador.desde_telegram(_pulsacion("p:c:111"))
+    assert mundo.telegram.respuestas == [("cb1", "Ese aviso fue reemplazado por uno más nuevo.")]
+    assert (await mundo.store.obtener("111"))["estado"] == "preguntada"
+
+
+async def test_una_pulsacion_con_intento_no_numerico_solo_apaga_el_cargando(mundo):
+    await mundo.despachador.desde_telegram(_pulsacion("p:c:111:x"))
+    assert mundo.telegram.respuestas == [("cb1", "")]

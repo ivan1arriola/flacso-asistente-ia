@@ -10,6 +10,7 @@ from asistente.interfaces.meta import publicaciones as pub
 from asistente.interfaces.meta.moderacion import PREFIJO as PREFIJO_MODERACION
 
 log = logging.getLogger(__name__)
+_INTENTO = re.compile(r"[0-9]{1,9}")
 _COMANDO = re.compile(r"/publicaciones(?:@\w+)?")
 
 
@@ -62,13 +63,15 @@ class DespachadorTelegram:
             await self._telegram.responder_pulsacion(pulsacion_id, "")
 
     async def _decidir_publicacion(self, pulsacion: dict, usuario: dict, pulsacion_id: str, mensaje_id) -> None:
-        partes = str(pulsacion.get("data", "")).split(":", 2)
+        partes = str(pulsacion.get("data", "")).split(":")
         quien = str(usuario.get("username") or usuario.get("first_name") or usuario.get("id", ""))[:60]
-        if len(partes) != 3 or partes[1] not in ("c", "n") or not pub.es_media_id(partes[2]):
+        if (len(partes) not in (3, 4) or partes[1] not in ("c", "n") or not pub.es_media_id(partes[2])
+                or (len(partes) == 4 and not _INTENTO.fullmatch(partes[3]))):
             await self._telegram.responder_pulsacion(pulsacion_id, "")
             return
         accion = self._publicaciones.confirmar if partes[1] == "c" else self._publicaciones.descartar
-        resultado = await accion(partes[2], quien, mensaje_id if isinstance(mensaje_id, int) else None)
+        intento = int(partes[3]) if len(partes) == 4 else None  # sin intento: botón de un aviso anterior a esta versión
+        resultado = await accion(partes[2], quien, intento, mensaje_id if isinstance(mensaje_id, int) else None)
         await self._telegram.responder_pulsacion(pulsacion_id, resultado.mensaje)
 
     async def _mensaje(self, mensaje: dict) -> None:

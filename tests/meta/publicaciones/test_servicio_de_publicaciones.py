@@ -11,9 +11,9 @@ from asistente.interfaces.meta.publicaciones import (
 )
 from dobles_publicaciones import (
     AHORA, CHARLA, MAESTRIA, SEMINARIO, CatalogoCaido, EventosCaidos, InstagramFalso, TelegramFalso,
-    armar_servicio, cerrar, evento, publicacion,
+    armar_servicio, catalogo, cerrar, evento, publicacion,
 )
-from helpers import RepoEventos
+from helpers import RepoEventos, RepoProgramas
 from zoneinfo import ZoneInfo
 
 MONTEVIDEO = ZoneInfo("America/Montevideo")
@@ -267,7 +267,7 @@ async def test_avisar_con_sugerencia_muestra_epigrafe_enlace_sugerido_y_tres_bot
     texto, botones = e.telegram.mensajes[0]
     assert texto.startswith("📌 Publicación nueva\n«Abrimos ") and "https://www.instagram.com/p/COD111/" in texto
     assert f"Sugerido: {MAESTRIA} · {CHARLA} (evento)" in texto
-    assert botones == [[("✅ Confirmar sugerencia", "p:c:111"), ("∅ Sin vínculo", "p:n:111"),
+    assert botones == [[("✅ Confirmar sugerencia", "p:c:111:1"), ("∅ Sin vínculo", "p:n:111:1"),
                         ("✏️ Editar en el panel", "https://ia.flacso.edu.uy/admin/publicaciones/111")]]
     assert all(len(d.encode()) <= 64 for _, d in botones[0])
 
@@ -328,14 +328,14 @@ async def armar_aviso(construir, **kw):
 async def test_confirmar_aplica_lo_que_mostro_el_aviso_aunque_wordpress_cambie_despues(construir):
     e = await armar_aviso(construir)
     e.servicio.catalogo, e.servicio.eventos = CatalogoCaido(), EventosCaidos()
-    assert (await e.servicio.confirmar("111", "ana")).ok
+    assert (await e.servicio.confirmar("111", "ana", 1)).ok
     fila = await e.store.obtener("111")
     assert (fila["programas"], fila["eventos"], fila["estado"]) == ([1], [50], "etiquetada")
 
 
 async def test_confirmar_edita_el_aviso_con_quien_lo_hizo_y_sin_botones(construir):
     e = await armar_aviso(construir)
-    await e.servicio.confirmar("111", "ana")
+    await e.servicio.confirmar("111", "ana", 1)
     [(mensaje_id, texto, botones)] = e.telegram.ediciones
     assert mensaje_id == 1001 and botones is None
     assert f"✅ Vinculada por ana: {MAESTRIA} · {CHARLA} (evento)" in texto
@@ -343,28 +343,28 @@ async def test_confirmar_edita_el_aviso_con_quien_lo_hizo_y_sin_botones(construi
 
 async def test_confirmar_con_el_mensaje_de_la_pulsacion_edita_ese_mensaje(construir):
     e = await armar_aviso(construir)
-    await e.servicio.confirmar("111", "ana", 777)
+    await e.servicio.confirmar("111", "ana", 1, 777)
     assert e.telegram.ediciones[0][0] == 777
 
 
 async def test_confirmar_una_publicacion_ya_resuelta_avisa_que_no_corresponde(construir):
     e = await armar_aviso(construir)
-    await e.servicio.confirmar("111", "ana")
-    r = await e.servicio.confirmar("111", "beto")
+    await e.servicio.confirmar("111", "ana", 1)
+    r = await e.servicio.confirmar("111", "beto", 1)
     assert not r.ok and "ya fue resuelta" in r.mensaje and len(e.telegram.ediciones) == 1
 
 
 async def test_descartar_deja_sin_vinculo_edita_el_aviso_y_nunca_mas_se_pregunta(construir):
     e = await armar_aviso(construir)
-    assert (await e.servicio.descartar("111", "ana")).ok
+    assert (await e.servicio.descartar("111", "ana", 1)).ok
     assert "∅ Sin vínculo, marcada por ana." in e.telegram.ediciones[0][1]
     assert await e.servicio.buscar_nuevas() == (0, "") and len(e.telegram.mensajes) == 1
 
 
 async def test_descartar_una_publicacion_ya_resuelta_no_hace_nada(construir):
     e = await armar_aviso(construir)
-    await e.servicio.descartar("111", "ana")
-    assert not (await e.servicio.descartar("111", "beto")).ok
+    await e.servicio.descartar("111", "ana", 1)
+    assert not (await e.servicio.descartar("111", "beto", 1)).ok
 
 
 async def test_guardar_con_tres_eventos_y_un_posgrado_guarda_los_cuatro_y_edita_el_aviso(construir):
@@ -404,7 +404,7 @@ async def test_guardar_con_wordpress_caido_nombra_lo_vinculado_por_su_id(constru
 
 async def test_si_telegram_no_deja_editar_el_aviso_la_decision_igual_se_guarda(construir):
     e = await armar_aviso(construir, telegram=TelegramFalso(falla_edicion=True))
-    assert (await e.servicio.confirmar("111", "ana")).ok
+    assert (await e.servicio.confirmar("111", "ana", 1)).ok
     assert (await e.store.obtener("111"))["estado"] == "etiquetada"
 
 
@@ -525,7 +525,7 @@ async def test_avisar_si_se_descarto_en_telegram_mientras_se_enviaba_deja_la_lin
     enviar = e.telegram.enviar_con_botones
 
     async def enviar_y_descartar(texto, botones):
-        await e.store.descartar("111", "beto")
+        await e.store.descartar("111", "beto", 1)
         return await enviar(texto, botones)
 
     e.telegram.enviar_con_botones = enviar_y_descartar
@@ -555,3 +555,54 @@ async def test_vinculos_cuando_el_evento_de_hoy_ya_empezo_no_lo_cuenta_como_vige
     await e.store.insertar("111")
     await e.store.guardar("111", {"programas": [], "seminarios": [], "eventos": [50]}, "ana")
     assert await e.servicio.vinculos("111") == Vinculos((), ())
+
+
+async def reenviar_con_otra_sugerencia(e):
+    """El primer aviso llegó a Telegram pero se perdió la respuesta: vuelve a pendiente y el segundo sugiere otra cosa."""
+    await e.store.insertar("111", "https://www.instagram.com/p/COD111/", f"Abrimos {MAESTRIA}")
+    enviar = e.telegram.enviar_con_botones
+
+    async def perder_la_respuesta(texto, botones):
+        await enviar(texto, botones)
+        return None, "timeout"
+
+    e.telegram.enviar_con_botones = perder_la_respuesta
+    assert await e.servicio.avisar("111") is False
+    e.telegram.enviar_con_botones = enviar
+    e.servicio.catalogo = catalogo()  # el primer aviso se calculó con el catálogo vacío; el segundo, con programas
+    assert await e.servicio.avisar("111") is True
+
+
+async def test_pulsar_el_boton_de_un_aviso_reemplazado_se_rechaza_no_guarda_y_cierra_ese_mensaje(construir):
+    e = construir(programas=RepoProgramas([]))
+    await reenviar_con_otra_sugerencia(e)
+    assert [b[0][0][1] for _, b in e.telegram.mensajes][-1] == "p:c:111:2"
+    r = await e.servicio.confirmar("111", "ana", 1, 555)
+    assert not r.ok and r.mensaje == "Ese aviso fue reemplazado por uno más nuevo."
+    fila = await e.store.obtener("111")
+    assert fila["estado"] == "preguntada" and fila["programas"] == []
+    assert e.telegram.ediciones[-1][0] == 555 and e.telegram.ediciones[-1][2] is None
+    r = await e.servicio.descartar("111", "ana", 1)
+    assert not r.ok and (await e.store.obtener("111"))["estado"] == "preguntada" and len(e.telegram.ediciones) == 1
+
+
+async def test_pulsar_el_boton_del_aviso_vigente_guarda_lo_que_ese_aviso_mostro(construir):
+    e = construir(programas=RepoProgramas([]))
+    await reenviar_con_otra_sugerencia(e)
+    assert (await e.servicio.confirmar("111", "ana", 2, 1002)).ok
+    fila = await e.store.obtener("111")
+    assert fila["estado"] == "etiquetada" and fila["programas"] == [1]
+
+
+async def test_pulsar_un_boton_sin_intento_se_rechaza_como_aviso_reemplazado(construir):
+    e = await armar_aviso(construir)
+    r = await e.servicio.confirmar("111", "ana", None)
+    assert not r.ok and r.mensaje == "Ese aviso fue reemplazado por uno más nuevo."
+    assert (await e.store.obtener("111"))["estado"] == "preguntada"
+
+
+async def test_el_callback_data_mas_largo_entra_en_64_bytes(construir):
+    e = construir()
+    e.servicio.base_url = ""
+    botones = e.servicio._botones("9" * 40, 999_999_999, True)
+    assert max(len(d.encode()) for _, d in botones[0]) <= 64
