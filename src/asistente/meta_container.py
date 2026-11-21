@@ -204,13 +204,14 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
             almacen = ModeracionStore(settings.database_url)
             autorizados = frozenset(u.strip() for u in settings.telegram_usuarios_autorizados.split(",") if u.strip())
             runtime.decisiones = DecisionesModeracion(
-                almacen, runtime.comentarios, clientes["instagram"], telegram, autorizados
+                almacen, runtime.comentarios, clientes["instagram"], telegram, autorizados,
+                permite_eliminar=settings.meta_send_enabled,
             )
             runtime.avisos_moderacion = almacen
             telegram_moderacion = telegram
             runtime.recursos_extra = tuple(dict.fromkeys(r for r in (*runtime.recursos_extra, llm, telegram, almacen) if r is not None))
             clasificador = ClasificadorMixto(ClasificadorModeracion(llm), extra, permitidas)
-            moderacion = Moderacion(clasificador, telegram, almacen)
+            moderacion = Moderacion(clasificador, telegram, almacen, permite_eliminar=settings.meta_send_enabled)
         runtime.consumidor_comentarios = ConsumidorComentarios(
             AtenderComentario(app.agent, disparadores, clasificar, etiquetas), runtime.comentarios, clientes,
             sesiones=app.store,

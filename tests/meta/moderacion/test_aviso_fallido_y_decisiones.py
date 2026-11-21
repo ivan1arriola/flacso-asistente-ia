@@ -319,3 +319,13 @@ async def test_recuperar_interrumpidos_cuando_el_proceso_murio_antes_de_avisar_d
         assert (await store.obtener("visto"))["estado"] == "pendiente"
     finally:
         await store.close()
+
+
+async def test_reintentar_aviso_en_ensayo_cuando_telegram_responde_reenvia_sin_eliminar(tmp_path):
+    e = await _con_aviso_fallido(tmp_path, permite_eliminar=False)
+    try:
+        e.telegram.falla_envio = False
+        r = await e.decisiones.aplicar("c1", "reintentar_aviso", "panel:ana")
+        assert r.ok and [[d for _, d in f] for f in e.telegram.mensajes[0][1]] == [["m:h:c1"], ["m:f:c1"]]
+    finally:
+        await _cerrar(e)

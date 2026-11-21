@@ -216,7 +216,7 @@ y la IA de Gemini) y los manda a un chat de Telegram **con tres botones**: 🙈 
   Una palabra permitida también sirve para permitir un dominio (por ejemplo `instagram.com`; el de `flacso.edu.uy` ya está permitido).
 - **Cómo afinar**: la pantalla Moderación muestra, por capa, cuántos avisos fueron aciertos (ocultar o eliminar) y cuántos falsas alarmas
   (falsa alarma o volver a mostrar). Si una capa marca de más, se agrega la palabra a «permitidas»; si se escapan hostiles, a «extra».
-- Funciona solo con envíos reales activos (en ensayo no se piden decisiones que ejecutarían acciones reales).
+- En ensayo (`META_SEND_ENABLED=false`) los avisos llegan igual, pero solo con acciones reversibles: **Ocultar**, **Mostrar** y **Falsa alarma**. **Eliminar** no se ofrece (ni en Telegram ni en el panel) y, si se pulsa un botón viejo o se envía desde el panel, se rechaza con «En modo ensayo no se elimina en Instagram.» sin llamar a Instagram. Con envíos reales activos, Eliminar funciona con doble confirmación.
 - Lo marcado se ve también en el panel, **Moderación**, con las mismas acciones (por si Telegram falla). Quién decidió queda registrado.
 
 **Puesta en marcha**

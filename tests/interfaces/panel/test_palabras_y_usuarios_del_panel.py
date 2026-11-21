@@ -189,6 +189,21 @@ async def test_estado_cuando_entra_un_usuario_muestra_las_bandejas(con_disparado
     assert "No hay elementos pendientes de revisión." in pagina.text
 
 
+async def test_estado_cuando_una_revision_es_de_cuenta_no_configurada_la_muestra_en_castellano(con_disparadores):
+    panel, app = con_disparadores
+
+    async def revisiones():
+        return [{"clave_evento": "k1", "codigo": "account_not_configured"}]
+
+    app.state.runtime = SimpleNamespace(
+        disparadores=app.state.runtime.disparadores, start=sin_hacer, close=sin_hacer,
+        store=SimpleNamespace(recuentos=_recuentos, revisiones=revisiones), comentarios=None)
+    async with panel.http(app) as http:
+        await entrar(http)
+        pagina = await http.get("/admin/estado")
+    assert "Cuenta ya no configurada <code>account_not_configured</code>" in pagina.text
+
+
 async def _recuentos():
     return {}
 

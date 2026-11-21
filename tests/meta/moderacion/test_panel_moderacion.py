@@ -77,7 +77,7 @@ async def panel(tmp_path, monkeypatch):
     def crear(**cambios):
         base = dict(_env_file=None, admin_token="t" * 40, database_url=url, meta_instagram_account_id="17841400000000000",
                     meta_instagram_access_token="token-ficticio", meta_graph_api_version="v25.0",
-                    telegram_bot_token=TOKEN, telegram_chat_id="-100123", meta_moderacion_enabled=True,
+                    telegram_bot_token=TOKEN, telegram_chat_id="-100123", meta_moderacion_enabled=True, meta_send_enabled=True,
                     public_base_url="https://ia.ejemplo.uy")
         app = create_app(Settings(**{**base, **cambios}), None)
         return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE)
@@ -410,3 +410,33 @@ def _cfg(**cambios):
 def test_diagnostico_cuando_falta_algo_dice_que_es_y_si_no_falta_nada_dice_activa(cambios, webhook, ultimo, esperado):
     motivo = "http_401" if webhook is False else ""
     assert esperado in diagnostico_moderacion(_cfg(**cambios), webhook, motivo, ultimo, AHORA)
+
+
+# --- Ensayo: solo acciones reversibles ------------------------------------------------------------------
+
+
+async def test_panel_ensayo_cuando_se_lista_un_pendiente_no_ofrece_eliminar(panel):
+    crear, _, _, _ = panel
+    async with crear(meta_send_enabled=False) as http:
+        _, pagina = await entrar(http)
+    assert 'value="ocultar"' in pagina.text and 'value="falsa_alarma"' in pagina.text
+    assert 'value="eliminar"' not in pagina.text and "En modo ensayo no se puede eliminar" in pagina.text
+
+
+async def test_panel_ensayo_cuando_se_envia_eliminar_se_rechaza_sin_llamar_a_instagram(panel):
+    crear, url, llamadas, _ = panel
+    async with crear(meta_send_enabled=False) as http:
+        csrf, _ = await entrar(http)
+        r = await http.post("/admin/moderacion/accion",
+                            data={"csrf": csrf, "comentario_id": "c1", "accion": "eliminar", "confirmar": "si"})
+    assert _mensaje(r, "error") == "En modo ensayo no se elimina en Instagram."
+    assert llamadas["instagram"] == [] and await estado_de(url, "c1") == "pendiente"
+
+
+async def test_panel_ensayo_cuando_se_oculta_se_ejecuta(panel):
+    crear, url, llamadas, _ = panel
+    async with crear(meta_send_enabled=False) as http:
+        csrf, _ = await entrar(http)
+        r = await http.post("/admin/moderacion/accion", data={"csrf": csrf, "comentario_id": "c1", "accion": "ocultar"})
+    assert _mensaje(r, "aviso") == "Comentario oculto." and llamadas["instagram"] == [("ocultar", "c1")]
+    assert await estado_de(url, "c1") == "oculto"

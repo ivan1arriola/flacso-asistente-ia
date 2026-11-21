@@ -83,7 +83,7 @@ async def _correr(consumidor):
         pass
 
 
-async def _armar(tmp_path, clasificador, telegram=None, instagram=None, enviar=True, autorizados=frozenset()):
+async def _armar(tmp_path, clasificador, telegram=None, instagram=None, enviar=True, autorizados=frozenset(), permite_eliminar=True):
     from asistente.infrastructure.storage.sql import SqlSessionStore
 
     url = f"sqlite+aiosqlite:///{tmp_path / 'm.db'}"
@@ -97,9 +97,9 @@ async def _armar(tmp_path, clasificador, telegram=None, instagram=None, enviar=T
     instagram = instagram or Instagram()
     consumidor = ConsumidorComentarios(
         AtenderComentario(agente, RepoFijo(GENERO)), comentarios, {"instagram": instagram}, enviar=enviar,
-        sesiones=sesiones, moderacion=Moderacion(clasificador, telegram, avisos),
+        sesiones=sesiones, moderacion=Moderacion(clasificador, telegram, avisos, permite_eliminar),
     )
-    decisiones = DecisionesModeracion(avisos, comentarios, instagram, telegram, autorizados)
+    decisiones = DecisionesModeracion(avisos, comentarios, instagram, telegram, autorizados, permite_eliminar)
     return SimpleNamespace(consumidor=consumidor, comentarios=comentarios, avisos=avisos, telegram=telegram,
                            instagram=instagram, decisiones=decisiones, sesiones=sesiones)
 

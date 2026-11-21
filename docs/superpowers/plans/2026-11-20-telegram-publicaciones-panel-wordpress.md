@@ -473,7 +473,7 @@ Paralelismo: 2 o 3 subagentes Sonnet por grupos de módulos, con Haiku para el a
 
 Codex revisó la rama contra `main` y pidió frenar el despliegue hasta corregir estos cuatro puntos. Cada uno lleva su test y entra antes de fusionar. Orden: F.1 → F.2 → F.4 → F.3.
 
-### F.1 Moderación en modo ensayo con acciones reales (alta) — **decisión pendiente**
+### F.1 Moderación en modo ensayo con acciones reales (alta) — **decidido: opción b, solo acciones reversibles**
 
 **Problema.** Al desatar la moderación de `meta_send_enabled` (A.1), un aviso llega con botones aunque `META_SEND_ENABLED=false`. Las decisiones de Telegram y del panel llaman al cliente real de Instagram: «Eliminar» en un ensayo borra un comentario real de forma irreversible. `docs/operacion.md` dice que en ensayo no se ofrecen esas decisiones.
 
@@ -482,10 +482,10 @@ Codex revisó la rama contra `main` y pidió frenar el despliegue hasta corregir
 | Opción | En ensayo |
 |---|---|
 | **a. Avisos informativos (propuesta de Codex)** | El aviso llega sin botones de acción; no se modifica nada en Instagram. |
-| b. Solo acciones reversibles | Se ofrecen «Ocultar», «Mostrar» y «Falsa alarma»; «Eliminar» desaparece. |
+| **b. Solo acciones reversibles (ELEGIDA)** | Se ofrecen «Ocultar», «Mostrar» y «Falsa alarma»; «Eliminar» desaparece. |
 | c. Permiso propio | Nueva variable `META_MODERACION_ACCIONES_ENABLED`, independiente de los DMs, en la Zona de riesgo. |
 
-**Cambio (cualquiera de las tres).** El permiso de escritura se valida en el ejecutor compartido (`DecisionesModeracion.aplicar`), no solo al armar el aviso: así cubre Telegram, el panel y los avisos ya emitidos antes de cambiar la configuración. Una pulsación sobre una acción no permitida responde «En modo ensayo no se modifica Instagram.» y no cambia el estado.
+**Decisión tomada: opción b.** En ensayo los avisos llevan «Ocultar» y «Falsa alarma» (y «Mostrar» donde corresponde), sin «Eliminar»; el panel también lo oculta. **Cambio.** El permiso de escritura se valida en el ejecutor compartido (`DecisionesModeracion.aplicar`), no solo al armar el aviso: así cubre Telegram, el panel y los avisos ya emitidos antes de cambiar la configuración. Una pulsación sobre una acción no permitida responde «En modo ensayo no se elimina en Instagram.» y no cambia el estado ni llama a Graph (`permite_eliminar` en `DecisionesModeracion`, que sigue a `META_SEND_ENABLED`).
 
 **Tests.** Ensayo + pulsar «Eliminar» en Telegram → sin llamada a Graph; ídem desde el panel; aviso emitido con envíos activos y pulsado después de pasar a ensayo → rechazado; con envíos activos → la acción se ejecuta.
 

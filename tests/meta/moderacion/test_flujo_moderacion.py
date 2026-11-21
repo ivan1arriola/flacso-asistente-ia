@@ -307,3 +307,44 @@ async def test_prueba_botones_respeta_chat_y_usuarios_autorizados(tmp_path):
         assert e.instagram.acciones == []
     finally:
         await _cerrar(e)
+
+
+async def test_ensayo_cuando_llega_un_aviso_no_trae_el_boton_eliminar(tmp_path):
+    e = await _sospechoso(tmp_path, permite_eliminar=False)
+    try:
+        [(_, botones)] = e.telegram.mensajes
+        assert [[d for _, d in fila] for fila in botones] == [["m:h:c1"], ["m:f:c1"]]
+    finally:
+        await _cerrar(e)
+
+
+async def test_ensayo_cuando_se_pulsa_un_eliminar_viejo_se_rechaza_sin_llamar_a_graph(tmp_path):
+    e = await _sospechoso(tmp_path, permite_eliminar=False)
+    try:
+        for dato in ("m:e:c1", "m:ec:c1"):
+            await e.decisiones.desde_telegram(_pulsacion(dato))
+        assert e.instagram.acciones == [] and (await e.avisos.obtener("c1"))["estado"] == "pendiente"
+        assert e.telegram.respuestas[-2:] == [("cb1", "En modo ensayo no se elimina en Instagram.")] * 2
+    finally:
+        await _cerrar(e)
+
+
+async def test_ensayo_cuando_se_oculta_o_se_cancela_el_aviso_se_ejecuta_sin_eliminar(tmp_path):
+    e = await _sospechoso(tmp_path, permite_eliminar=False)
+    try:
+        await e.decisiones.desde_telegram(_pulsacion("m:x:c1"))
+        assert [d for fila in e.telegram.ediciones[-1][2] for _, d in fila] == ["m:h:c1", "m:f:c1"]
+        await e.decisiones.desde_telegram(_pulsacion("m:h:c1"))
+        assert e.instagram.acciones == [("ocultar", "c1")] and (await e.avisos.obtener("c1"))["estado"] == "oculto"
+    finally:
+        await _cerrar(e)
+
+
+async def test_envios_activos_cuando_se_confirma_eliminar_se_elimina(tmp_path):
+    e = await _sospechoso(tmp_path)
+    try:
+        await e.decisiones.desde_telegram(_pulsacion("m:e:c1"))
+        await e.decisiones.desde_telegram(_pulsacion("m:ec:c1"))
+        assert e.instagram.acciones == [("eliminar", "c1")] and (await e.avisos.obtener("c1"))["estado"] == "eliminado"
+    finally:
+        await _cerrar(e)

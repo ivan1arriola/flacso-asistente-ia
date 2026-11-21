@@ -539,6 +539,9 @@ def _tabla_recuentos(recuentos: dict[str, int], vacio: str) -> str:
     )
 
 
+_ETIQUETAS_CODIGO = {"account_not_configured": "Cuenta ya no configurada"}
+
+
 def _clave_de_revision(item: dict) -> str:
     return str(
         item.get("clave_evento")
@@ -560,6 +563,7 @@ def _filas_revisiones(
     for item in items:
         clave = _clave_de_revision(item)
         codigo = str(item.get("codigo") or "—")
+        rotulo_codigo = _ETIQUETAS_CODIGO.get(codigo)
         confirmacion = (
             f"¿Cerrar la revisión de «{clave}»? "
             "Se marcará como resuelto sin reintentar envíos ni registros."
@@ -579,7 +583,7 @@ def _filas_revisiones(
             "<tr>"
             f'<td data-label="Tipo">{_esc(etiqueta_tipo)} (<code>{_esc(tipo)}</code>)</td>'
             f'<td data-label="Clave del evento"><code>{_esc(clave)}</code></td>'
-            f'<td data-label="Código técnico"><code>{_esc(codigo)}</code></td>'
+            f'<td data-label="Código técnico">{_esc(rotulo_codigo) + " " if rotulo_codigo else ""}<code>{_esc(codigo)}</code></td>'
             f'<td data-label="Acción">{accion}</td>'
             "</tr>"
         )
@@ -705,7 +709,7 @@ def diagnostico_moderacion(actual, webhook_ok: bool | None, motivo_webhook: str,
 
 
 def vista_moderacion(sesion: SesionVista, items: list[dict], activa: bool, aviso: str = "", error: str = "",
-                     estadisticas: dict | None = None, diagnostico: str = "") -> str:
+                     estadisticas: dict | None = None, diagnostico: str = "", puede_eliminar: bool = True) -> str:
     """Comentarios sospechosos: lo que espera una decisión y lo ya resuelto. Mismas acciones que en Telegram."""
     nota = (
         "La moderación está <strong>activa</strong>: los comentarios sospechosos llegan a Telegram con botones "
@@ -726,11 +730,11 @@ def vista_moderacion(sesion: SesionVista, items: list[dict], activa: bool, aviso
             acciones = (
                 reintento
                 + _form_moderacion(sesion, cid, "ocultar", "Ocultar", "btn-secundario")
-                + _form_moderacion(
+                + (_form_moderacion(
                     sesion, cid, "eliminar", "Eliminar", "btn-peligro",
                     confirmar="Eliminar es definitivo y no se puede deshacer. ¿Seguro?",
                     extra='<label class="casilla"><input type="checkbox" name="confirmar" value="si" required> '
-                          "Confirmo</label>")
+                          "Confirmo</label>") if puede_eliminar else "")
                 + _form_moderacion(sesion, cid, "falsa_alarma", "Falsa alarma", "btn-secundario")
             )
         elif estado == "oculto":
@@ -756,7 +760,9 @@ def vista_moderacion(sesion: SesionVista, items: list[dict], activa: bool, aviso
     contenido = (
         f'<div class="aviso-info" role="status"><span class="alerta-icono">{_svg_info()}</span>'
         f'<div class="alerta-contenido">{nota}{linea_estado} Ocultar no borra: el comentario sigue existiendo y solo lo ve '
-        "quien lo escribió. Eliminar sí es definitivo.</div></div>"
+        "quien lo escribió. Eliminar sí es definitivo."
+        + ("" if puede_eliminar else " En modo ensayo no se puede eliminar: solo ocultar, mostrar y falsa alarma.")
+        + "</div></div>"
         '<section class="panel"><h2>Comentarios marcados</h2>'
         '<table class="tabla-responsiva"><thead><tr><th>Fecha (UTC)</th><th>Motivo</th><th>Comentario</th>'
         "<th>Publicación</th><th>Estado</th><th>Acciones</th></tr></thead>"

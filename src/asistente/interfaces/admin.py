@@ -528,7 +528,7 @@ def crear_router(settings: Settings) -> APIRouter:
             await comentarios.ultimo_recibido(), datetime.now(UTC))
         vista = admin_vistas.vista_moderacion(s, await avisos.listar(),
                        actual.meta_moderacion_enabled, aviso, error,
-                       estadisticas=await avisos.estadisticas(), diagnostico=diagnostico)
+                       puede_eliminar=actual.meta_send_enabled, estadisticas=await avisos.estadisticas(), diagnostico=diagnostico)
         return HTMLResponse(vista)
 
     @router.post("/admin/moderacion/accion")
@@ -552,7 +552,8 @@ def crear_router(settings: Settings) -> APIRouter:
         if actual.telegram_bot_token.get_secret_value() and actual.telegram_chat_id.strip():
             telegram = TelegramClient(actual.telegram_bot_token.get_secret_value(), actual.telegram_chat_id)
         try:
-            resultado = await DecisionesModeracion(avisos, comentarios, instagram, telegram).aplicar(
+            resultado = await DecisionesModeracion(
+                avisos, comentarios, instagram, telegram, permite_eliminar=actual.meta_send_enabled).aplicar(
                 comentario_id, accion, f"panel:{s['usuario']}")
         finally:
             if instagram is not None:
