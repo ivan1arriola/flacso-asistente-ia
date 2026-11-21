@@ -212,6 +212,25 @@ async def test_un_numero_suelto_sin_opciones_ni_pedido_vuelve_al_menu():
     assert llm.cantidad == 0
 
 
+_SALUDO = [Message(role="assistant", text="Hola, ¿en qué podemos ayudarle?")]
+
+
+async def test_un_numero_con_opciones_vencidas_y_conversacion_previa_elige_del_menu_inicial():
+    llm = ScriptLLM()
+    agente, store, _ = armar(llm, DIPLOMAS)
+    await _guardar(store, history=_SALUDO)
+    r = await agente.responder(mensaje("3"))
+    assert r.texto != vistas.TEXTO_VOLVER_AL_MENU
+    assert llm.cantidad == 0
+
+
+async def test_un_numero_fuera_del_menu_con_opciones_vencidas_y_conversacion_previa_vuelve_al_menu():
+    agente, store, _ = armar(ScriptLLM(), DIPLOMAS)
+    await _guardar(store, history=_SALUDO)
+    r = await agente.responder(mensaje("9"))
+    assert r.texto == vistas.TEXTO_VOLVER_AL_MENU
+
+
 async def test_con_un_pedido_abierto_y_otro_programa_en_foco_no_interpreta_el_mensaje_como_dato():
     llm = ScriptLLM()
     agente, store, _ = armar(llm, DIPLOMAS)

@@ -54,6 +54,16 @@ configurables** (no decisiones cerradas). Los límites, la expiración lógica y
 se activan por separado y están **desactivados por defecto**. Cambiar un plazo o una cuota no
 activa la política: hay que habilitar el indicador correspondiente después de revisar sus valores.
 
+**Producción (`deploy/compose.production.yml`) no usa los valores por defecto del código:** activa
+`RATE_LIMIT_ENABLED`, `RETENTION_EXPIRATION_ENABLED` y `RETENTION_PURGE_ENABLED` (el compose
+dice «aprobadas el 02/11/2026 con los valores propuestos»; no hay otro registro de esa aprobación).
+Como no redefine ningún plazo ni cuota, **rigen los valores de la tabla** (8 mensajes/60 s,
+120 llamadas de IA, 4 turnos en cola; opciones 1 h, resumen 2 h, pedido incompleto 24 h,
+inactividad 180 días, conciliación 30 días, purga a 30 días cada hora). Sin aprobación
+explícita y por escrito siguen pendientes todos esos valores; el más sensible es
+`SESSION_OPTIONS_TTL_SECONDS`: con opciones vencidas, un número suelto se resuelve contra el
+menú inicial (fijo) si ya hubo conversación, en vez de pedir «Elija una opción».
+
 | Variable | Propuesta por defecto | Qué regula |
 |---|---|---|
 | `RATE_LIMIT_ENABLED` | `false` | Habilita las cuotas por conversación, el tope global de IA y el tope de cola. El recorte de historial sigue vigente aunque esté desactivado. |

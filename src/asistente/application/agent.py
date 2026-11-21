@@ -127,6 +127,12 @@ class Agent:
             elegida = None
             if message.foco is None and not message.origen:
                 elegida = resolver_opcion(text, sesion.opciones)
+                if (
+                    elegida is None and not sesion.opciones and sesion.estado.informacion is None
+                    and any(m.role == "assistant" for m in sesion.history)
+                ):
+                    # Las opciones vencieron pero el menú inicial es fijo: «1» horas después sigue valiendo.
+                    elegida = resolver_opcion(text, vistas.MENU_INICIAL)
             if elegida is not None and not elegida.plantilla:
                 # Los menús persistidos por versiones anteriores pueden no tener plantilla.
                 elegida = resolver_opcion_por_texto(elegida.texto_al_elegir, vistas.MENU_INICIAL) or elegida

@@ -174,10 +174,13 @@ por defecto).
   normal, interrupción o error, sin filtrar secretos ni datos personales en los logs.
 - **Límites por persona y retención/expiración (propuestas configurables):** `LimitadorFrecuencia`
   (`application/guardrails.py`) y `PoliticaRetencion` (`application/retencion.py`) están implementados y
-  probados con relojes inyectables. Los plazos y cuotas son **propuestas pendientes de aprobación** y
-  las cuotas, la expiración lógica y la purga automática están **desactivadas por defecto**
-  (`RATE_LIMIT_ENABLED=false`, `RETENTION_EXPIRATION_ENABLED=false`, `RETENTION_PURGE_ENABLED=false`).
-  Cambiar valores no activa políticas. Ver nombres y unidades vigentes en `.env.example` y
+  probados con relojes inyectables. En el código (y en `.env.example`) las cuotas, la expiración lógica
+  y la purga automática están **desactivadas por defecto** (`RATE_LIMIT_ENABLED=false`,
+  `RETENTION_EXPIRATION_ENABLED=false`, `RETENTION_PURGE_ENABLED=false`), pero **producción
+  (`deploy/compose.production.yml`) las activa las tres** sin redefinir plazos: rigen los valores por
+  defecto (8 mensajes/60 s, opciones 1 h, resumen 2 h, pedido incompleto 24 h, inactividad 180 días,
+  purga a 30 días). El compose afirma una aprobación del 02/11/2026 sin otro registro: esos valores
+  siguen **pendientes de aprobación formal**. Cambiar valores no activa políticas. Ver nombres y unidades vigentes en `.env.example` y
   `docs/operacion.md`; los nombres de variables de la primera entrega fueron corregidos.
 - **Restricción de un solo proceso:** `KeyedLock` y `LimitadorFrecuencia` operan en memoria del
   proceso. El despliegue está restringido explícitamente a **una sola instancia / `--workers 1`**

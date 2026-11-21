@@ -108,7 +108,7 @@ async def test_opcion_de_posgrados_guardada_por_version_anterior_se_resuelve_sin
 
 
 @pytest.mark.parametrize("entrada", ["2", "dos", "la segunda"])
-async def test_las_opciones_valen_solo_para_el_mensaje_siguiente(entrada):
+async def test_una_referencia_sin_opciones_guardadas_y_con_conversacion_previa_vale_contra_el_menu_inicial(entrada):
     repo = RepoProgramas([resumen(10, "Diploma en Género", "diploma"), resumen(11, "Diploma en Infancias", "diploma")])
     llm = ScriptLLM(
         elegir("buscar_programas", consulta="diploma"), elegir("contacto"), elegir("fuera_de_alcance")
@@ -117,8 +117,8 @@ async def test_las_opciones_valen_solo_para_el_mensaje_siguiente(entrada):
     await agente.responder(mensaje("qué diplomas hay"))
     await agente.responder(mensaje("quiero un correo"))  # una respuesta sin opciones: las anteriores caducan
     respuesta = await agente.responder(mensaje(entrada))
-    assert respuesta.opciones == vistas.MENU_INICIAL
-    assert llm.cantidad == 2
+    assert respuesta.texto != vistas.TEXTO_VOLVER_AL_MENU  # «2» es «Qué abre pronto» del menú fijo
+    assert llm.cantidad == 2  # sin IA para resolverlo
 
 
 @pytest.mark.parametrize("entrada,opciones", [

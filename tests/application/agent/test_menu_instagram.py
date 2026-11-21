@@ -118,24 +118,20 @@ async def instagram(tmp_path):
 
 
 @pytest.mark.parametrize("con_cache", [False, True])
-async def test_caso_a_numero_sin_opciones_y_ver_posgrados_con_wordpress_caido(instagram, con_cache):
-    llm = ScriptLLM(elegir("fuera_de_alcance"), elegir("buscar_programas", consulta="posgrados"))
+async def test_caso_a_numero_con_opciones_vencidas_elige_ver_posgrados_con_wordpress_caido(instagram, con_cache):
+    llm = ScriptLLM()
     responder, solicitudes = await instagram(llm, wordpress_caido=True, con_cache=con_cache)
-    menu, = await responder("1")
-    tipos_o_error, = await responder("Ver posgrados")
+    tipos_o_error, = await responder("1")
     assert tipos_o_error.texto == (
         "¿Qué tipo de propuesta le interesa?" if con_cache else vistas.TEXTO_SIN_FUENTE
     )
-    assert isinstance(menu, MensajeRespuestasRapidas)
-    assert [o.titulo for o in menu.opciones] == [o.titulo for o in vistas.MENU_INICIAL]
-    assert menu.texto == "Elija una opción del menú para continuar."
     assert solicitudes == [("GET", _CATALOGO, b"")] * (2 if con_cache else 1)
     assert llm.cantidad == 0
 
 
 @pytest.mark.parametrize("vencido", [True, False])
 async def test_caso_b_del_menu_numerado_al_boton_diplomados(instagram, vencido):
-    llm = ScriptLLM() if vencido else ScriptLLM(elegir("buscar_programas"))
+    llm = ScriptLLM(elegir("buscar_programas"))
     responder, _ = await instagram(llm, vencido=vencido)
     primero, = await responder("1")
     tipos, = await responder("Ver posgrados")
@@ -145,5 +141,5 @@ async def test_caso_b_del_menu_numerado_al_boton_diplomados(instagram, vencido):
     respuesta = await responder("Diplomados", payload=diplomados.valor)
     lista = next(m for m in respuesta if isinstance(m, MensajeLista))
     assert [o.titulo for o in lista.elementos] == ["Diplomado en Salud"]
-    assert primero.texto == ("Elija una opción del menú para continuar." if vencido else tipos.texto)
-    assert llm.cantidad == (0 if vencido else 1)
+    assert primero.texto == tipos.texto
+    assert llm.cantidad == 1
