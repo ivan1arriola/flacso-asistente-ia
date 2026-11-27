@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Boolean, Column, DateTime, Integer, JSON, MetaData, String, Table, Text, func, select
+from sqlalchemy import Boolean, Column, DateTime, Integer, JSON, MetaData, String, Table, Text, and_, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
 from asistente.application.formato import enmascarar_datos_personales
@@ -179,6 +179,14 @@ class ComentarioStore:
             ).values(status="processing"))
             return _comentario_de(row)
 
+    async def descartar_ajenos(self, cuentas: frozenset[tuple[str, str]]) -> None:
+        """Pendientes y preparados de una cuenta que ya no está configurada: a revisión, sin enviarse."""
+        propias = or_(*(and_(comentarios.c.channel == c, comentarios.c.account_id == a) for c, a in cuentas))
+        async with self._lock, self._engine.begin() as conn:
+            await conn.execute(comentarios.update().where(
+                comentarios.c.status.in_(("pending", "prepared")), not_(propias),
+            ).values(status="review", codigo="account_not_configured", **_SIN_CUERPOS))
+
     async def ya_atendido(self, user_id: str, publicacion_id: str, excepto: str) -> bool:
         """¿Esta persona ya tiene un mensaje privado armado o enviado por esta publicación?"""
         await self.inicializar()
@@ -257,6 +265,12 @@ class ComentarioStore:
                 await conn.execute(comentarios.update().where(columna == "sending").values(
                     {f"{parte}_status": "uncertain", "status": "review", "codigo": f"{parte}_interrupted"}
                 ))
+
+    async def ultimo_recibido(self) -> datetime | None:
+        await self.inicializar()
+        async with self._engine.connect() as conn:
+            fecha = await conn.scalar(select(func.max(comentarios.c.occurred_at)))
+        return fecha if fecha is None or fecha.tzinfo else fecha.replace(tzinfo=UTC)
 
     async def recuentos(self) -> dict[str, int]:
         await self.inicializar()

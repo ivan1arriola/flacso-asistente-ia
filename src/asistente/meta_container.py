@@ -1,9 +1,13 @@
 """Composición del adaptador Meta. El núcleo se ensambla en container.py."""
 
+import asyncio
 import logging
 import re
 from dataclasses import dataclass
 from datetime import timedelta
+from zoneinfo import ZoneInfo
+
+from pydantic import SecretStr
 
 from asistente.config import Settings
 from asistente.container import build_application
@@ -15,7 +19,6 @@ from asistente.infrastructure.meta.models import MetaCuenta
 from asistente.infrastructure.meta.store import MetaEventStore
 from asistente.interfaces.meta.comentarios import ConsumidorComentarios
 from asistente.interfaces.meta.worker import ConsumidorMeta
-from asistente.infrastructure.wordpress.api import WordPressApi
 from asistente.infrastructure.wordpress.programas import WordPressProgramasRepository
 
 log = logging.getLogger(__name__)
@@ -60,6 +63,11 @@ class MetaRuntime:
     recursos_extra: tuple = ()  # clientes de moderación (IA, Telegram y su almacén) que hay que cerrar
     decisiones: object | None = None  # DecisionesModeracion: ejecuta lo que se decide en Telegram o en el panel
     webhook_telegram: str = ""  # a dónde Telegram manda las pulsaciones de los botones
+    webhook_telegram_ok: bool | None = None  # None = todavía no se intentó
+    webhook_telegram_motivo: str = ""
+    avisos_moderacion: object | None = None  # ModeracionStore compartido con el panel
+    publicaciones: object | None = None  # Publicaciones: vínculo de publicaciones con programas y eventos
+    despachador: object | None = None  # DespachadorTelegram: reparte lo que llega del webhook de Telegram
 
     async def start(self):
         await self.store.inicializar()
@@ -70,13 +78,29 @@ class MetaRuntime:
             await self.comentarios.inicializar()
             await self.comentarios.recuperar_interrumpidos()
             self.consumidor_comentarios.iniciar()
-        if self.decisiones is not None and self.webhook_telegram:
-            await self.decisiones.registrar_webhook(self.webhook_telegram)
+        if self.avisos_moderacion is not None:
+            await self.avisos_moderacion.recuperar_interrumpidos()
+        if self.publicaciones is not None:
+            await self.publicaciones.iniciar()
+        if self.despachador is not None and self.webhook_telegram:
+            self.webhook_telegram_ok, self.webhook_telegram_motivo = await self.despachador.registrar_webhook(
+                self.webhook_telegram)
+
+    async def detener_consumidores(self, espera: float = 30):
+        """Deja terminar a la vez el paso en curso de ambos consumidores (30 s cubren una llamada lenta a Gemini).
+
+        Mientras tanto la bandeja sigue aceptando webhooks: lo que llegue lo toma el runtime siguiente."""
+        consumidores = [c for c in (self.consumidor, self.consumidor_comentarios) if c is not None]
+        resultados = await asyncio.gather(*(c.close(espera) for c in consumidores), return_exceptions=True)
+        for r in resultados:
+            if isinstance(r, Exception):
+                log.warning('Error al detener un consumidor Meta (%s)', type(r).__name__)
 
     async def close(self):
-        extras = (self.consumidor_comentarios, self.comentarios, self.disparadores, *self.recursos_extra)
-        for recurso in (self.consumidor, *(r for r in extras if r), *self.clientes.values(),
-                        self.aplicacion, self.store):
+        # Primero los consumidores: lo que procesen hasta terminar todavía usa publicaciones, Telegram y la base.
+        await self.detener_consumidores()
+        extras = (self.publicaciones, self.comentarios, self.disparadores, *self.recursos_extra)
+        for recurso in (*(r for r in extras if r), *self.clientes.values(), self.aplicacion, self.store):
             try:
                 await recurso.close()
             except Exception as exc:
@@ -86,7 +110,7 @@ class MetaRuntime:
 def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
     if settings.entorno == 'produccion' and (problemas := settings.problemas_produccion()):
         raise ValueError('Configuración no apta para producción: ' + ' '.join(problemas))
-    if problemas := settings.problemas_moderacion():
+    if problemas := (*settings.problemas_moderacion(), *settings.problemas_publicaciones()):
         raise ValueError(" ".join(problemas))
     cuentas = cuentas_configuradas(settings)
     if not cuentas:
@@ -97,7 +121,7 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
         raise ValueError('Configurar el proveedor del asistente antes de habilitar Meta.')
     # El modo de ensayo tampoco debe disparar el registro institucional real.
     efectivos = settings if settings.meta_send_enabled else settings.model_copy(
-        update={'flacso_inquiries_token': ''}
+        update={'flacso_inquiries_token': SecretStr('')}
     )
     app = build_application(efectivos)
     store = MetaEventStore(
@@ -107,24 +131,39 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
     )
     clientes = {canal: MetaClient(cuenta) for canal, cuenta in cuentas.items()}
     disparadores = DisparadorStore(settings.database_url)
-    api_publicaciones = WordPressApi(settings.wordpress_base_url)
-    catalogo_publicaciones = WordPressProgramasRepository(api_publicaciones)
+    catalogo_publicaciones = WordPressProgramasRepository(app.api)
 
     async def clasificar(publicacion_id: str) -> list[str]:
-        instagram = clientes.get('instagram')
-        if instagram is None:
-            return []
-        publicacion = await instagram.obtener_publicacion(publicacion_id)
+        # Solo se arma con comentarios activos, que exigen Instagram configurado.
+        publicacion = await clientes['instagram'].obtener_publicacion(publicacion_id)
         if publicacion is None or not publicacion.titulo:
             return []
         programas = await catalogo_publicaciones.listar()
         return [p.nombre for p in clasificar_publicacion(publicacion.titulo, programas)]
 
+    publicaciones = None
+    if settings.meta_publicaciones_enabled and 'instagram' in cuentas:
+        from asistente.infrastructure.meta.publicaciones import PublicacionStore
+        from asistente.infrastructure.telegram.client import TelegramClient
+        from asistente.infrastructure.wordpress.eventos import WordPressEventosRepository
+        from asistente.interfaces.meta.publicaciones import Publicaciones
+
+        zona = ZoneInfo(settings.timezone)
+        telegram_publicaciones = TelegramClient(settings.telegram_bot_token.get_secret_value(), settings.telegram_chat_id)
+        publicaciones = Publicaciones(
+            PublicacionStore(settings.database_url), telegram_publicaciones, clientes['instagram'],
+            catalogo_publicaciones, WordPressEventosRepository(app.api, zona), zona=zona,
+            base_url=settings.public_base_url,
+        )
+    cuentas_runtime = frozenset((canal, c.account_id) for canal, c in cuentas.items())
     consumidor = ConsumidorMeta(app.agent, store, clientes, enviar=settings.meta_send_enabled,
                                procesamiento_timeout=settings.meta_processing_timeout_seconds,
-                               disparadores=disparadores, programas=catalogo_publicaciones, sesiones=app.store)
+                               disparadores=disparadores, programas=catalogo_publicaciones, sesiones=app.store,
+                               publicaciones=publicaciones, cuentas=cuentas_runtime)
     runtime = MetaRuntime(app, store, cuentas, clientes, consumidor,
-                          disparadores=disparadores, recursos_extra=(api_publicaciones,))
+                          disparadores=disparadores, publicaciones=publicaciones)
+    if publicaciones is not None:
+        runtime.recursos_extra = (telegram_publicaciones,)
     # Avisos de salud de la IA (cae / se recupera). Sin Telegram configurado solo quedan en el log y en /estado-ia.
     avisos = None
     salud = getattr(app, 'salud', None)
@@ -140,6 +179,14 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
 
         salud.avisar = avisar
         runtime.recursos_extra = (*runtime.recursos_extra, avisos)
+    telegram_moderacion = None
+    async def etiquetas(publicacion_id: str):
+        """Lo vinculado a la publicación; de paso, si nadie la conocía, se pregunta por ella en Telegram."""
+        await publicaciones.registrar_interaccion(publicacion_id)
+        return await publicaciones.vinculos(publicacion_id)
+
+    if publicaciones is None:
+        etiquetas = None
     if settings.meta_comentarios_enabled and 'instagram' in cuentas:
         runtime.comentarios = ComentarioStore(settings.database_url, settings.meta_max_pending_events)
         moderacion = None
@@ -150,24 +197,34 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
             from asistente.infrastructure.telegram.client import TelegramClient
             from asistente.interfaces.meta.moderacion import DecisionesModeracion, Moderacion
 
-            # La IA es una capa más: sin clave de Gemini las reglas propias moderan igual.
-            llm = build_llm(settings) if settings.gemini_api_key.get_secret_value() else None
+            llm = build_llm(settings)  # la clave ya se exigió arriba
             extra = tuple(p.strip() for p in settings.moderacion_palabras_extra.split(",") if p.strip())
             permitidas = tuple(p.strip() for p in settings.moderacion_palabras_permitidas.split(",") if p.strip())
             telegram = avisos or TelegramClient(settings.telegram_bot_token.get_secret_value(), settings.telegram_chat_id)
             almacen = ModeracionStore(settings.database_url)
             autorizados = frozenset(u.strip() for u in settings.telegram_usuarios_autorizados.split(",") if u.strip())
             runtime.decisiones = DecisionesModeracion(
-                almacen, runtime.comentarios, clientes["instagram"], telegram, autorizados
+                almacen, runtime.comentarios, clientes["instagram"], telegram, autorizados,
+                permite_eliminar=settings.meta_send_enabled,
             )
-            runtime.webhook_telegram = f"{settings.public_base_url.rstrip('/')}/telegram/webhook"
+            runtime.avisos_moderacion = almacen
+            telegram_moderacion = telegram
             runtime.recursos_extra = tuple(dict.fromkeys(r for r in (*runtime.recursos_extra, llm, telegram, almacen) if r is not None))
-            clasificador = ClasificadorMixto(ClasificadorModeracion(llm) if llm else None, extra, permitidas)
-            moderacion = Moderacion(clasificador, telegram, almacen)
+            clasificador = ClasificadorMixto(ClasificadorModeracion(llm), extra, permitidas)
+            moderacion = Moderacion(clasificador, telegram, almacen, permite_eliminar=settings.meta_send_enabled)
         runtime.consumidor_comentarios = ConsumidorComentarios(
-            AtenderComentario(app.agent, disparadores, clasificar), runtime.comentarios, clientes,
+            AtenderComentario(app.agent, disparadores, clasificar, etiquetas), runtime.comentarios, clientes,
             sesiones=app.store,
             enviar=settings.meta_send_enabled, ventana_horas=settings.meta_comentarios_ventana_horas,
             procesamiento_timeout=settings.meta_processing_timeout_seconds, moderacion=moderacion,
+            cuentas=cuentas_runtime,
         )
+    # El webhook de Telegram sirve a la moderación y a las publicaciones: existe si alguna de las dos está activa.
+    telegram = telegram_publicaciones if publicaciones is not None else telegram_moderacion
+    if telegram is not None:
+        from asistente.interfaces.meta.telegram import DespachadorTelegram
+
+        autorizados = frozenset(u.strip() for u in settings.telegram_usuarios_autorizados.split(',') if u.strip())
+        runtime.despachador = DespachadorTelegram(telegram, autorizados, runtime.decisiones, publicaciones)
+        runtime.webhook_telegram = f"{settings.public_base_url.rstrip('/')}/telegram/webhook"
     return runtime

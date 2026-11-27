@@ -82,6 +82,12 @@ def _lineas(opciones: list[Opcion]) -> str:
     )
 
 
+def _agregar(texto: str, opciones: list[Opcion]) -> str:
+    """El texto con las opciones debajo, sin repetir un enlace que el texto ya trae."""
+    nuevas = [o for o in opciones if not (o.es_enlace and o.url in texto)]
+    return f"{texto}\n\n{_lineas(nuevas)}" if nuevas else texto
+
+
 class PresentadorTexto:
     """Medio sin botones ni listas: todo es texto, con las opciones escritas debajo."""
 
@@ -90,8 +96,7 @@ class PresentadorTexto:
 
     def presentar(self, respuesta: Respuesta) -> list[Mensaje]:
         texto = respuesta.texto
-        if respuesta.opciones:
-            texto = f"{texto}\n\n{_lineas(list(respuesta.opciones))}"
+        texto = _agregar(texto, list(respuesta.opciones))
         return [MensajeTexto(parte) for parte in dividir_mensajes(texto, self._max)]
 
 
@@ -112,7 +117,7 @@ class PresentadorConWidgets:
 
         # Sin botones de enlace, la URL va en el texto.
         if enlaces and not c.enlaces:
-            texto = f"{texto}\n\n{_lineas(enlaces)}"
+            texto = _agregar(texto, enlaces)
             enlaces = []
 
         partes = dividir_mensajes(texto, c.max_caracteres)
@@ -142,7 +147,7 @@ class PresentadorConWidgets:
         if c.respuestas_rapidas and acciones and len(acciones) <= c.respuestas_rapidas:
             rapidas = tuple(self._ajustar(o, c.max_boton) for o in acciones)
             if enlaces:  # las respuestas rápidas no abren enlaces: van como texto
-                texto = f"{texto}\n\n{_lineas(enlaces)}"
+                texto = _agregar(texto, enlaces)
             partes = dividir_mensajes(texto, c.max_caracteres)
             return [
                 *[MensajeTexto(p) for p in partes[:-1]],
@@ -152,7 +157,7 @@ class PresentadorConWidgets:
         # Nada entra: las opciones pasan a texto antes de dividir.
         return [
             MensajeTexto(p)
-            for p in dividir_mensajes(f"{texto}\n\n{_lineas(todas)}", c.max_caracteres)
+            for p in dividir_mensajes(_agregar(texto, todas), c.max_caracteres)
         ]
 
     @staticmethod

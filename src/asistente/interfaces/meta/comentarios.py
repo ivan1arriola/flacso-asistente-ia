@@ -26,8 +26,8 @@ def texto_privado(respuesta: Respuesta) -> str:
     """
     acciones = [o for o in respuesta.opciones if not o.es_enlace]
     lineas = [f"{i}. {o.titulo}" + (f" ({o.detalle})" if o.detalle else "") for i, o in enumerate(acciones, 1)]
-    lineas += [f"{o.titulo}: {o.url}" for o in respuesta.opciones if o.es_enlace]
     texto = respuesta.texto
+    lineas += [f"{o.titulo}: {o.url}" for o in respuesta.opciones if o.es_enlace and o.url not in texto]
     if lineas:
         texto += "\n\n" + "\n".join(lineas)
         if acciones:
@@ -38,7 +38,9 @@ def texto_privado(respuesta: Respuesta) -> str:
 class ConsumidorComentarios:
     def __init__(self, atender: AtenderComentario, store: ComentarioStore, clientes: dict, *,
                  sesiones: SqlSessionStore, enviar: bool = False, ahora=lambda: datetime.now(UTC), pausa: float = 0.25,
-                 procesamiento_timeout: float = 180, ventana_horas: float = 24, moderacion=None):
+                 procesamiento_timeout: float = 180, ventana_horas: float = 24, moderacion=None,
+                 cuentas: frozenset[tuple[str, str]] | None = None):
+        self.cuentas = cuentas  # (canal, id de cuenta) del runtime actual; None = sin filtro
         self.atender, self.store, self.clientes = atender, store, clientes
         self.sesiones = sesiones
         self.moderacion = moderacion  # opcional: oculta lo hostil antes de atender
@@ -47,9 +49,11 @@ class ConsumidorComentarios:
         self.ventana = timedelta(hours=ventana_horas)
         self._tarea = None
         self._recuperacion_pendiente = False
+        self._cerrando = False
 
     def iniciar(self):
         if self._tarea is None:
+            self._cerrando = False
             self._tarea = asyncio.create_task(self._bucle())
 
     def _vigente(self, comentario) -> bool:
@@ -67,6 +71,8 @@ class ConsumidorComentarios:
             raise
 
     async def _procesar_paso(self) -> bool:
+        if self.cuentas is not None:
+            await self.store.descartar_ajenos(self.cuentas)
         preparado = await self.store.siguiente_preparado()
         if preparado is not None:
             await self._entregar(*preparado)
@@ -77,7 +83,7 @@ class ConsumidorComentarios:
         if not self._vigente(comentario):
             await self.store.marcar(comentario.comentario_id, "expired", "outside_window")
             return True
-        if self.moderacion is not None and self.enviar and await self.moderacion.revisar(
+        if self.moderacion is not None and await self.moderacion.revisar(
             comentario, self.store, self.clientes.get(comentario.channel)
         ):
             return True
@@ -138,7 +144,7 @@ class ConsumidorComentarios:
                 return
 
     async def _bucle(self):
-        while True:
+        while not self._cerrando:
             try:
                 hubo_trabajo = await self.paso()
             except Exception as exc:
@@ -147,11 +153,12 @@ class ConsumidorComentarios:
             if not hubo_trabajo:
                 await asyncio.sleep(self.pausa)
 
-    async def close(self):
+    async def close(self, espera: float = 10):
+        """Deja terminar el paso en curso hasta `espera` s; si no termina lo cancela y, al reiniciar, queda en revisión."""
         if self._tarea is not None:
-            self._tarea.cancel()
-            try:
-                await self._tarea
-            except asyncio.CancelledError:
-                pass
+            self._cerrando = True
+            hechas, _ = await asyncio.wait({self._tarea}, timeout=espera)
+            if not hechas:
+                self._tarea.cancel()
+                await asyncio.wait({self._tarea})
             self._tarea = None

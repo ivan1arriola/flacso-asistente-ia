@@ -7,7 +7,9 @@ from datetime import UTC, datetime, timedelta
 
 from asistente.application.agent import PrepararRespuesta
 from asistente.application.clasificacion_publicaciones import clasificar_publicacion
-from asistente.application.comentarios import RepositorioDisparadores, es_apertura_referencia, resolver_publicacion
+from asistente.application.comentarios import (
+    RepositorioDisparadores, Vinculos, es_apertura_referencia, resolver_publicacion,
+)
 from asistente.application.formato import enmascarar_datos_personales
 from asistente.application.messages import IncomingMessage
 from asistente.application.ports import Sesion
@@ -60,19 +62,24 @@ class ConsumidorMeta:
                  ahora=lambda: datetime.now(UTC), pausa: float = 0.25, procesamiento_timeout: float = 180,
                  disparadores: RepositorioDisparadores | None = None,
                  programas: ProgramasRepository | None = None,
-                 sesiones: SqlSessionStore | None = None):
+                 sesiones: SqlSessionStore | None = None, publicaciones=None,
+                 cuentas: frozenset[tuple[str, str]] | None = None):
+        self.cuentas = cuentas  # (canal, id de cuenta) del runtime actual; None = sin filtro
         self.chat, self.store, self.clientes = chat, store, clientes
         self.enviar, self.ahora, self.pausa = enviar, ahora, pausa
         self._tarea = None
         self._recuperacion_pendiente = False
+        self._cerrando = False
         self.procesamiento_timeout = procesamiento_timeout
         self.disparadores, self.programas = disparadores, programas
         self.sesiones = sesiones
+        self.publicaciones = publicaciones  # vínculos de publicaciones con programas y eventos (opcional)
         self.resolver_programa = ResolverPrograma(BuscarProgramas(programas)) if programas is not None else None
         self.obtener_programa = ObtenerPrograma(programas, lambda: self.ahora().date()) if programas is not None else None
 
     def iniciar(self):
         if self._tarea is None:
+            self._cerrando = False
             self._tarea = asyncio.create_task(self._bucle())
 
     def activo(self) -> bool:
@@ -93,6 +100,8 @@ class ConsumidorMeta:
             raise
 
     async def _procesar_paso(self) -> bool:
+        if self.cuentas is not None:
+            await self.store.descartar_ajenas(self.cuentas)
         preparado = await self.store.siguiente_preparado()
         if preparado is not None:
             await self._entregar(preparado)
@@ -138,6 +147,11 @@ class ConsumidorMeta:
             await self.chat.responder(mensaje, preparar=preparar)
             return
 
+        if evento.referencia_tipo == 'adjunto':
+            if await self.chat.adjunto_sin_texto(mensaje, preparar=preparar) is None:
+                await self.store.marcar(evento.key, 'done', 'attachment_repeated')
+            return
+
         disparador = await self._resolver_referencia(evento)
         parametros = disparador.parametros if disparador else {}
         programa = parametros.get('programa', '')
@@ -163,10 +177,18 @@ class ConsumidorMeta:
                 return []
             return [p.nombre for p in clasificar_publicacion(titulo, await self.programas.listar())]
 
+        async def etiquetas(media_id: str):
+            """Lo vinculado a esa publicación o reel (con id numérico); de paso, se pregunta por ella si era nueva."""
+            if self.publicaciones is None or evento.referencia_tipo not in ('publicacion', 'reel'):
+                return Vinculos()
+            await self.publicaciones.registrar_interaccion(media_id, verificar=True)
+            return await self.publicaciones.vinculos(media_id)
+
         decision = await resolver_publicacion(
             evento.text, evento.referencia_id, disparadores, None, desde_mensaje=True,
             ids_alternativos=(evento.referencia_post_id, evento.referencia_ref, evento.referencia_codigo),
             por_titulo=lambda: clasificar(evento.referencia_titulo),
+            por_etiquetas=lambda: etiquetas(evento.referencia_id),
         )
         if decision.disparador or (decision.accion == 'aclarar' and not decision.pedido_generico):
             return decision.disparador
@@ -184,6 +206,7 @@ class ConsumidorMeta:
                 evento.text, publicacion.id, disparadores, None, desde_mensaje=True,
                 ids_alternativos=(codigo_de_publicacion(publicacion.permalink, solo_enlace=True),),
                 por_titulo=lambda: clasificar(publicacion.titulo),
+                por_etiquetas=lambda: etiquetas(publicacion.id),
             )
         return decision.disparador
 
@@ -226,7 +249,7 @@ class ConsumidorMeta:
                 return
 
     async def _bucle(self):
-        while True:
+        while not self._cerrando:
             try:
                 hubo_trabajo = await self.paso()
             except Exception as exc:
@@ -235,11 +258,12 @@ class ConsumidorMeta:
             if not hubo_trabajo:
                 await asyncio.sleep(self.pausa)
 
-    async def close(self):
+    async def close(self, espera: float = 10):
+        """Deja terminar el paso en curso hasta `espera` s; si no termina lo cancela y, al reiniciar, queda en revisión."""
         if self._tarea is not None:
-            self._tarea.cancel()
-            try:
-                await self._tarea
-            except asyncio.CancelledError:
-                pass
+            self._cerrando = True
+            hechas, _ = await asyncio.wait({self._tarea}, timeout=espera)
+            if not hechas:
+                self._tarea.cancel()
+                await asyncio.wait({self._tarea})
             self._tarea = None

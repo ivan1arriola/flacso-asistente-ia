@@ -1,16 +1,18 @@
-"""Vistas HTML, hoja de estilos y cliente JS del panel de administración.
+"""Vistas HTML del panel de administración (el CSS y el JS están en `static/`).
 
-Funciones puras que devuelven `str` con HTML, CSS o JS completo. No importan FastAPI ni la base
+Funciones puras que devuelven `str` con HTML. No importan FastAPI ni la base
 de datos. Todos los valores dinámicos se escapan con `html.escape`. Compatible con
 `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'`
 (sin estilos ni scripts inline).
 """
 
 from dataclasses import dataclass
+from datetime import timedelta
 from html import escape
 
 from asistente.application.comentarios import RESPUESTAS_PERMITIDAS
 from asistente.application.respuestas import vistas
+from asistente.config import RIESGO
 from asistente.domain.comentarios import Disparador, resolver
 
 _TIPOS = ("cualquiera", "maestria", "diploma", "diplomado", "especializacion", "seminario")
@@ -51,1318 +53,6 @@ class SesionVista:
 
 def _esc(valor: object) -> str:
     return escape(str(valor if valor is not None else ""), quote=True)
-
-
-def css() -> str:
-    """Hoja de estilos servida en `/admin/static/admin.css`."""
-    return """\
-:root {
-  color-scheme: light dark;
-  --bg: #f5f7fa;
-  --surface: #ffffff;
-  --surface-alt: #eef2f6;
-  --border: #d0d7de;
-  --border-subtle: #e2e8f0;
-  --text: #1b2430;
-  --text-muted: #52606d;
-  --primary: #163a5f;
-  --primary-hover: #0f2942;
-  --primary-contrast: #ffffff;
-  --accent: #1d5b96;
-  --ok-bg: #e6f4ea;
-  --ok-border: #1e7e34;
-  --ok-text: #0d5520;
-  --error-bg: #fce8e6;
-  --error-border: #c5221f;
-  --error-text: #8c1816;
-  --warn-bg: #fef7e0;
-  --warn-border: #b06000;
-  --warn-text: #5f370e;
-  --danger: #a61b1b;
-  --danger-hover: #7d1212;
-  --focus: #1d5b96;
-  --shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
-  --radius: 8px;
-  --radius-lg: 12px;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #070d18;
-    --surface: #0e1828;
-    --surface-alt: #132238;
-    --border: rgba(255, 255, 255, 0.09);
-    --border-subtle: rgba(255, 255, 255, 0.05);
-    --text: #f1f5f9;
-    --text-muted: #94a3b8;
-    --primary: #2563eb;
-    --primary-hover: #1d4ed8;
-    --primary-contrast: #ffffff;
-    --accent: #3b82f6;
-    --ok-bg: #0f2d1e;
-    --ok-border: #15803d;
-    --ok-text: #86efac;
-    --error-bg: #2a1114;
-    --error-border: #991b1b;
-    --error-text: #fca5a5;
-    --warn-bg: #271f0c;
-    --warn-border: #854d0e;
-    --warn-text: #fef08a;
-    --danger: #ef4444;
-    --danger-hover: #dc2626;
-    --focus: #3b82f6;
-    --shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
-    --radius: 8px;
-    --radius-lg: 12px;
-  }
-}
-
-*, *::before, *::after {
-  box-sizing: border-box;
-}
-
-body {
-  margin: 0;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  font-size: 16px;
-  line-height: 1.5;
-  background: var(--bg);
-  color: var(--text);
-}
-
-a {
-  color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-a:hover {
-  text-decoration-thickness: 2px;
-}
-
-:focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 2px;
-}
-
-.skip-link {
-  position: absolute;
-  left: -9999px;
-  top: 8px;
-  background: var(--primary);
-  color: var(--primary-contrast);
-  padding: 8px 14px;
-  border-radius: var(--radius);
-  z-index: 1000;
-}
-
-.skip-link:focus {
-  left: 12px;
-}
-
-.encabezado {
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
-  box-shadow: var(--shadow);
-  position: sticky;
-  top: 0;
-  z-index: 50;
-}
-
-.encabezado-interior {
-  max-width: 1120px;
-  margin: 0 auto;
-  padding: 12px 16px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.marca {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.marca-escudo {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--primary);
-  flex-shrink: 0;
-}
-
-.marca-textos {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.marca-institucion {
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-  line-height: 1.1;
-}
-
-.marca-titulo {
-  font-size: 1.12rem;
-  font-weight: 700;
-  color: var(--text);
-  text-decoration: none;
-  line-height: 1.2;
-}
-
-.navegacion {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-}
-
-.nav-enlace {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-radius: var(--radius);
-  text-decoration: none;
-  color: var(--text-muted);
-  font-weight: 500;
-  font-size: 0.88rem;
-  border: 1px solid transparent;
-  transition: all 0.15s ease;
-}
-
-.nav-enlace:hover {
-  background: var(--surface-alt);
-  color: var(--text);
-}
-
-.nav-enlace svg {
-  opacity: 0.75;
-}
-
-.nav-enlace:hover svg {
-  opacity: 1;
-}
-
-.nav-enlace-activo {
-  background: #1e3a5f;
-  color: #60a5fa;
-  border-color: rgba(96, 165, 250, 0.25);
-  font-weight: 600;
-}
-
-.nav-enlace-activo svg {
-  opacity: 1;
-}
-
-.barra-usuario {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-  font-size: 0.86rem;
-  color: var(--text-muted);
-}
-
-.insignia-usuario {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.insignia-usuario strong {
-  color: var(--text);
-}
-
-.insignia-rol {
-  display: inline-block;
-  padding: 1px 8px;
-  border-radius: 999px;
-  font-size: 0.72rem;
-  font-weight: 600;
-  background: var(--surface-alt);
-  border: 1px solid var(--border);
-  color: var(--text);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.btn-salir {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.contenedor {
-  max-width: 1120px;
-  margin: 0 auto;
-  padding: 20px 16px 48px;
-}
-
-.contenedor-angosto {
-  max-width: 440px;
-  margin: 48px auto;
-  padding: 0 16px;
-}
-
-h1 {
-  font-size: 1.5rem;
-  margin: 0 0 8px;
-}
-
-h2 {
-  font-size: 1.18rem;
-  margin: 0 0 10px;
-}
-
-h3 {
-  font-size: 1.02rem;
-  margin: 0 0 8px;
-}
-
-.subtitulo {
-  margin: 0 0 18px;
-  color: var(--text-muted);
-}
-
-.panel, fieldset {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 16px;
-  margin: 0 0 20px;
-  box-shadow: var(--shadow);
-}
-
-legend {
-  font-weight: 700;
-  padding: 0 6px;
-}
-
-.grilla-dos {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-  gap: 16px;
-  margin-bottom: 20px;
-}
-
-.alerta, .ok, .error, .aviso-info {
-  padding: 10px 14px;
-  border-radius: var(--radius);
-  margin: 0 0 16px;
-  border-left: 4px solid transparent;
-  font-weight: 500;
-}
-
-.ok {
-  background: var(--ok-bg);
-  border-left-color: var(--ok-border);
-  color: var(--ok-text);
-}
-
-.error {
-  background: var(--error-bg);
-  border-left-color: var(--error-border);
-  color: var(--error-text);
-}
-
-.aviso-info {
-  background: var(--warn-bg);
-  border-left-color: var(--warn-border);
-  color: var(--warn-text);
-}
-
-label {
-  display: block;
-  font-weight: 600;
-  margin-top: 12px;
-  margin-bottom: 4px;
-}
-
-label:first-child {
-  margin-top: 0;
-}
-
-.ayuda-campo {
-  display: block;
-  font-weight: 400;
-  font-size: 0.86rem;
-  color: var(--text-muted);
-  margin-top: 2px;
-}
-
-input[type="text"],
-input[type="password"],
-input[type="search"],
-input:not([type]),
-select,
-textarea {
-  width: 100%;
-  max-width: 100%;
-  padding: 8px 10px;
-  font: inherit;
-  color: var(--text);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-
-button, .btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 8px 14px;
-  font: inherit;
-  font-weight: 600;
-  border-radius: var(--radius);
-  border: 1px solid transparent;
-  background: var(--primary);
-  color: var(--primary-contrast);
-  cursor: pointer;
-  text-decoration: none;
-}
-
-button:hover, .btn:hover {
-  background: var(--primary-hover);
-}
-
-.btn-secundario {
-  background: var(--surface-alt);
-  color: var(--text);
-  border-color: var(--border);
-}
-
-.btn-secundario:hover {
-  background: var(--border);
-}
-
-.btn-peligro {
-  background: var(--danger);
-  color: #ffffff;
-}
-
-.btn-peligro:hover {
-  background: var(--danger-hover);
-}
-
-.btn-chico {
-  padding: 5px 10px;
-  font-size: 0.88rem;
-}
-
-.acciones-formulario {
-  margin-top: 16px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: center;
-}
-
-.form-inline {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin: 2px 4px 2px 0;
-}
-
-.input-inline {
-  width: auto;
-  min-width: 160px;
-  padding: 5px 8px;
-  font-size: 0.88rem;
-}
-
-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.95rem;
-}
-
-th, td {
-  padding: 10px 8px;
-  text-align: left;
-  border-bottom: 1px solid var(--border);
-  vertical-align: top;
-}
-
-th {
-  font-weight: 700;
-  color: var(--text-muted);
-  background: var(--surface-alt);
-}
-
-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.9em;
-  background: var(--surface-alt);
-  padding: 2px 5px;
-  border-radius: 4px;
-}
-
-.estado-tag {
-  display: inline-block;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 0.82rem;
-  font-weight: 600;
-  background: var(--surface-alt);
-  border: 1px solid var(--border);
-}
-
-.estado-activo {
-  background: var(--ok-bg);
-  color: var(--ok-text);
-  border-color: var(--ok-border);
-}
-
-.estado-inactivo {
-  background: var(--error-bg);
-  color: var(--error-text);
-  border-color: var(--error-border);
-}
-
-.texto-suave {
-  color: var(--text-muted);
-  font-size: 0.9rem;
-}
-
-.contenedor-autocompletado {
-  position: relative;
-}
-
-.sugerencias {
-  list-style: none;
-  margin: 4px 0 0;
-  padding: 4px 0;
-  position: absolute;
-  left: 0;
-  right: 0;
-  z-index: 20;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
-  max-height: 240px;
-  overflow-y: auto;
-}
-
-.sugerencia-item {
-  padding: 8px 12px;
-  cursor: pointer;
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.sugerencia-item:hover,
-.sugerencia-item[aria-selected="true"] {
-  background: var(--surface-alt);
-}
-
-.caja-vista-previa {
-  background: var(--surface-alt);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 12px 14px;
-  margin-top: 14px;
-  white-space: pre-wrap;
-}
-
-.burbuja-chat {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 10px 12px;
-  margin-top: 8px;
-}
-
-@media (max-width: 720px) {
-  .encabezado-interior {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .tabla-responsiva thead {
-    display: none;
-  }
-
-  .tabla-responsiva,
-  .tabla-responsiva tbody,
-  .tabla-responsiva tr,
-  .tabla-responsiva td {
-    display: block;
-    width: 100%;
-  }
-
-  .tabla-responsiva tr {
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 8px 10px;
-    margin-bottom: 12px;
-    background: var(--surface);
-  }
-
-  .tabla-responsiva td {
-    border-bottom: 1px solid var(--surface-alt);
-    padding: 6px 0;
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: 12px;
-    text-align: right;
-  }
-
-  .tabla-responsiva td:last-child {
-    border-bottom: none;
-  }
-
-  .tabla-responsiva td::before {
-    content: attr(data-label);
-    font-weight: 700;
-    color: var(--text-muted);
-    text-align: left;
-  }
-}
-
-.encabezado-seccion-pagina {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin: 0 0 24px;
-}
-
-.icono-titulo-pagina {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 48px;
-  height: 48px;
-  border-radius: 12px;
-  background: rgba(59, 130, 246, 0.12);
-  color: #60a5fa;
-  border: 1px solid rgba(59, 130, 246, 0.22);
-  flex-shrink: 0;
-}
-
-.icono-titulo-pagina svg {
-  width: 26px;
-  height: 26px;
-}
-
-.textos-titulo-pagina {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.textos-titulo-pagina h1 {
-  margin: 0;
-  font-size: 1.55rem;
-  font-weight: 700;
-  color: var(--text);
-  line-height: 1.2;
-}
-
-.textos-titulo-pagina .subtitulo {
-  margin: 0;
-  font-size: 0.92rem;
-  color: var(--text-muted);
-}
-
-.panel-config, fieldset {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 22px 24px;
-  margin: 0 0 22px;
-  box-shadow: var(--shadow);
-}
-
-fieldset.panel-config > legend {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-}
-
-.seccion-cabecera {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  margin-bottom: 20px;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.config-desplegable > summary {
-  cursor: pointer;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-.config-desplegable > summary::-webkit-details-marker { display: none; }
-.config-desplegable > summary::after {
-  content: "+";
-  margin-left: auto;
-  color: #60a5fa;
-  font-size: 1.5rem;
-}
-.config-desplegable[open] > summary {
-  margin-bottom: 20px;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-.config-desplegable[open] > summary::after { content: "−"; }
-.config-desplegable > summary:focus-visible {
-  outline: 2px solid #60a5fa;
-  outline-offset: 5px;
-}
-
-.seccion-icono {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
-  background: rgba(59, 130, 246, 0.12);
-  color: #60a5fa;
-  border: 1px solid rgba(59, 130, 246, 0.2);
-  flex-shrink: 0;
-}
-
-.seccion-icono svg {
-  width: 20px;
-  height: 20px;
-}
-
-.seccion-textos {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.seccion-titulo {
-  margin: 0;
-  font-size: 1.15rem;
-  font-weight: 700;
-  color: var(--text);
-  line-height: 1.25;
-}
-
-.seccion-subtitulo {
-  margin: 0;
-  font-size: 0.83rem;
-  color: var(--text-muted);
-  line-height: 1.3;
-}
-
-.canal-en-proceso {
-  opacity: 0.95;
-}
-
-.caja-en-proceso {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  background: rgba(56, 189, 248, 0.08);
-  border: 1px dashed rgba(56, 189, 248, 0.35);
-  border-radius: 8px;
-  padding: 14px 18px;
-}
-
-.badge-proceso {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-size: 0.78rem;
-  font-weight: 600;
-  background: #0284c7;
-  color: #ffffff;
-  flex-shrink: 0;
-}
-
-.texto-en-proceso {
-  color: var(--text-muted);
-  font-size: 0.88rem;
-}
-
-.campos-config {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px 20px;
-}
-
-@media (max-width: 960px) {
-  .campos-config {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 640px) {
-  .campos-config {
-    grid-template-columns: 1fr;
-  }
-}
-
-.campo-config {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 0;
-}
-
-.campo-config label {
-  margin: 0;
-  cursor: pointer;
-}
-
-.campo-etiqueta-fila {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.etiqueta-nombre {
-  font-size: 0.88rem;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.campo-config .ayuda-campo {
-  display: block;
-  margin-top: 1px;
-}
-
-.campo-config .ayuda-campo code {
-  font-size: 0.76rem;
-  color: #64748b;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
-
-.campo-config input[type="text"],
-.campo-config input[type="password"],
-.campo-config select {
-  width: 100%;
-  padding: 8px 12px;
-  font-size: 0.9rem;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.campo-config input:focus,
-.campo-config select:focus {
-  border-color: #3b82f6;
-  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.25);
-  outline: none;
-}
-
-.campo-opciones {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-label.casilla {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.82rem;
-  font-weight: 400;
-  color: var(--text-muted);
-  cursor: pointer;
-  margin-top: 3px;
-}
-
-label.casilla input[type="checkbox"] {
-  accent-color: #3b82f6;
-  cursor: pointer;
-}
-
-label.casilla.casilla-peligro {
-  color: #f87171;
-  font-weight: 500;
-  margin-top: 5px;
-}
-
-.visualmente-oculto {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-}
-
-.btn-guardar {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  background: #2563eb;
-  color: #ffffff;
-  font-size: 0.95rem;
-  font-weight: 600;
-  padding: 10px 22px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  cursor: pointer;
-  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35);
-  transition: all 0.15s ease;
-}
-
-.btn-guardar:hover {
-  background: #1d4ed8;
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.45);
-  transform: translateY(-1px);
-}
-
-.btn-guardar:active {
-  transform: translateY(0);
-}
-
-.alerta-envios {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  background: var(--error-bg);
-  border: 1px solid var(--error-border);
-  color: var(--error-text);
-  padding: 12px 16px;
-  border-radius: 10px;
-  margin: 0 0 18px;
-  box-shadow: var(--shadow);
-}
-
-.alerta-envios .alerta-icono {
-  display: flex;
-  align-items: center;
-  color: #f87171;
-  flex-shrink: 0;
-}
-
-.alerta-envios .alerta-contenido {
-  flex: 1;
-  font-size: 0.92rem;
-}
-
-.btn-cerrar-alerta {
-  background: none;
-  border: none;
-  color: inherit;
-  font-size: 1.4rem;
-  line-height: 1;
-  padding: 0 4px;
-  cursor: pointer;
-  opacity: 0.65;
-  border-radius: 4px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.btn-cerrar-alerta:hover {
-  opacity: 1;
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.aviso-info {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  background: var(--warn-bg);
-  border: 1px solid var(--warn-border);
-  color: var(--warn-text);
-  padding: 14px 16px;
-  border-radius: 10px;
-  margin: 0 0 22px;
-  box-shadow: var(--shadow);
-}
-
-.aviso-info .alerta-icono {
-  display: flex;
-  align-items: center;
-  color: #facc15;
-  flex-shrink: 0;
-  margin-top: 2px;
-}
-
-.aviso-info .alerta-contenido {
-  flex: 1;
-  font-size: 0.88rem;
-  line-height: 1.45;
-}
-"""
-
-
-def js() -> str:
-    """Script cliente servido en `/admin/static/admin.js`."""
-    return """\
-(function () {
-  "use strict";
-
-  document.addEventListener("submit", function (ev) {
-    var form = ev.target;
-    if (!form || form.tagName !== "FORM") {
-      return;
-    }
-    var boton = ev.submitter;
-    var mensaje = (boton && boton.getAttribute("data-confirmar")) || form.getAttribute("data-confirmar");
-    if (mensaje && !window.confirm(mensaje)) {
-      ev.preventDefault();
-    }
-  });
-
-  document.addEventListener("click", function (ev) {
-    var btn = ev.target.closest(".btn-cerrar-alerta");
-    if (btn) {
-      var alerta = btn.closest(".alerta, .alerta-envios, .aviso-info");
-      if (alerta) {
-        alerta.remove();
-      }
-    }
-  });
-
-  function inicializarPalabras() {
-    var form = document.getElementById("form-disparador");
-    if (!form) {
-      return;
-    }
-    var campoId = form.elements.namedItem("id");
-    var campoPalabras = form.elements.namedItem("palabras");
-    var campoRespuesta = form.elements.namedItem("respuesta");
-    var campoObjetivo = form.elements.namedItem("objetivo");
-    var campoTipo = form.elements.namedItem("tipo");
-    var campoPublicacion = form.elements.namedItem("publicacion");
-    var datalist = document.getElementById("sugerencias-programas");
-    var lista = document.getElementById("lista-sugerencias-programas");
-    var previaPrivado = document.getElementById("previa-mensaje-privado");
-    var previaCondicion = document.getElementById("previa-condicion");
-    var contenedorPrevia = document.getElementById("vista-previa-comentario");
-
-    var descripciones = {
-      ficha_programa: "Ficha completa del programa con fechas, modalidad y estado de preinscripción.",
-      buscar_programas: "Listado de propuestas que coinciden con la búsqueda para elegir una opción.",
-      proximas_convocatorias: "Propuestas académicas con inscripción abierta o próxima a abrir.",
-      eventos: "Próximos eventos y actividades abiertas de FLACSO Uruguay.",
-      preguntas_frecuentes: "Respuesta oficial publicada en Preguntas Frecuentes del sitio.",
-      convenios: "Información sobre convenios e instituciones con beneficios vigentes.",
-      contacto: "Correo y canales de contacto del programa o de Inscripciones."
-    };
-
-    function actualizarVistaPrevia() {
-      if (!contenedorPrevia || !previaPrivado || !previaCondicion) {
-        return;
-      }
-      var apertura = contenedorPrevia.getAttribute("data-apertura") || "";
-      var palabras = campoPalabras ? campoPalabras.value.trim() : "";
-      var respuesta = campoRespuesta ? campoRespuesta.value : "ficha_programa";
-      var objetivo = campoObjetivo ? campoObjetivo.value.trim() : "";
-      var tipo = campoTipo ? campoTipo.value : "cualquiera";
-      var publicacion = campoPublicacion ? campoPublicacion.value.trim() : "";
-
-      var ambito = publicacion ? ("la publicación " + publicacion) : "cualquier publicación";
-      if (palabras) {
-        previaCondicion.textContent = "Cuando comenten «" + palabras + "» en " + ambito + ":";
-      } else if (publicacion) {
-        previaCondicion.textContent = "Cuando hagan un pedido genérico («info», «costos», «inscripción») en la publicación " + publicacion + ":";
-      } else {
-        previaCondicion.textContent = "Indicá al menos una palabra clave o el ID de una publicación para activar la regla.";
-      }
-
-      var detalle = descripciones[respuesta] || ("Respuesta del catálogo: " + respuesta);
-      var parametros = [];
-      if (objetivo && respuesta !== "proximas_convocatorias") {
-        parametros.push("«" + objetivo + "»");
-      }
-      if (tipo && tipo !== "cualquiera") {
-        parametros.push("tipo: " + tipo);
-      }
-      var sufijo = parametros.length ? (" (" + parametros.join(", ") + ")") : "";
-      previaPrivado.textContent = apertura + "\\n\\n[" + detalle + sufijo + "]";
-    }
-
-    ["input", "change"].forEach(function (evento) {
-      form.addEventListener(evento, actualizarVistaPrevia);
-    });
-    actualizarVistaPrevia();
-
-    var botonesCargar = document.querySelectorAll("[data-cargar-disparador]");
-    botonesCargar.forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        if (campoId) campoId.value = btn.getAttribute("data-id") || "";
-        if (campoPalabras) campoPalabras.value = btn.getAttribute("data-palabras") || "";
-        if (campoRespuesta) campoRespuesta.value = btn.getAttribute("data-respuesta") || "ficha_programa";
-        if (campoObjetivo) campoObjetivo.value = btn.getAttribute("data-objetivo") || "";
-        if (campoTipo) campoTipo.value = btn.getAttribute("data-tipo") || "cualquiera";
-        if (campoPublicacion) campoPublicacion.value = btn.getAttribute("data-publicacion") || "";
-        actualizarVistaPrevia();
-        if (campoId) campoId.focus();
-      });
-    });
-
-    if (!campoObjetivo) {
-      return;
-    }
-
-    var temporizador = null;
-    var ultimoPedido = 0;
-
-    function cerrarSugerencias() {
-      if (lista) {
-        lista.hidden = true;
-        lista.innerHTML = "";
-      }
-    }
-
-    function elegirPrograma(item) {
-      campoObjetivo.value = item.nombre || "";
-      if (campoTipo && item.tipo) {
-        var opciones = Array.prototype.slice.call(campoTipo.options);
-        var coincide = opciones.some(function (opt) { return opt.value === item.tipo; });
-        if (coincide) {
-          campoTipo.value = item.tipo;
-        }
-      }
-      cerrarSugerencias();
-      actualizarVistaPrevia();
-    }
-
-    campoObjetivo.addEventListener("input", function () {
-      var q = campoObjetivo.value.trim();
-      if (temporizador) {
-        window.clearTimeout(temporizador);
-      }
-      if (q.length < 2) {
-        cerrarSugerencias();
-        return;
-      }
-      temporizador = window.setTimeout(function () {
-        var pedidoActual = ++ultimoPedido;
-        fetch("/admin/api/programas?q=" + encodeURIComponent(q), {
-          headers: { "Accept": "application/json" },
-          credentials: "same-origin"
-        })
-          .then(function (r) { return r.ok ? r.json() : []; })
-          .then(function (items) {
-            if (pedidoActual !== ultimoPedido || !Array.isArray(items)) {
-              return;
-            }
-            if (datalist) {
-              datalist.innerHTML = "";
-              items.slice(0, 8).forEach(function (it) {
-                if (it && it.nombre) {
-                  var opt = document.createElement("option");
-                  opt.value = it.nombre;
-                  datalist.appendChild(opt);
-                }
-              });
-            }
-            if (!lista) {
-              return;
-            }
-            lista.innerHTML = "";
-            var mostrados = items.slice(0, 8);
-            if (!mostrados.length) {
-              lista.hidden = true;
-              return;
-            }
-            mostrados.forEach(function (it) {
-              if (!it || !it.nombre) {
-                return;
-              }
-              var li = document.createElement("li");
-              li.className = "sugerencia-item";
-              li.setAttribute("role", "option");
-              var spanNombre = document.createElement("span");
-              spanNombre.textContent = it.nombre;
-              var spanTipo = document.createElement("small");
-              spanTipo.className = "texto-suave";
-              spanTipo.textContent = it.tipo || "";
-              li.appendChild(spanNombre);
-              li.appendChild(spanTipo);
-              li.addEventListener("mousedown", function (ev) {
-                ev.preventDefault();
-                elegirPrograma(it);
-              });
-              lista.appendChild(li);
-            });
-            lista.hidden = false;
-          })
-          .catch(function () {
-            cerrarSugerencias();
-          });
-      }, 180);
-    });
-
-    campoObjetivo.addEventListener("blur", function () {
-      window.setTimeout(cerrarSugerencias, 150);
-    });
-  }
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", inicializarPalabras);
-  } else {
-    inicializarPalabras();
-  }
-  // Elegir publicación: busca entre las de la cuenta (la API de Instagram) en vez de pegar un ID.
-  var buscarPub = document.getElementById("buscar-publicacion");
-  if (buscarPub) {
-    var listaPub = document.getElementById("lista-publicaciones");
-    var campoPub = document.getElementById("campo-publicacion");
-    var elegidaPub = document.getElementById("publicacion-elegida");
-    var errorPub = document.getElementById("publicacion-error");
-    var esperaPub = null;
-    var pedirPub = function () {
-      window.fetch("/admin/api/publicaciones?q=" + encodeURIComponent(buscarPub.value), { credentials: "same-origin" })
-        .then(function (r) { return r.json(); })
-        .then(function (datos) {
-          listaPub.innerHTML = "";
-          errorPub.hidden = !datos.error;
-          errorPub.textContent = datos.error || "";
-          var items = datos.publicaciones || [];
-          listaPub.hidden = !items.length;
-          items.forEach(function (p) {
-            var li = document.createElement("li");
-            li.className = "sugerencia-item";
-            li.setAttribute("role", "option");
-            li.tabIndex = 0;
-            var resumen = p.titulo || "(sin epígrafe)";
-            if (resumen.length > 90) { resumen = resumen.slice(0, 90) + "…"; }
-            li.textContent = (p.fecha ? p.fecha + " · " : "") + resumen;
-            var elegir = function () {
-              campoPub.value = p.id;
-              elegidaPub.hidden = false;
-              elegidaPub.textContent = "Elegida: " + (p.fecha ? p.fecha + " · " : "") + resumen + " (ID " + p.id + ")";
-              listaPub.hidden = true;
-              buscarPub.value = "";
-            };
-            li.addEventListener("click", elegir);
-            li.addEventListener("keydown", function (ev) { if (ev.key === "Enter") { elegir(); } });
-            listaPub.appendChild(li);
-          });
-        })
-        .catch(function () { errorPub.hidden = false; errorPub.textContent = "No se pudo consultar Instagram."; });
-    };
-    buscarPub.addEventListener("focus", pedirPub);
-    buscarPub.addEventListener("input", function () {
-      window.clearTimeout(esperaPub);
-      esperaPub = window.setTimeout(pedirPub, 250);
-    });
-  }
-
-  // Probar chat: manda el mensaje al bot en modo prueba y dibuja la respuesta.
-  var chat = document.getElementById("chat-ventana");
-  if (chat) {
-    var formChat = document.getElementById("chat-envio");
-    var campoChat = document.getElementById("chat-texto");
-    var campoCsrf = formChat.querySelector('input[name="csrf"]');
-    var conversacion = chat.getAttribute("data-conversacion");
-
-    var nueva = function () {
-      var bytes = new Uint8Array(6);
-      window.crypto.getRandomValues(bytes);
-      return Array.prototype.map.call(bytes, function (b) { return ("0" + b.toString(16)).slice(-2); }).join("");
-    };
-    var burbuja = function (clase, texto) {
-      var d = document.createElement("div");
-      d.className = "chat-burbuja " + clase;
-      d.textContent = texto;
-      chat.appendChild(d);
-      chat.scrollTop = chat.scrollHeight;
-      return d;
-    };
-    var nota = function (texto) {
-      var d = document.createElement("div");
-      d.className = "chat-nota";
-      d.textContent = texto;
-      chat.appendChild(d);
-      chat.scrollTop = chat.scrollHeight;
-    };
-    var limpiarOpciones = function () {
-      var viejas = chat.querySelectorAll(".chat-opciones");
-      for (var i = 0; i < viejas.length; i++) { viejas[i].remove(); }
-    };
-    var enviar = function (texto) {
-      texto = texto.trim();
-      if (!texto) { return; }
-      limpiarOpciones();
-      burbuja("chat-burbuja-persona", texto);
-      var espera = burbuja("chat-burbuja-bot", "…");
-      var boton = formChat.querySelector('button[type="submit"]');
-      boton.disabled = true;
-      var cuerpo = new URLSearchParams({ csrf: campoCsrf.value, conversacion: conversacion, texto: texto });
-      window.fetch("/admin/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: cuerpo.toString(),
-        credentials: "same-origin"
-      }).then(function (r) {
-        return r.json().catch(function () { return { error: "Respuesta inválida (" + r.status + ")." }; });
-      }).then(function (datos) {
-        if (datos.error) {
-          espera.textContent = datos.error;
-          return;
-        }
-        espera.textContent = datos.texto;
-        if (datos.opciones && datos.opciones.length) {
-          var caja = document.createElement("div");
-          caja.className = "chat-opciones";
-          datos.opciones.forEach(function (o) {
-            var b = document.createElement(o.url ? "a" : "button");
-            b.className = "btn btn-secundario btn-chico";
-            b.textContent = o.titulo;
-            if (o.url) {
-              b.href = o.url; b.target = "_blank"; b.rel = "noopener noreferrer";
-            } else {
-              b.type = "button";
-              b.addEventListener("click", function () { enviar(o.valor || o.titulo); });
-            }
-            caja.appendChild(b);
-          });
-          chat.appendChild(caja);
-        }
-        chat.scrollTop = chat.scrollHeight;
-      }).catch(function () {
-        espera.textContent = "No se pudo conectar con el servidor.";
-      }).then(function () {
-        boton.disabled = false;
-        campoChat.focus();
-      });
-    };
-    formChat.addEventListener("submit", function (ev) {
-      ev.preventDefault();
-      var texto = campoChat.value;
-      campoChat.value = "";
-      enviar(texto);
-    });
-    document.getElementById("chat-reiniciar").addEventListener("click", function () {
-      conversacion = nueva();
-      chat.innerHTML = "";
-      nota("Conversación nueva: el bot no recuerda lo anterior.");
-      campoChat.focus();
-    });
-    nota("Probás el bot real, en modo prueba: no se registran consultas ni se envían correos.");
-  }
-})();
-"""
 
 
 def _svg_escudo_flacso() -> str:
@@ -1439,8 +129,10 @@ def _svg_icono_seccion(grupo: str) -> str:
         return base + '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>'
     if grupo == "Límites y retención":
         return base + '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>'
-    if grupo == "Registro de consultas":
-        return base + '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/></svg>'
+    if grupo == "Servidor":
+        return base + '<rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>'
+    if grupo == "Zona de riesgo":
+        return base + '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>'
     if grupo == "Solo por SSH":
         return base + '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>'
     if grupo in ("Últimos cambios", "Historial"):
@@ -1552,6 +244,7 @@ def _marco(
         ("chat", "/admin/chat", "Probar chat"),
         ("estado", "/admin/estado", "Estado"),
         ("moderacion", "/admin/moderacion", "Moderación"),
+        ("publicaciones", "/admin/publicaciones", "Publicaciones"),
         ("configuracion", "/admin/configuracion", "Configuración"),
     ]
     if sesion.rol == "admin":
@@ -1846,6 +539,9 @@ def _tabla_recuentos(recuentos: dict[str, int], vacio: str) -> str:
     )
 
 
+_ETIQUETAS_CODIGO = {"account_not_configured": "Cuenta ya no configurada"}
+
+
 def _clave_de_revision(item: dict) -> str:
     return str(
         item.get("clave_evento")
@@ -1867,6 +563,7 @@ def _filas_revisiones(
     for item in items:
         clave = _clave_de_revision(item)
         codigo = str(item.get("codigo") or "—")
+        rotulo_codigo = _ETIQUETAS_CODIGO.get(codigo)
         confirmacion = (
             f"¿Cerrar la revisión de «{clave}»? "
             "Se marcará como resuelto sin reintentar envíos ni registros."
@@ -1886,7 +583,7 @@ def _filas_revisiones(
             "<tr>"
             f'<td data-label="Tipo">{_esc(etiqueta_tipo)} (<code>{_esc(tipo)}</code>)</td>'
             f'<td data-label="Clave del evento"><code>{_esc(clave)}</code></td>'
-            f'<td data-label="Código técnico"><code>{_esc(codigo)}</code></td>'
+            f'<td data-label="Código técnico">{_esc(rotulo_codigo) + " " if rotulo_codigo else ""}<code>{_esc(codigo)}</code></td>'
             f'<td data-label="Acción">{accion}</td>'
             "</tr>"
         )
@@ -1954,6 +651,7 @@ _ETIQUETAS_MODERACION = {
 _ESTADOS_MODERACION = {
     "pendiente": ("Esperando decisión", "estado-inactivo"),
     "procesando": ("En proceso", "estado-inactivo"),
+    "aviso_fallido": ("Aviso no enviado a Telegram", "estado-inactivo"),
     "oculto": ("Oculto", "estado-inactivo"),
     "eliminado": ("Eliminado", "estado-inactivo"),
     "falsa_alarma": ("Falsa alarma", "estado-activo"),
@@ -1996,8 +694,22 @@ def _tabla_estadisticas(estadisticas: dict) -> str:
     )
 
 
+def diagnostico_moderacion(actual, webhook_ok: bool | None, motivo_webhook: str, ultimo_comentario,
+                           ahora) -> str:
+    """Por qué la moderación activa puede no estar funcionando de verdad; «activa» si todo está en orden."""
+    if not (actual.telegram_bot_token.get_secret_value() and actual.telegram_chat_id.strip()):
+        return "Telegram sin configurar: los avisos no tienen adónde llegar."
+    if not (actual.meta_instagram_enabled and actual.meta_instagram_access_token.get_secret_value()):
+        return "Sin token de Instagram: no se podría ocultar ni eliminar nada."
+    if webhook_ok is not True:
+        return f"Webhook de Telegram sin registrar ({motivo_webhook or 'todavía no se intentó'}): los botones no responderían."
+    if ultimo_comentario is None or ahora - ultimo_comentario > timedelta(hours=24):
+        return "No llegan comentarios hace 24 h: revisá la suscripción «comments» en la app de Meta."
+    return "activa"
+
+
 def vista_moderacion(sesion: SesionVista, items: list[dict], activa: bool, aviso: str = "", error: str = "",
-                     estadisticas: dict | None = None) -> str:
+                     estadisticas: dict | None = None, diagnostico: str = "", puede_eliminar: bool = True) -> str:
     """Comentarios sospechosos: lo que espera una decisión y lo ya resuelto. Mismas acciones que en Telegram."""
     nota = (
         "La moderación está <strong>activa</strong>: los comentarios sospechosos llegan a Telegram con botones "
@@ -2006,19 +718,23 @@ def vista_moderacion(sesion: SesionVista, items: list[dict], activa: bool, aviso
         "La moderación está <strong>apagada</strong>. Se activa en Configuración (bloque de Instagram) y requiere "
         "Telegram y la dirección pública del servicio."
     )
+    linea_estado = f" Estado real: {_esc(diagnostico)}" if activa and diagnostico else ""
     filas = []
     for i in items:
         estado = i["estado"]
         rotulo, clase = _ESTADOS_MODERACION.get(estado, (estado, "estado-inactivo"))
         cid = i["comentario_id"]
-        if estado == "pendiente":
+        if estado in ("pendiente", "aviso_fallido"):
+            reintento = (_form_moderacion(sesion, cid, "reintentar_aviso", "Reintentar aviso", "btn-secundario")
+                         if estado == "aviso_fallido" else "")
             acciones = (
-                _form_moderacion(sesion, cid, "ocultar", "Ocultar", "btn-secundario")
-                + _form_moderacion(
+                reintento
+                + _form_moderacion(sesion, cid, "ocultar", "Ocultar", "btn-secundario")
+                + (_form_moderacion(
                     sesion, cid, "eliminar", "Eliminar", "btn-peligro",
                     confirmar="Eliminar es definitivo y no se puede deshacer. ¿Seguro?",
                     extra='<label class="casilla"><input type="checkbox" name="confirmar" value="si" required> '
-                          "Confirmo</label>")
+                          "Confirmo</label>") if puede_eliminar else "")
                 + _form_moderacion(sesion, cid, "falsa_alarma", "Falsa alarma", "btn-secundario")
             )
         elif estado == "oculto":
@@ -2035,7 +751,7 @@ def vista_moderacion(sesion: SesionVista, items: list[dict], activa: bool, aviso
             f'<br><small class="texto-suave">Detectado por: {_esc(i.get("fuentes", "").replace(",", " + ") or "—")}</small></td>'
             f'<td data-label="Comentario">{_esc(" ".join(str(i["texto"]).split())[:300])}</td>'
             f'<td data-label="Publicación"><code>{_esc(i["publicacion_id"])}</code></td>'
-            f'<td data-label="Estado"><span class="estado-tag {clase}">{rotulo}</span></td>'
+            f'<td data-label="Estado"><span class="estado-tag {clase}">{_esc(rotulo)}</span></td>'
             f'<td data-label="Acciones">{acciones}</td>'
             "</tr>"
         )
@@ -2043,8 +759,10 @@ def vista_moderacion(sesion: SesionVista, items: list[dict], activa: bool, aviso
         filas.append('<tr><td colspan="6" data-label="Estado">Todavía no se marcó ningún comentario.</td></tr>')
     contenido = (
         f'<div class="aviso-info" role="status"><span class="alerta-icono">{_svg_info()}</span>'
-        f'<div class="alerta-contenido">{nota} Ocultar no borra: el comentario sigue existiendo y solo lo ve '
-        "quien lo escribió. Eliminar sí es definitivo.</div></div>"
+        f'<div class="alerta-contenido">{nota}{linea_estado} Ocultar no borra: el comentario sigue existiendo y solo lo ve '
+        "quien lo escribió. Eliminar sí es definitivo."
+        + ("" if puede_eliminar else " En modo ensayo no se puede eliminar: solo ocultar, mostrar y falsa alarma.")
+        + "</div></div>"
         '<section class="panel"><h2>Comentarios marcados</h2>'
         '<table class="tabla-responsiva"><thead><tr><th>Fecha (UTC)</th><th>Motivo</th><th>Comentario</th>'
         "<th>Publicación</th><th>Estado</th><th>Acciones</th></tr></thead>"
@@ -2052,6 +770,85 @@ def vista_moderacion(sesion: SesionVista, items: list[dict], activa: bool, aviso
         + _tabla_estadisticas(estadisticas or {})
     )
     return _marco(sesion, "moderacion", "Moderación de comentarios", contenido, aviso=aviso, error=error)
+
+
+_FILTROS_PUBLICACIONES = (("pendientes", "Pendientes", ("pendiente", "avisando", "preguntada")),
+                          ("etiquetadas", "Etiquetadas", ("etiquetada",)),
+                          ("sin_vinculo", "Sin vínculo", ("sin_vinculo",)))
+
+
+def estados_del_filtro(filtro: str) -> tuple[str, ...]:
+    return next(e for c, _, e in _FILTROS_PUBLICACIONES if c == filtro)
+
+
+_ESTADOS_PUBLICACION = {"pendiente": "Sin avisar", "avisando": "Avisando", "preguntada": "Esperando decisión",
+                        "etiquetada": "Etiquetada", "sin_vinculo": "Sin vínculo"}
+
+
+def vista_publicaciones(sesion: SesionVista, filas: list[dict], filtro: str, activa: bool, error_servicio: str = "",
+                        aviso: str = "", error: str = "") -> str:
+    """Publicaciones con sus vínculos, filtradas por estado, y el botón para buscar nuevas ahora."""
+    pestanas = " ".join(
+        f'<a class="btn btn-chico {"btn-primario" if clave == filtro else "btn-secundario"}" '
+        f'href="/admin/publicaciones?filtro={clave}">{rotulo}</a>' for clave, rotulo, _ in _FILTROS_PUBLICACIONES)
+    estados = next(e for c, _, e in _FILTROS_PUBLICACIONES if c == filtro)
+    filas_html = []
+    for f in (f for f in filas if f["estado"] in estados):
+        vinculos = " · ".join(f"{t}: {len(f[t])}" for t in ("programas", "seminarios", "eventos") if f[t]) or "—"
+        filas_html.append(
+            "<tr>"
+            f'<td data-label="Publicación">{_esc(" ".join(str(f["epigrafe"]).split())[:120] or "(sin epígrafe)")}'
+            f'<br><small class="texto-suave"><code>{_esc(f["publicacion_id"])}</code></small></td>'
+            f'<td data-label="Estado">{_ESTADOS_PUBLICACION.get(f["estado"], _esc(f["estado"]))}</td>'
+            f'<td data-label="Vínculos">{_esc(vinculos)}</td>'
+            f'<td data-label="Acciones"><a class="btn btn-secundario btn-chico" '
+            f'href="/admin/publicaciones/{_esc(f["publicacion_id"])}">Editar</a></td></tr>')
+    if not filas_html:
+        filas_html.append('<tr><td colspan="4" data-label="Estado">No hay publicaciones en esta lista.</td></tr>')
+    buscar = (
+        '<form method="post" action="/admin/publicaciones/buscar" class="form-inline">'
+        f'<input type="hidden" name="csrf" value="{_esc(sesion.csrf)}">'
+        '<button type="submit" class="btn-primario">Buscar nuevas ahora</button></form>'
+        if activa else
+        '<p class="texto-suave">La búsqueda y los avisos por Telegram están apagados: se activan en Configuración '
+        "(bloque de Instagram, «Vincular publicaciones»). Igual podés etiquetar a mano.</p>")
+    problema = f'<div class="alerta" role="alert">Último problema: {_esc(error_servicio)}</div>' if error_servicio else ""
+    contenido = (
+        f'<section class="panel"><p>{pestanas}</p>{buscar}{problema}'
+        '<table class="tabla-responsiva"><thead><tr><th>Publicación</th><th>Estado</th><th>Vínculos</th>'
+        f'<th>Acciones</th></tr></thead><tbody>{"".join(filas_html)}</tbody></table></section>')
+    return _marco(sesion, "publicaciones", "Publicaciones", contenido, aviso=aviso, error=error,
+                  subtitulo="Con qué programas, seminarios y eventos se vincula cada publicación.")
+
+
+def _casillas(nombre: str, titulo: str, opciones: list[tuple[int, str]], marcadas: list[int]) -> str:
+    conocidos = {i for i, _ in opciones}
+    todas = opciones + [(i, f"#{i} (ya no figura en el sitio)") for i in marcadas if i not in conocidos]
+    items = "".join(
+        f'<label class="casilla"><input type="checkbox" name="{nombre}" value="{i}"'
+        f'{" checked" if i in marcadas else ""}> {_esc(t)}</label>' for i, t in todas)
+    return (f'<fieldset class="panel"><legend>{titulo}</legend>'
+            f'<input type="search" data-filtrar="lista-{nombre}" placeholder="Buscar…" aria-label="Buscar en {titulo}">'
+            f'<div id="lista-{nombre}">{items or "<p class=\"texto-suave\">No hay opciones.</p>"}</div></fieldset>')
+
+
+def vista_editor_publicacion(sesion: SesionVista, fila: dict, programas: list[tuple[int, str]],
+                             seminarios: list[tuple[int, str]], eventos: list[tuple[int, str]],
+                             aviso: str = "", error: str = "") -> str:
+    """Tres listas de casillas (posgrados, seminarios, eventos) con buscador, para vincular 0..N de cada tipo."""
+    pid = _esc(fila["publicacion_id"])
+    enlace = f'<p><a href="{_esc(fila["enlace"])}" rel="noreferrer noopener">Ver publicación</a></p>' if str(
+        fila["enlace"]).startswith("https://") else ""
+    contenido = (
+        f'<section class="panel"><p>{_esc(" ".join(str(fila["epigrafe"]).split()) or "(sin epígrafe)")}</p>{enlace}</section>'
+        f'<form method="post" action="/admin/publicaciones/{pid}">'
+        f'<input type="hidden" name="csrf" value="{_esc(sesion.csrf)}">'
+        + _casillas("programas", "Posgrados", programas, fila["programas"])
+        + _casillas("seminarios", "Seminarios", seminarios, fila["seminarios"])
+        + _casillas("eventos", "Eventos", eventos, fila["eventos"])
+        + '<button type="submit" class="btn-primario">Guardar</button> '
+        '<a class="btn btn-secundario" href="/admin/publicaciones">Volver</a></form>')
+    return _marco(sesion, "publicaciones", "Vincular publicación", contenido, aviso=aviso, error=error)
 
 
 def vista_chat(sesion: SesionVista, conversacion: str, listo: bool, motivo: str = "") -> str:
@@ -2107,7 +904,10 @@ _ETIQUETAS_CONFIG = {
     "meta_instagram_enabled": "Recibir mensajes de Instagram",
     "meta_messenger_enabled": "Recibir mensajes de Messenger",
     "meta_comentarios_enabled": "Atender comentarios de Instagram",
+    "meta_publicaciones_enabled": "Vincular publicaciones de Instagram (aviso por Telegram)",
     "meta_send_enabled": "Envíos reales (DMs y registro de consultas)",
+    "meta_review_retention_enabled": "Purgar mensajes en revisión",
+    "meta_review_retention_days": "Días que se guarda un mensaje en revisión",
     "rate_limit_enabled": "Límites de frecuencia",
     "retention_expiration_enabled": "Expiración de sesiones",
     "retention_purge_enabled": "Purga automática",
@@ -2133,7 +933,7 @@ _ETIQUETAS_CONFIG = {
     "telegram_bot_token": "Token del bot de Telegram",
     "telegram_chat_id": "ID del chat o grupo de Telegram",
     "telegram_usuarios_autorizados": "Usuarios de Telegram autorizados a decidir (IDs, coma; vacío = todo el chat)",
-    "public_base_url": "Dirección pública del servicio (https://…), para los botones de Telegram",
+    "public_base_url": "Dirección pública del servicio (https://…)",
 }
 
 
@@ -2146,7 +946,8 @@ _SUBTITULOS_CONFIG = {
     "Telegram": "Avisos al equipo cuando se oculta un comentario hostil.",
     "Envíos y límites": "Reglas generales de envíos y control de uso.",
     "Límites y retención": "Ventanas, cuotas y tiempos de retención del asistente.",
-    "Registro de consultas": "Integración para registrar consultas hacia WordPress.",
+    "Servidor": "Cómo llega Internet a este servicio. Si se cambia, hay que actualizar también Meta y Telegram.",
+    "Zona de riesgo": "Activan envíos reales o borran datos. Cambiarlas exige escribir CONFIRMAR.",
     "Solo por SSH": "Si se rompen, el servicio o el panel dejan de funcionar: se cambian en el .env del servidor.",
     "Últimos cambios": "Se registra quién cambió qué variable, nunca el valor.",
 }
@@ -2179,11 +980,6 @@ def _campo_config(c: CampoConfig) -> str:
               else '<span class="estado-tag">del .env</span>')
     restaurar = (f'<label class="casilla"><input type="checkbox" name="restaurar__{_esc(c.variable)}" value="si">'
                  "Volver al valor del .env</label>") if c.origen == "panel" else ""
-    confirmar = (
-        '<label class="casilla casilla-peligro"><input type="checkbox" name="confirmo_envios" value="si">'
-        "Confirmo que quiero activar los envíos reales: el bot va a mandar mensajes de verdad y registrar "
-        "consultas que disparan correos.</label>"
-    ) if c.variable == "meta_send_enabled" and c.valor != "true" else ""
     return (
         '<div class="campo-config">'
         f'<label for="cfg-{_esc(c.variable)}">'
@@ -2192,7 +988,7 @@ def _campo_config(c: CampoConfig) -> str:
         f'{origen}'
         '</div>'
         f'<span class="ayuda-campo"><code>{_esc(c.variable.upper())}</code></span></label>'
-        f"{_control_config(c)}{confirmar}{restaurar}"
+        f"{_control_config(c)}{restaurar}"
         "</div>"
     )
 
@@ -2227,8 +1023,8 @@ def vista_configuracion(
             '<div class="alerta-contenido">'
             "Los cambios se aplican al guardar, sin reiniciar el servicio. Antes se valida todo y, si cambia Gemini, "
             "se lo prueba. Lo que se fija acá tiene prioridad sobre el <code>.env</code> y sobre <code>asistente-config</code>. "
-            "Los secretos nunca se muestran. Aplicar detiene un momento la atención de mensajes: un mensaje que se estaba "
-            "procesando queda en revisión."
+            "Los secretos nunca se muestran. <strong>Guardar reinicia la recepción de mensajes y comentarios:</strong> "
+            "se espera hasta 30 segundos a que termine lo que se está procesando y, si no termina, ese mensaje queda en revisión."
             '</div>'
             '<button type="button" class="btn-cerrar-alerta" aria-label="Cerrar aviso">&times;</button>'
             '</div>'
@@ -2277,8 +1073,21 @@ def vista_configuracion(
                     '<span class="texto-suave">Envía botones de prueba; no modifican comentarios. Requiere moderación activa.</span>'
                     '</div>'
                 )
+            if grupo == "Servidor":
+                extra = (
+                    '<div class="acciones-formulario"><span class="texto-suave">Estos dos valores tienen que coincidir con la app de '
+                    "Meta (webhook y token de verificación) y con el webhook de Telegram. Si los cambiás sin actualizar "
+                    "esos servicios, dejan de llegar mensajes y avisos.</span></div>"
+                )
+            if grupo == "Zona de riesgo":
+                extra = (
+                    '<div class="campo-config"><label for="cfg-confirmacion"><span class="etiqueta-nombre">Confirmación</span>'
+                    '<span class="ayuda-campo">Para cambiar cualquiera de estas opciones escribí <code>CONFIRMAR</code> '
+                    "(también al volver al valor del .env).</span></label>"
+                    '<input id="cfg-confirmacion" type="text" name="confirmacion" autocomplete="off"></div>'
+                )
             bloques.append(
-                f'<fieldset class="panel-config">'
+                f'<fieldset class="panel-config{" zona-riesgo" if grupo == "Zona de riesgo" else ""}">'
                 f'<legend>{_esc(grupo)}</legend>'
                 f'<details class="config-desplegable">'
                 f'{cabecera}'
@@ -2314,6 +1123,7 @@ def vista_configuracion(
             f'<td data-label="Origen">{_esc(c.origen)}</td>'
             "</tr>"
             for c in campos
+            if sesion.rol == "admin" or c.variable not in RIESGO
         )
         partes.append(
             '<section class="panel-config">'

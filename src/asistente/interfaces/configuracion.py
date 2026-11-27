@@ -11,7 +11,7 @@ from collections.abc import Awaitable, Callable
 
 from pydantic import ValidationError
 
-from asistente.config import EDITABLES, Settings, con_ajustes
+from asistente.config import EDITABLES, RIESGO, Settings, con_ajustes
 from asistente.infrastructure.storage.configuracion import ConfiguracionStore
 from asistente.meta_container import build_meta_runtime
 
@@ -64,7 +64,12 @@ class ConfiguracionViva:
             # Sin la base o con un valor guardado inválido se arranca con el .env: nunca más permisivo.
             log.warning("No se pudo cargar la configuración del panel (%s); se usa el .env", type(exc).__name__)
             ajustes, efectivos = {}, self.base
-        runtime = self._construir(efectivos)
+        try:
+            runtime = self._construir(efectivos)
+        except ValueError as exc:
+            # Configuración incompleta (p. ej. moderación sin token): el panel sigue accesible para corregirla.
+            log.error("No se pudo armar la integración con Meta: %s", exc)
+            runtime = None
         if runtime is not None:
             await runtime.start()
         self.ajustes = ajustes
@@ -72,8 +77,13 @@ class ConfiguracionViva:
         self._estado.runtime = runtime
 
     async def aplicar(self, valores: dict[str, str], restaurar: list[str], usuario: str,
-                      confirmo_envios: bool = False) -> str | None:
+                      confirmacion: str = "") -> str | None:
         """Devuelve un motivo de rechazo, o None si quedó aplicado. Los mensajes nunca incluyen valores."""
+        # Si se cae el pedido HTTP a mitad del reemplazo, este sigue igual: si no, la integración quedaría detenida.
+        return await asyncio.shield(self._aplicar(valores, restaurar, usuario, confirmacion))
+
+    async def _aplicar(self, valores: dict[str, str], restaurar: list[str], usuario: str,
+                       confirmacion: str) -> str | None:
         ajenas = sorted((set(valores) | set(restaurar)) - set(EDITABLES))
         if ajenas:
             return "No se pueden cambiar desde el panel: " + ", ".join(ajenas) + "."
@@ -91,8 +101,10 @@ class ConfiguracionViva:
             except ValidationError as exc:
                 variables = sorted({str(e["loc"][0]) for e in exc.errors() if e.get("loc")})
                 return "Valor inválido en: " + ", ".join(variables) + "."
-            if nuevos.meta_send_enabled and not anteriores.meta_send_enabled and not confirmo_envios:
-                return "Para activar los envíos reales hay que marcar la confirmación."
+            # Comparar lo efectivo (no lo enviado) cubre también «volver al valor del .env».
+            riesgosas = [v for v in RIESGO if getattr(nuevos, v) != getattr(anteriores, v)]
+            if riesgosas and confirmacion.strip() != "CONFIRMAR":
+                return "Para cambiar " + ", ".join(riesgosas) + " hay que escribir CONFIRMAR en la zona de riesgo."
             if nuevos.entorno == "produccion" and (problemas := nuevos.problemas_produccion()):
                 return " ".join(problemas)
 
@@ -113,6 +125,11 @@ class ConfiguracionViva:
 
             viejo = self._estado.runtime
             if viejo is not None:
+                # Drenar antes de soltarlo: mientras tanto los webhooks siguen entrando a la bandeja.
+                await viejo.detener_consumidores()
+            # Mientras se reemplaza, nadie debe usar el runtime que se está cerrando.
+            self._estado.runtime = None
+            if viejo is not None:
                 await viejo.close()
             try:
                 if nuevo_runtime is not None:
@@ -122,8 +139,9 @@ class ConfiguracionViva:
                 log.warning("No se pudo aplicar la configuración (%s); se vuelve a la anterior", type(exc).__name__)
                 if nuevo_runtime is not None:
                     await nuevo_runtime.close()
-                await self._restaurar(anteriores)
-                return f"No se pudo aplicar ({type(exc).__name__}). Se volvió a la configuración anterior."
+                if await self._restaurar(anteriores):
+                    return f"No se pudo aplicar ({type(exc).__name__}). Se volvió a la configuración anterior."
+                return f"No se pudo aplicar ({type(exc).__name__}) y la integración con Meta quedó detenida: revise la configuración."
 
             self.ajustes = nuevos_ajustes
             self._estado.settings = nuevos
@@ -131,15 +149,21 @@ class ConfiguracionViva:
             log.info("Configuración cambiada por %s: %s", usuario, ", ".join(sorted([*valores, *restaurar])))
             return None
 
-    async def _restaurar(self, anteriores: Settings) -> None:
+    async def _restaurar(self, anteriores: Settings) -> bool:
+        """True si la integración anterior volvió a andar (o no había); False si quedó detenida."""
+        runtime = None
         try:
             runtime = self._construir(anteriores)
             if runtime is not None:
                 await runtime.start()
         except Exception as exc:
             log.error("La integración quedó detenida tras un cambio fallido (%s)", type(exc).__name__)
-            runtime = None
+            self._estado.runtime = None
+            if runtime is not None:
+                await runtime.close()
+            return False
         self._estado.runtime = runtime
+        return True
 
     async def cerrar(self) -> None:
         if self._estado.runtime is not None:

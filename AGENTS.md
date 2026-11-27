@@ -174,10 +174,13 @@ por defecto).
   normal, interrupción o error, sin filtrar secretos ni datos personales en los logs.
 - **Límites por persona y retención/expiración (propuestas configurables):** `LimitadorFrecuencia`
   (`application/guardrails.py`) y `PoliticaRetencion` (`application/retencion.py`) están implementados y
-  probados con relojes inyectables. Los plazos y cuotas son **propuestas pendientes de aprobación** y
-  las cuotas, la expiración lógica y la purga automática están **desactivadas por defecto**
-  (`RATE_LIMIT_ENABLED=false`, `RETENTION_EXPIRATION_ENABLED=false`, `RETENTION_PURGE_ENABLED=false`).
-  Cambiar valores no activa políticas. Ver nombres y unidades vigentes en `.env.example` y
+  probados con relojes inyectables. En el código (y en `.env.example`) las cuotas, la expiración lógica
+  y la purga automática están **desactivadas por defecto** (`RATE_LIMIT_ENABLED=false`,
+  `RETENTION_EXPIRATION_ENABLED=false`, `RETENTION_PURGE_ENABLED=false`), pero **producción
+  (`deploy/compose.production.yml`) las activa las tres** sin redefinir plazos: rigen los valores por
+  defecto (8 mensajes/60 s, opciones 1 h, resumen 2 h, pedido incompleto 24 h, inactividad 180 días,
+  purga a 30 días). El compose afirma una aprobación del 02/11/2026 sin otro registro: esos valores
+  siguen **pendientes de aprobación formal**. Cambiar valores no activa políticas. Ver nombres y unidades vigentes en `.env.example` y
   `docs/operacion.md`; los nombres de variables de la primera entrega fueron corregidos.
 - **Restricción de un solo proceso:** `KeyedLock` y `LimitadorFrecuencia` operan en memoria del
   proceso. El despliegue está restringido explícitamente a **una sola instancia / `--workers 1`**
@@ -204,6 +207,7 @@ por defecto).
 - **Búsqueda tolerante:** el paso por palabras ignora palabras vacías; sin resultados reintenta sin
   tipo y luego ordena por palabras en común (Diploma/Diplomado tolerados solo ahí). Una coincidencia
   aproximada siempre se confirma con la persona. Fichas y FAQ ocultan importes copiados de WordPress.
+- **Vínculo de publicaciones (`META_PUBLICACIONES_ENABLED`):** tabla `meta_publicaciones` (`infrastructure/meta/publicaciones.py`); `interfaces/meta/publicaciones.py` detecta publicaciones nuevas (barrido diario 09:00, `/publicaciones`, «Buscar nuevas ahora» o un comentario/DM), sugiere programas, seminarios y eventos y avisa por Telegram (confirmar, sin vínculo o editar en `/admin/publicaciones`). `interfaces/meta/telegram.py` reparte el webhook (`m:` moderación, `p:` publicaciones, comandos). Las respuestas usan las etiquetas después del disparador explícito y antes del epígrafe y la IA (`vinculos_publicacion` para eventos).
 - **Tokens:** elegir una opción por número o botón no llama a Gemini; el historial guarda resúmenes de
   fichas y listas; prefijo de system y herramientas estable (fecha y foco van en el último mensaje);
   `max_output_tokens=256`. Medir con `scripts/medir_prompt.py`.

@@ -20,6 +20,7 @@ dev = [
     "pytest>=8",
     "pytest-asyncio>=0.24",
     "aiosqlite>=0.20",
+    "pytest-cov>=5",
 ]
 
 [project.scripts]
@@ -36,7 +37,12 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+asistente = ["interfaces/static/*.css", "interfaces/static/*.js"]
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+# El umbral global de cobertura de ramas (--cov-fail-under=97) lo exigen CI y docker compose.
+addopts = "--cov=asistente --cov-branch --cov-report=term-missing:skip-covered"

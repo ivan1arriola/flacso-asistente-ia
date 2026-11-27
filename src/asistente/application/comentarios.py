@@ -66,6 +66,26 @@ def validar_disparador(d: Disparador) -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class Vinculos:
+    """Con qué está vinculada una publicación: títulos de programas y ids de eventos (lo confirmó una persona)."""
+
+    programas: tuple[str, ...] = ()
+    eventos: tuple[int, ...] = ()
+
+
+def decision_de_vinculos(v: Vinculos) -> Decision | None:
+    """Un programa → su ficha; varios → opciones; con eventos → programas y enlaces de inscripción."""
+    if v.eventos:
+        return Decision('responder', Disparador('automatico', (), 'vinculos_publicacion',
+                                                {'programas': list(v.programas[:10]), 'eventos': list(v.eventos[:10])}))
+    if len(v.programas) == 1:
+        return Decision('responder', Disparador('automatico', (), 'ficha_programa', {'programa': v.programas[0]}))
+    if v.programas:
+        return Decision('responder', Disparador('automatico', (), 'elegir_programa', {'programas': list(v.programas[:10])}))
+    return None
+
+
 class RepositorioDisparadores(Protocol):
     async def activos(self) -> list[Disparador]: ...
 
@@ -79,6 +99,7 @@ async def resolver_publicacion(
     desde_mensaje: bool = False,
     ids_alternativos: tuple[str, ...] = (),
     por_titulo: Callable[[], Awaitable[list[str]]] | None = None,
+    por_etiquetas: Callable[[], Awaitable[Vinculos]] | None = None,
 ) -> Decision:
     if desde_mensaje:
         de_programa = [d for d in disparadores if d.parametros.get('programa') or d.respuesta == 'elegir_programa']
@@ -100,6 +121,13 @@ async def resolver_publicacion(
         if decision.accion != 'aclarar' or not decision.pedido_generico:
             return decision
 
+    # Sin un disparador explícito, lo que una persona vinculó a la publicación va antes que el epígrafe y la IA.
+    if por_etiquetas is not None:
+        try:
+            if vinculada := decision_de_vinculos(await por_etiquetas()):
+                return vinculada
+        except Exception:
+            pass
     programas = []
     if por_titulo is not None:
         try:
@@ -136,10 +164,12 @@ class Atencion:
 
 class AtenderComentario:
     def __init__(self, agent: Agent, disparadores: RepositorioDisparadores,
-                 clasificar: Callable[[str], Awaitable[list[str]]] | None = None) -> None:
+                 clasificar: Callable[[str], Awaitable[list[str]]] | None = None,
+                 etiquetas: Callable[[str], Awaitable[Vinculos]] | None = None) -> None:
         self._agent = agent
         self._disparadores = disparadores
         self._clasificar = clasificar
+        self._etiquetas = etiquetas
 
     async def ejecutar(
         self, comentario: Comentario, *,
@@ -148,6 +178,7 @@ class AtenderComentario:
         """None = no corresponde abrir una conversación (felicitaciones, debates, otros)."""
         decision = await resolver_publicacion(
             comentario.texto, comentario.publicacion_id, await self._disparadores.activos(), self._clasificar,
+            por_etiquetas=(lambda: self._etiquetas(comentario.publicacion_id)) if self._etiquetas else None,
         )
         if decision.accion == "ignorar":
             return None

@@ -233,6 +233,7 @@ def armar(
         informacion=flujo,
         limits=limits or Limits(),
         hoy=lambda: HOY,
+        correo=correo,
         **kwargs,
     )
     return agente, store, registro

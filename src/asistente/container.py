@@ -19,6 +19,7 @@ from asistente.application.respuestas.institucional import (
     PlantillaContacto,
     PlantillaConvenios,
     PlantillaEventos,
+    PlantillaVinculosPublicacion,
     PlantillaPreguntasFrecuentes,
 )
 from asistente.application.respuestas.programas import (
@@ -101,6 +102,7 @@ class Aplicacion:
     store: SessionStore
     modo_prueba: bool  # el proceso de más información no registra consultas reales
     salud: SaludIA | None = None  # estado de Gemini; None si el cliente de IA se inyectó desde afuera
+    api: WordPressApi | None = None  # cliente de WordPress; Meta y el panel lo comparten
     _recursos: tuple[Any, ...] = field(default=(), repr=False, compare=False)
     _cerrados: set[int] = field(default_factory=set, repr=False, compare=False)
 
@@ -156,15 +158,20 @@ def ensamblar_catalogo(
     ficha = PlantillaFichaPrograma(resolver, obtener, correo)
     flujo = ProcesoInformacionFlow(llm, RegistrarConsultaInformacion(registro), resolver, obtener, correo)
 
+    elegir = PlantillaElegirPrograma(resolver)
+    listar_eventos = ListarEventos(eventos, ahora)
+    plantilla_eventos = PlantillaEventos(listar_eventos)
+
     catalogo = Catalogo(
         [
             PlantillaSaludo(),
             PlantillaBuscarProgramas(buscar, correo),
             PlantillaProximasConvocatorias(BuscarConvocatorias(programas, hoy)),
             ficha,
-            PlantillaElegirPrograma(resolver),
+            elegir,
             PlantillaPedirInformacion(flujo),
-            PlantillaEventos(ListarEventos(eventos, ahora)),
+            plantilla_eventos,
+            PlantillaVinculosPublicacion(elegir, plantilla_eventos, listar_eventos),
             PlantillaPreguntasFrecuentes(BuscarPreguntasFrecuentes(institucional), ficha, correo),
             PlantillaConvenios(ListarConvenios(institucional), correo),
             PlantillaContacto(resolver, ObtenerContacto(programas, correo)),
@@ -184,7 +191,7 @@ def build_catalogo(
     api: WordPressApi | None = None,
 ) -> tuple[Catalogo, ProcesoInformacionFlow]:
     zona = ZoneInfo(settings.timezone)
-    api = api or WordPressApi(settings.wordpress_base_url)
+    api = api or WordPressApi(settings.wordpress_base_url, database_url=settings.database_url)
     return ensamblar_catalogo(
         WordPressProgramasRepository(api),
         WordPressEventosRepository(api, zona),
@@ -253,10 +260,8 @@ def _build_llm(settings: Settings) -> LLMClient:
 
 
 def build_registro(settings: Settings) -> RegistroConsultas:
-    if settings.flacso_inquiries_token:
-        return WordPressRegistroConsultas(
-            settings.wordpress_base_url, settings.flacso_inquiries_token
-        )
+    if token := settings.flacso_inquiries_token.get_secret_value():
+        return WordPressRegistroConsultas(settings.wordpress_base_url, token)
     return SimuladorRegistroConsultas()
 
 
@@ -272,7 +277,7 @@ def build_application(
     salud = SaludIA() if llm is None else None
     llm = llm or build_llm(settings, salud)
     registro = registro or build_registro(settings)
-    api = api or WordPressApi(settings.wordpress_base_url)
+    api = api or WordPressApi(settings.wordpress_base_url, database_url=settings.database_url)
     catalogo, flujo = build_catalogo(settings, llm, registro, api=api)
     tarea_purga: TareaPurgaPeriodica | None = None
     if settings.retention_purge_enabled:
@@ -288,11 +293,13 @@ def build_application(
         informacion=flujo,
         limits=build_limits(settings),
         hoy=lambda: datetime.now(ZoneInfo(settings.timezone)).date(),
+        correo=settings.inscripciones_email,
     )
     return Aplicacion(
         agent=agent,
         store=store,
         modo_prueba=isinstance(registro, SimuladorRegistroConsultas),
         salud=salud,
+        api=api,
         _recursos=(tarea_purga, llm, api, registro, store),
     )

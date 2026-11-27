@@ -27,7 +27,7 @@ class Settings(BaseSettings):
 
     # Token del puente de consultas del plugin (FLACSO_METABOT_INQUIRY_TOKEN en wp-config.php).
     # Vacío = modo prueba: el proceso de más información no registra nada ni manda correos.
-    flacso_inquiries_token: str = ""
+    flacso_inquiries_token: SecretStr = SecretStr("")
 
     history_max_messages: int = 30
 
@@ -62,6 +62,8 @@ class Settings(BaseSettings):
     # Detecta comentarios sospechosos y los manda por Telegram con botones (ocultar / eliminar / falsa alarma).
     # Nunca actúa por su cuenta. Requiere Telegram y la dirección pública del servicio.
     meta_moderacion_enabled: bool = False
+    # Vincula cada publicación con programas, seminarios y eventos: la revisa una vez por día y pregunta por Telegram.
+    meta_publicaciones_enabled: bool = False
     # Reglas propias: palabras extra a marcar y palabras que nunca se marcan (separadas por coma).
     moderacion_palabras_extra: str = ''
     moderacion_palabras_permitidas: str = ''
@@ -95,8 +97,23 @@ class Settings(BaseSettings):
         problemas = []
         if not self.meta_comentarios_enabled:
             problemas.append("Para moderar hay que activar «Atender comentarios de Instagram».")
+        if not (self.meta_instagram_enabled and self.meta_instagram_access_token.get_secret_value()):
+            problemas.append("Para moderar hay que activar Instagram y configurar su token de acceso: sin él no se puede ocultar.")
         if not (self.telegram_bot_token.get_secret_value() and self.telegram_chat_id.strip()):
             problemas.append("Para moderar hay que configurar Telegram (token del bot y chat): ahí llegan los avisos con botones.")
+        if not self.public_base_url.strip().lower().startswith("https://"):
+            problemas.append("Para recibir los botones de Telegram hace falta la dirección pública del servicio (https://…).")
+        return problemas
+
+    def problemas_publicaciones(self) -> list[str]:
+        """Lo que hace falta para vincular publicaciones preguntando por Telegram. Nunca incluye valores."""
+        if not self.meta_publicaciones_enabled:
+            return []
+        problemas = []
+        if not (self.meta_instagram_enabled and self.meta_instagram_access_token.get_secret_value()):
+            problemas.append("Para vincular publicaciones hay que activar Instagram y configurar su token de acceso.")
+        if not (self.telegram_bot_token.get_secret_value() and self.telegram_chat_id.strip()):
+            problemas.append("Para vincular publicaciones hay que configurar Telegram (token del bot y chat).")
         if not self.public_base_url.strip().lower().startswith("https://"):
             problemas.append("Para recibir los botones de Telegram hace falta la dirección pública del servicio (https://…).")
         return problemas
@@ -108,7 +125,7 @@ class Settings(BaseSettings):
             problemas.append("Falta GEMINI_API_KEY.")
         if not self.database_url or ":memory:" in self.database_url or self.database_url.startswith("sqlite"):
             problemas.append("DATABASE_URL debe apuntar a PostgreSQL, no a memoria ni SQLite.")
-        if self.meta_send_enabled and not self.flacso_inquiries_token:
+        if self.meta_send_enabled and not self.flacso_inquiries_token.get_secret_value():
             problemas.append("META_SEND_ENABLED=true sin FLACSO_INQUIRIES_TOKEN dejaría el registro en modo prueba.")
         if self.meta_send_enabled and not self.rate_limit_enabled:
             problemas.append("Con envíos reales hay que activar RATE_LIMIT_ENABLED.")
@@ -124,20 +141,23 @@ class Editable:
 
 # Lo único que el panel puede cambiar. Quedan fuera DATABASE_URL, ADMIN_TOKEN, ENTORNO
 # y los datos institucionales (sitio, zona horaria, correo de inscripciones).
-_GEMINI, _META, _INSTAGRAM, _FACEBOOK, _TELEGRAM, _INTERRUPTORES, _POLITICAS, _REGISTRO = (
-    "Gemini", "Meta: datos comunes", "Instagram", "Facebook (Messenger)", "Telegram", "Envíos y límites",
-    "Límites y retención", "Registro de consultas",
+_GEMINI, _META, _INSTAGRAM, _FACEBOOK, _TELEGRAM, _SERVIDOR, _INTERRUPTORES, _POLITICAS, _RIESGO = (
+    "Gemini", "Meta: datos comunes", "Instagram", "Facebook (Messenger)", "Telegram", "Servidor", "Envíos y límites",
+    "Límites y retención", "Zona de riesgo",
 )
+# Cambiarlas de verdad exige escribir CONFIRMAR (se valida en `ConfiguracionViva.aplicar`).
+RIESGO = ("meta_send_enabled", "retention_purge_enabled", "retention_expiration_enabled", "flacso_inquiries_token")
 EDITABLES: dict[str, Editable] = {
     "gemini_api_key": Editable(_GEMINI, "secreto"),
     "gemini_model": Editable(_GEMINI, "texto"),
     "gemini_fallback_model": Editable(_GEMINI, "texto"),
     "gemini_thinking_level": Editable(_GEMINI, "opcion", ("minimal", "low", "medium", "high")),
     "meta_graph_api_version": Editable(_META, "texto"),
-    "meta_verify_token": Editable(_META, "secreto"),
+    "meta_verify_token": Editable(_SERVIDOR, "secreto"),
     "meta_instagram_enabled": Editable(_INSTAGRAM, "bool"),
     "meta_comentarios_enabled": Editable(_INSTAGRAM, "bool"),
     "meta_moderacion_enabled": Editable(_INSTAGRAM, "bool"),
+    "meta_publicaciones_enabled": Editable(_INSTAGRAM, "bool"),
     "moderacion_palabras_extra": Editable(_INSTAGRAM, "texto"),
     "moderacion_palabras_permitidas": Editable(_INSTAGRAM, "texto"),
     "meta_instagram_account_id": Editable(_INSTAGRAM, "texto"),
@@ -150,12 +170,10 @@ EDITABLES: dict[str, Editable] = {
     "telegram_bot_token": Editable(_TELEGRAM, "secreto"),
     "telegram_chat_id": Editable(_TELEGRAM, "texto"),
     "telegram_usuarios_autorizados": Editable(_TELEGRAM, "texto"),
-    "public_base_url": Editable(_TELEGRAM, "texto"),
-    "meta_send_enabled": Editable(_INTERRUPTORES, "bool"),
+    "public_base_url": Editable(_SERVIDOR, "texto"),
     "meta_review_retention_enabled": Editable(_INTERRUPTORES, "bool"),
+    "meta_review_retention_days": Editable(_INTERRUPTORES, "numero"),
     "rate_limit_enabled": Editable(_INTERRUPTORES, "bool"),
-    "retention_expiration_enabled": Editable(_INTERRUPTORES, "bool"),
-    "retention_purge_enabled": Editable(_INTERRUPTORES, "bool"),
     "rate_limit_window_seconds": Editable(_POLITICAS, "numero"),
     "rate_limit_max_messages": Editable(_POLITICAS, "numero"),
     "rate_limit_active_order_margin": Editable(_POLITICAS, "numero"),
@@ -171,7 +189,10 @@ EDITABLES: dict[str, Editable] = {
     "meta_comentarios_ventana_horas": Editable(_POLITICAS, "numero"),
     "meta_max_pending_events": Editable(_POLITICAS, "numero"),
     "meta_processing_timeout_seconds": Editable(_POLITICAS, "numero"),
-    "flacso_inquiries_token": Editable(_REGISTRO, "secreto"),
+    "meta_send_enabled": Editable(_RIESGO, "bool"),
+    "retention_purge_enabled": Editable(_RIESGO, "bool"),
+    "retention_expiration_enabled": Editable(_RIESGO, "bool"),
+    "flacso_inquiries_token": Editable(_RIESGO, "secreto"),
 }
 
 

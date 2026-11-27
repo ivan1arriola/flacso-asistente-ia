@@ -7,3 +7,8 @@ __pycache__/
 work/
 .pytest-auditoria-*/
 .pytest-tmp*/
+.coverage
+
+# Exportaciones de Instagram con mensajes reales: datos personales, nunca al repo
+instagram-*.zip
+datos-reales/

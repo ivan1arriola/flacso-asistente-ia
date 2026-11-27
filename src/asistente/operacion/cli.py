@@ -137,7 +137,7 @@ def _estado(ruta_env: Path, url: str, salida: Callable[[str], None], obtener: Ca
         clave = s.gemini_api_key.get_secret_value()
         salida(f"  Gemini: clave {'configurada (' + enmascarar(clave, True) + ')' if clave else 'FALTA'}")
         salida(f"          modelo: {s.gemini_model} | respaldo: {s.gemini_fallback_model or 'ninguno'} | razonamiento: {s.gemini_thinking_level}")
-        salida("  Consultas a WordPress: " + ("registro real activo" if s.flacso_inquiries_token else "modo prueba (no se registra nada)"))
+        salida("  Consultas a WordPress: " + ("registro real activo" if s.flacso_inquiries_token.get_secret_value() else "modo prueba (no se registra nada)"))
         base = urlsplit(s.database_url).scheme if s.database_url else ""
         salida("  Base de datos: " + (f"configurada ({base})" if base else "en memoria"))
         si = lambda v: "sí" if v else "no"  # noqa: E731
@@ -261,5 +261,5 @@ def main(
         return 1
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover - punto de entrada del script
     sys.exit(main())

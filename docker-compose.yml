@@ -31,7 +31,7 @@ services:
     working_dir: /app
     volumes:
       - ./tests:/app/tests:ro
-    entrypoint: ["sh", "-c", "pip install --quiet '.[dev]' && pytest -q"]
+    entrypoint: ["sh", "-c", "pip install --quiet '.[dev]' && pytest -q --cov-fail-under=97"]
 
   # HTTP local para la capa Meta: docker compose --profile meta up --build meta
   # Configurar DATABASE_URL persistente; una sola instancia/worker.

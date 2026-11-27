@@ -1,0 +1,43 @@
+"""Caminos de serialización de la sesión: pedido de información, foco e historiales viejos."""
+
+from asistente.application.ports import Sesion
+from asistente.domain.consulta_informacion import (
+    DatosContacto,
+    EtapaInformacion,
+    NivelAcademico,
+    ProcesoInformacion,
+)
+from asistente.domain.conversacion import EstadoConversacion, Etapa, Foco
+from asistente.domain.programas import Categoria
+from asistente.infrastructure.storage.serialization import a_dict, desde_dict
+
+
+def _con_pedido(datos: DatosContacto) -> Sesion:
+    pedido = ProcesoInformacion(
+        EtapaInformacion.CONFIRMANDO, datos, Foco(Categoria.OFERTA, 7, "Maestría X"), "género",
+        registro_incierto=True, confirmacion_expirada=True,
+    )
+    return Sesion(estado=EstadoConversacion(Etapa.EN_PROGRAMA, informacion=pedido))
+
+
+def test_pedido_de_informacion_con_nivel_academico_vuelve_igual():
+    sesion = _con_pedido(DatosContacto("Lucía", "Pérez", "l@x.org", "Chile", "Psicóloga", NivelAcademico.TERCIARIO))
+    assert desde_dict(a_dict(sesion)).estado.informacion == sesion.estado.informacion
+
+
+def test_pedido_de_informacion_sin_nivel_academico_vuelve_con_nivel_vacio():
+    sesion = _con_pedido(DatosContacto(nombre="Lucía"))
+    assert desde_dict(a_dict(sesion)).estado.informacion.datos.nivel_academico is None
+
+
+def test_foco_de_formato_anterior_sin_url_ni_inscripcion_usa_valores_por_defecto():
+    data = a_dict(Sesion(estado=EstadoConversacion(Etapa.EN_PROGRAMA, Foco(Categoria.OFERTA, 1, "X"))))
+    del data["estado"]["foco"]["url"], data["estado"]["foco"]["inscripcion_abierta"]
+    foco = desde_dict(data).estado.foco
+    assert (foco.url, foco.inscripcion_abierta) == ("", False)
+
+
+def test_pedido_guardado_bajo_la_clave_anterior_precios_se_recupera():
+    data = a_dict(_con_pedido(DatosContacto(nombre="Lucía")))
+    data["estado"]["precios"] = data["estado"].pop("informacion")
+    assert desde_dict(data).estado.informacion.datos.nombre == "Lucía"
