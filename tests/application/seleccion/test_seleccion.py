@@ -138,15 +138,13 @@ async def test_dentro_de_la_confirmacion_el_1_es_si_enviar():
     from helpers import DATOS, interpretar, con_foco
     from asistente.domain.programas import Categoria, Foco
 
-    llm = ScriptLLM(
-        elegir("pedir_informacion"), interpretar("continuar", **DATOS), interpretar("confirmar")
-    )
+    llm = ScriptLLM(elegir("pedir_informacion"), interpretar("continuar", **DATOS))
     agente, store, registro = armar(llm)
     await con_foco(store, Foco(Categoria.OFERTA, 17, "Maestría en Género"))
     for texto in ("precio?", "mis datos", "1"):
         await agente.responder(mensaje(texto))
     assert len(registro.consultas) == 1
-    assert llm.llamadas[-1][2][0].text == "Sí, confirmo el envío"  # lo que dice quien toca «Sí, enviar»
+    assert llm.cantidad == 2  # La opción elegida confirma sin consultar al modelo.
 
 
 def test_las_opciones_vigentes_se_guardan_con_la_sesion():

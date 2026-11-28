@@ -1,6 +1,8 @@
 import hashlib
 import hmac
 import json
+import sqlite3
+from contextlib import closing
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -26,7 +28,7 @@ from asistente.infrastructure.storage.sql import SqlSessionStore
 from asistente.interfaces.meta.http import create_app
 from asistente.interfaces.meta.worker import codificar
 from asistente.interfaces.presentacion import MensajeBotones, MensajeLista, MensajeRespuestasRapidas
-from helpers import CORREO, DATOS, RepoProgramas, ScriptLLM, armar, elegir, interpretar, oferta, resumen
+from helpers import CORREO, DATOS, RepoProgramas, ScriptLLM, armar, elegir, oferta, resumen
 from dobles_meta import TransporteFicticio
 
 MAESTRIA = 'Maestría en Educación, Sociedad y Política'
@@ -292,20 +294,47 @@ async def test_precio_de_historia_sin_resolver_pide_programa_y_descarta_el_foco_
 
 
 @pytest.mark.parametrize('abierta', [True, False])
-async def test_pedido_desde_historia_muestra_carta_solo_con_inscripcion_abierta(construir_runtime, abierta):
+async def test_pedido_desde_historia_muestra_carta_solo_con_inscripcion_abierta(construir_runtime, tmp_path, abierta):
     payload = cargar('instagram_respuesta_historia')
     entrada = payload['entry'][0]['messaging'][0]
     entrada['message']['text'] = 'precios'
-    llm = ScriptLLM(elegir('pedir_informacion', **DATOS), interpretar('confirmar'))
+    llm = ScriptLLM(elegir('pedir_informacion', **DATOS))
     _, runtime, cliente = construir_runtime(llm, entrada, abierta=abierta)
     historia_id = entrada['message']['reply_to']['story']['id']
     await runtime.disparadores.guardar(Disparador('historia', (), 'ficha_programa', {'programa': SALUD}, historia_id))
     [evento] = normalizar_eventos(payload, runtime.cuentas['instagram'])
-    confirmacion = replace(evento, key=f'{evento.key}-confirmar', event_id='confirmar', text='Sí, confirmo el envío',
-                           referencia_tipo='')
-    await runtime.store.guardar_eventos([evento, confirmacion])
+    await runtime.store.guardar_eventos([evento])
     assert await runtime.consumidor.paso()
     assert await runtime.consumidor.paso()
+    boton = next(o for _, m in cliente.enviados for o in getattr(m, 'opciones', ()) if o.titulo == 'Sí, enviar')
+    valor_legado = 'Sí, confirmo el envío'
+    with closing(sqlite3.connect(tmp_path / 'meta.db')) as conn, conn:
+        conn.execute(
+            "INSERT INTO meta_inbox (event_key, event_id, channel, account_id, user_id, text, occurred_at, status, codigo) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', '')",
+            ('previo-sin-tipo', 'previo-sin-tipo', evento.channel, evento.account_id, evento.user_id,
+             valor_legado, evento.occurred_at.replace(tzinfo=None).isoformat(sep=' ')),
+        )
+    cliente.enviados.clear()
+    assert await runtime.consumidor.paso()
+    assert await runtime.consumidor.paso()
+    assert any('verifique sus datos' in m.texto for _, m in cliente.enviados)
+
+    for i, valor in enumerate((valor_legado, boton.valor), start=1):
+        entrada['message'] = {'mid': f'confirmar-{i}', 'text': boton.titulo, 'quick_reply': {'payload': valor}}
+        [pulsacion] = normalizar_eventos(payload, runtime.cuentas['instagram'])
+        await runtime.store.guardar_eventos([pulsacion])
+        cliente.enviados.clear()
+        assert await runtime.consumidor.paso()
+        assert await runtime.consumidor.paso()
+        assert not any('quedó registrada' in m.texto for _, m in cliente.enviados)
+
+    vigente = next(o for _, m in cliente.enviados for o in getattr(m, 'opciones', ()) if o.titulo == 'Sí, enviar')
+    entrada['message'] = {'mid': 'confirmar-actual', 'text': valor_legado}
+    if abierta:
+        entrada['message']['quick_reply'] = {'payload': vigente.valor}
+    [pulsacion] = normalizar_eventos(payload, runtime.cuentas['instagram'])
+    await runtime.store.guardar_eventos([pulsacion])
     cliente.enviados.clear()
     assert await runtime.consumidor.paso()
     assert await runtime.consumidor.paso()

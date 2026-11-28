@@ -28,17 +28,18 @@ async def test_inicializacion_actualiza_bandeja_vieja_y_es_idempotente(tmp_path)
                 status VARCHAR(20) NOT NULL, codigo VARCHAR(64) NOT NULL
             );
             INSERT INTO meta_inbox VALUES
-                (1, 'clave-vieja', 'mid-viejo', 'instagram', '1', '2', 'hola',
+                (1, 'clave-vieja', 'mid-viejo', 'instagram', '1', '2', 'Sí, confirmo el envío',
                 '2026-11-01 12:00:00', 'pending', '');
         """)
 
     url = f'sqlite+aiosqlite:///{archivo}'
     nuevo = replace(evento(), referencia_tipo='anuncio', referencia_id='123',
-                    referencia_titulo='Diploma', referencia_post_id='456', referencia_ref='campaña')
+                    referencia_titulo='Diploma', referencia_post_id='456', referencia_ref='campaña', tipo_entrada='message')
     store = MetaEventStore(url)
     try:
         anterior = await store.reclamar()
         assert anterior.event_id == 'mid-viejo'
+        assert anterior.tipo_entrada == '' and anterior.text == 'Sí, confirmo el envío'
         assert (anterior.referencia_tipo, anterior.referencia_id, anterior.referencia_titulo) == ('', '', '')
         assert await store.guardar_eventos([nuevo]) == 1
     finally:

@@ -81,6 +81,7 @@ def a_dict(sesion: Sesion) -> dict[str, Any]:
                     "id_proceso": informacion.id_proceso,
                     "registro_incierto": informacion.registro_incierto,
                     "confirmacion_expirada": informacion.confirmacion_expirada,
+                    "id_resumen": informacion.id_resumen,
                 }
                 if informacion
                 else None
@@ -118,6 +119,7 @@ def desde_dict(data: dict[str, Any]) -> Sesion:
                 informacion.get("consulta", ""),
                 registro_incierto=bool(informacion.get("registro_incierto", False)),
                 confirmacion_expirada=bool(informacion.get("confirmacion_expirada", False)),
+                id_resumen=informacion.get("id_resumen") or "",
                 **({"id_proceso": informacion["id_proceso"]} if informacion.get("id_proceso") else {}),
             )
             if informacion

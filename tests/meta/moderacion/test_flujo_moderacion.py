@@ -195,7 +195,8 @@ async def test_el_boton_ocultar_oculta_y_responde_a_quien_pulso(tmp_path):
         await e.decisiones.desde_telegram(_pulsacion("m:h:c1"))
         assert e.instagram.acciones == [("ocultar", "c1")]
         assert e.telegram.respuestas == [("cb1", "Comentario oculto.")]
-        assert "Ocultado por ana" in e.telegram.ediciones[-1][1]
+        assert "Ocultado por telegram:42" in e.telegram.ediciones[-1][1]
+        assert (await e.avisos.obtener("c1"))["decidido_por"] == "telegram:42"
     finally:
         await _cerrar(e)
 
@@ -231,6 +232,17 @@ async def test_una_pulsacion_de_otro_chat_se_ignora_sin_hacer_nada(tmp_path):
         await e.decisiones.desde_telegram(_pulsacion("m:e:c1", chat="-999"))
         await e.decisiones.desde_telegram(_pulsacion("m:ec:c1", chat="-999"))
         assert e.instagram.acciones == [] and e.telegram.respuestas == [] and e.telegram.ediciones == []
+        assert (await e.avisos.obtener("c1"))["estado"] == "pendiente"
+    finally:
+        await _cerrar(e)
+
+
+async def test_sin_usuarios_autorizados_llega_el_aviso_pero_no_se_puede_decidir_por_telegram(tmp_path):
+    e = await _sospechoso(tmp_path, autorizados=frozenset())
+    try:
+        assert len(e.telegram.mensajes) == 1
+        await e.decisiones.desde_telegram(_pulsacion("m:h:c1"))
+        assert e.instagram.acciones == [] and "autorizado" in e.telegram.respuestas[-1][1]
         assert (await e.avisos.obtener("c1"))["estado"] == "pendiente"
     finally:
         await _cerrar(e)

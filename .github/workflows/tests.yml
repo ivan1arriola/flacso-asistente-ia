@@ -6,10 +6,28 @@ on:
 jobs:
   pytest:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: asistente
+          POSTGRES_USER: asistente
+          POSTGRES_PASSWORD: solo-pruebas
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U asistente -d asistente"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
       - run: pip install -e ".[dev]"
-      - run: pytest -q --cov-fail-under=97
+      - name: Ejecutar pruebas y restaurar un respaldo en PostgreSQL 17
+        env:
+          BACKUP_TEST_POSTGRES: "1"
+          TEST_POSTGRES_URL: postgresql+asyncpg://asistente:solo-pruebas@127.0.0.1:${{ job.services.postgres.ports[5432] }}/asistente
+        run: pytest -q --cov-fail-under=97

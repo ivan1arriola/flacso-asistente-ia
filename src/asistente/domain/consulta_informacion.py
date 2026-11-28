@@ -132,6 +132,8 @@ class ProcesoInformacion:
     registro_incierto: bool = False
     # True si la etapa de confirmación venció por inactividad y debe revisarse el resumen de nuevo.
     confirmacion_expirada: bool = False
+    # Identifica el resumen vigente. Vacío en sesiones legadas o si se respondió otra consulta.
+    id_resumen: str = ""
 
 
 @dataclass(frozen=True)

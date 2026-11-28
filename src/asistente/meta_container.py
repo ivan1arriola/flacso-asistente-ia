@@ -202,9 +202,8 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
             permitidas = tuple(p.strip() for p in settings.moderacion_palabras_permitidas.split(",") if p.strip())
             telegram = avisos or TelegramClient(settings.telegram_bot_token.get_secret_value(), settings.telegram_chat_id)
             almacen = ModeracionStore(settings.database_url)
-            autorizados = frozenset(u.strip() for u in settings.telegram_usuarios_autorizados.split(",") if u.strip())
             runtime.decisiones = DecisionesModeracion(
-                almacen, runtime.comentarios, clientes["instagram"], telegram, autorizados,
+                almacen, runtime.comentarios, clientes["instagram"], telegram, settings.operadores_telegram,
                 permite_eliminar=settings.meta_send_enabled,
             )
             runtime.avisos_moderacion = almacen
@@ -224,7 +223,6 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
     if telegram is not None:
         from asistente.interfaces.meta.telegram import DespachadorTelegram
 
-        autorizados = frozenset(u.strip() for u in settings.telegram_usuarios_autorizados.split(',') if u.strip())
-        runtime.despachador = DespachadorTelegram(telegram, autorizados, runtime.decisiones, publicaciones)
+        runtime.despachador = DespachadorTelegram(telegram, settings.operadores_telegram, runtime.decisiones, publicaciones)
         runtime.webhook_telegram = f"{settings.public_base_url.rstrip('/')}/telegram/webhook"
     return runtime

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from dataclasses import replace
 
 import pytest
 from helpers import (
@@ -21,6 +22,7 @@ from helpers import (
     sesion_de,
 )
 
+from asistente.application.guardrails import Limits
 from asistente.application.ports import Sesion
 from asistente.application.respuestas import vistas
 from asistente.domain.consulta_informacion import (
@@ -178,7 +180,7 @@ async def test_con_todos_los_datos_muestra_el_resumen_y_pide_confirmar():
 
 
 async def test_confirmar_registra_una_vez_con_los_datos_normalizados():
-    agente, store, registro, _ = await _hasta_confirmar(llm_extra=(interpretar("confirmar"),))
+    agente, store, registro, _ = await _hasta_confirmar()
     assert await agente.reply(mensaje("sí")) == REGISTRADA
     (consulta,) = registro.consultas
     assert consulta.programa == FOCO and consulta.conversacion_id == "consola:u1"
@@ -187,8 +189,79 @@ async def test_confirmar_registra_una_vez_con_los_datos_normalizados():
     assert await _proceso(store) is None
 
 
+@pytest.mark.parametrize("texto", ["Sí, confirmo el envío", "sí, enviar", "Confirmo.", "1", "la opción 1", "la primera"])
+async def test_consentimiento_explicito_registra_sin_consultar_al_modelo(texto):
+    agente, _, registro, _ = await _hasta_confirmar()
+    assert await agente.reply(mensaje(texto)) == REGISTRADA
+    assert len(registro.consultas) == 1
+
+
+@pytest.mark.parametrize("texto", ["no sé si quiero enviarlo", "¿ya lo enviaron?", "sí, pero revisemos", "¿1?", "1 でも教えてください"])
+async def test_el_modelo_no_puede_convertir_un_mensaje_ambiguo_en_autorizacion(texto):
+    agente, _, registro, _ = await _hasta_confirmar(llm_extra=(interpretar("confirmar"),))
+    await agente.responder(mensaje(texto))
+    assert not registro.consultas
+
+
+async def test_una_referencia_truncada_no_equivale_a_elegir_la_confirmacion():
+    agente, _, registro, _ = await _hasta_confirmar(llm_extra=(interpretar("continuar"),))
+    texto = "1" + " " * Limits().max_user_text_chars + "pero quiero corregir mis datos"
+    await agente.responder(mensaje(texto))
+    assert not registro.consultas
+
+
+async def test_despues_de_otra_pregunta_se_muestra_el_resumen_antes_de_registrar():
+    agente, _, registro, _ = await _hasta_confirmar(
+        llm_extra=(interpretar("otra_consulta"), elegir("contacto")),
+    )
+    await agente.responder(mensaje("¿Cuál es el correo de Inscripciones?"))
+    assert await agente.reply(mensaje("sí")) == RESUMEN
+    assert not registro.consultas
+    assert await agente.reply(mensaje("sí")) == REGISTRADA
+
+
+async def test_la_opcion_de_un_resumen_anterior_no_envia_datos_corregidos():
+    agente, _, registro, anterior = await _hasta_confirmar(
+        llm_extra=(interpretar("continuar", correo="nuevo@example.org"),),
+    )
+    corregido = await agente.responder(mensaje("El correo es nuevo@example.org"))
+    assert anterior.opciones[0].valor != corregido.opciones[0].valor
+    assert "nuevo@example.org" not in corregido.opciones[0].valor
+
+    vigente = await agente.responder(mensaje(anterior.opciones[0].valor))
+    assert "nuevo@example.org" in vigente.texto and not registro.consultas
+    await agente.responder(mensaje(vigente.opciones[0].valor))
+    assert [consulta.datos.correo for consulta in registro.consultas] == ["nuevo@example.org"]
+
+
+@pytest.mark.parametrize("texto", ["Sí, confirmo el envío", "1"])
+async def test_la_primera_confirmacion_de_un_resumen_legado_pide_renovarlo(texto):
+    agente, store, registro, _ = await _hasta_confirmar()
+    guardado = a_dict(await sesion_de(store))
+    guardado["estado"]["informacion"].pop("id_resumen", None)
+    guardado["opciones"][0]["valor"] = "Sí, confirmo el envío"
+    await store.save("consola:u1", desde_dict(guardado))
+    assert await agente.reply(mensaje(texto)) == RESUMEN
+    assert not registro.consultas
+    assert await agente.reply(mensaje("Sí, confirmo el envío")) == REGISTRADA
+
+
+async def test_resumen_marcado_vencido_no_envia_aun_si_la_etapa_dice_confirmando():
+    agente, store, registro, _ = await _hasta_confirmar()
+    sesion = await sesion_de(store)
+    sesion.estado = replace(
+        sesion.estado, informacion=replace(sesion.estado.informacion, confirmacion_expirada=True),
+    )
+    await store.save("consola:u1", sesion)
+
+    respuesta = await agente.responder(mensaje("Sí, confirmo el envío"))
+    assert respuesta.texto.startswith("La confirmación anterior venció")
+    assert not registro.consultas
+    assert await agente.reply(mensaje("Sí, confirmo el envío")) == REGISTRADA
+
+
 async def test_los_datos_personales_no_quedan_en_el_historial():
-    agente, store, _, _ = await _hasta_confirmar(llm_extra=(interpretar("confirmar"),))
+    agente, store, _, _ = await _hasta_confirmar()
     await agente.reply(mensaje("sí"))
     texto = " ".join(m.text for m in (await sesion_de(store)).history)
     assert "example.org" not in texto and "Pérez" not in texto and "Chile" not in texto
@@ -259,7 +332,7 @@ async def test_corregir_un_dato_vuelve_a_mostrar_el_resumen():
 
 async def test_confirmar_con_un_correo_distinto_muestra_el_resumen_nuevo_antes_de_registrar():
     agente, store, registro, _ = await _hasta_confirmar(
-        llm_extra=(interpretar("confirmar", correo="otra@example.org"), interpretar("confirmar"))
+        llm_extra=(interpretar("continuar", correo="otra@example.org"),)
     )
     r1 = await agente.responder(mensaje("sí, pero mi correo es otra@example.org"))
     assert not registro.consultas
@@ -273,7 +346,7 @@ async def test_confirmar_con_un_correo_distinto_muestra_el_resumen_nuevo_antes_d
 
 async def test_confirmar_con_un_dato_invalido_no_registra_y_explica_como_debe_ser():
     agente, store, registro, _ = await _hasta_confirmar(
-        llm_extra=(interpretar("confirmar", correo="no-es-un-correo"),)
+        llm_extra=(interpretar("continuar", correo="no-es-un-correo"),)
     )
     r = await agente.responder(mensaje("sí, mi correo es no-es-un-correo"))
     assert not registro.consultas
@@ -290,7 +363,7 @@ async def test_el_modo_prueba_no_escribe_datos_personales_en_los_logs(caplog):
 
     simulador = SimuladorRegistroConsultas()
     with caplog.at_level(logging.DEBUG):
-        agente, _, _, _ = await _hasta_confirmar(simulador, llm_extra=(interpretar("confirmar"),))
+        agente, _, _, _ = await _hasta_confirmar(simulador)
         await agente.responder(mensaje("sí"))
     assert len(simulador.simuladas) == 1
     logs = " ".join(r.getMessage() for r in caplog.records)
@@ -351,7 +424,7 @@ async def test_cambiar_de_programa_conserva_los_datos_ya_cargados():
     ],
 )
 async def test_cada_resultado_del_registro_tiene_su_texto_fijo(estado, frase, sigue_abierto):
-    agente, store, _, _ = await _hasta_confirmar(RegistroFalso(estado), llm_extra=(interpretar("confirmar"),))
+    agente, store, _, _ = await _hasta_confirmar(RegistroFalso(estado))
     r = await agente.responder(mensaje("sí"))
     assert frase in r.texto
     assert ((await _proceso(store)) is not None) is sigue_abierto
@@ -362,7 +435,7 @@ async def test_cada_resultado_del_registro_tiene_su_texto_fijo(estado, frase, si
 async def test_el_mensaje_final_no_cambia_entre_ejecuciones():
     respuestas = []
     for _ in range(2):
-        agente, _, _, _ = await _hasta_confirmar(llm_extra=(interpretar("confirmar"),))
+        agente, _, _, _ = await _hasta_confirmar()
         respuestas.append(await agente.responder(mensaje("sí")))
     assert respuestas[0] == respuestas[1] and respuestas[0].texto == REGISTRADA
 
@@ -375,7 +448,7 @@ CARTA = CARTA_BASE + "?utm_source=consola&utm_medium=dm&utm_campaign=asistente_i
 
 
 async def test_oferta_abierta_muestra_la_carta_limpia_en_el_texto_y_con_utm_en_el_boton():
-    agente, store, _, _ = await _hasta_confirmar(foco=OFERTA_ABIERTA, llm_extra=(interpretar("confirmar"),))
+    agente, store, _, _ = await _hasta_confirmar(foco=OFERTA_ABIERTA)
     nucleo = await agente.responder(mensaje("sí"))
     assert nucleo.texto == f"{REGISTRADA}\n\nCarta del programa: {CARTA_BASE}"  # el núcleo no atribuye
     assert [(o.titulo, o.url) for o in nucleo.opciones] == [("Ver carta", CARTA_BASE)]
@@ -390,14 +463,14 @@ async def test_sin_inscripcion_abierta_o_en_un_seminario_no_hay_carta():
     cerrada = Foco(Categoria.OFERTA, 17, "Maestría en Género", "https://flacso.edu.uy/m/", False)
     seminario_ = Foco(Categoria.SEMINARIO, 5, "Maestría en Género", "https://flacso.edu.uy/s/", True)
     for foco in (cerrada, seminario_):
-        agente, _, _, _ = await _hasta_confirmar(foco=foco, llm_extra=(interpretar("confirmar"),))
+        agente, _, _, _ = await _hasta_confirmar(foco=foco)
         r = await agente.responder(mensaje("sí"))
         assert r.texto == REGISTRADA and r.opciones == ()
 
 
 async def test_si_el_registro_falla_no_se_muestra_la_carta():
     agente, _, _, _ = await _hasta_confirmar(
-        RegistroFalso("no_disponible"), foco=OFERTA_ABIERTA, llm_extra=(interpretar("confirmar"),)
+        RegistroFalso("no_disponible"), foco=OFERTA_ABIERTA
     )
     r = await agente.responder(mensaje("sí"))
     assert "carta" not in r.texto.lower() and all(not o.es_enlace for o in r.opciones)
@@ -463,7 +536,7 @@ async def test_sin_profesion_igual_se_llega_al_resumen_y_se_anota_no_responde():
 
 async def test_se_registra_la_profesion_como_no_responde():
     llm = ScriptLLM(
-        elegir("pedir_informacion"), interpretar("continuar", **SIN_PROFESION), interpretar("confirmar")
+        elegir("pedir_informacion"), interpretar("continuar", **SIN_PROFESION)
     )
     agente, store, registro = armar(llm)
     await con_foco(store, FOCO)
@@ -537,7 +610,7 @@ def test_a_la_ia_se_le_ofrece_el_nivel_como_lista_cerrada():
 
 
 async def test_el_registro_recibe_el_texto_del_nivel():
-    llm = ScriptLLM(elegir("pedir_informacion"), interpretar("continuar", **DATOS), interpretar("confirmar"))
+    llm = ScriptLLM(elegir("pedir_informacion"), interpretar("continuar", **DATOS))
     agente, store, registro = armar(llm)
     await con_foco(store, FOCO)
     for texto in ("precio?", "mis datos", "sí"):
@@ -560,7 +633,7 @@ def test_el_nivel_sobrevive_al_guardado_y_se_leen_las_sesiones_con_texto_anterio
 
 async def test_despues_de_no_esta_bien_un_si_suelto_muestra_el_resumen_y_no_envia():
     agente, store, registro, _ = await _hasta_confirmar(
-        llm_extra=(interpretar("continuar"), interpretar("confirmar"), interpretar("confirmar"))
+        llm_extra=(interpretar("continuar"),)
     )
     assert await agente.reply(mensaje("no, está mal")) == "¿Qué dato desea corregir?"
     r = await agente.responder(mensaje("sí"))
@@ -583,7 +656,7 @@ async def test_un_dato_invalido_dentro_de_la_confirmacion_vuelve_a_pedirlo():
 
 async def _pedido_completo(registro: RegistroFalso, foco=FOCO):
     """Un pedido de punta a punta de la misma persona, mismo programa y mismo correo."""
-    llm = ScriptLLM(elegir("pedir_informacion"), interpretar("continuar", **DATOS), interpretar("confirmar"))
+    llm = ScriptLLM(elegir("pedir_informacion"), interpretar("continuar", **DATOS))
     agente, store, _ = armar(llm, registro=registro)
     await con_foco(store, foco)
     for texto in ("precio?", "mis datos", "sí"):
@@ -602,14 +675,13 @@ async def test_reintentar_la_confirmacion_del_mismo_pedido_conserva_el_identific
     registro = RegistroFalso("no_disponible")
     llm = ScriptLLM(
         elegir("pedir_informacion"), interpretar("continuar", **DATOS),
-        interpretar("confirmar"), interpretar("confirmar"),
     )
     agente, store, _ = armar(llm, registro=registro)
     await con_foco(store, FOCO)
     for texto in ("precio?", "mis datos", "sí"):
         await agente.responder(mensaje(texto))
     registro.estado = "registrada"  # el sitio vuelve
-    await agente.responder(mensaje("sí, de nuevo"))
+    await agente.responder(mensaje("sí, confirmo"))
     primero, segundo = registro.consultas
     assert primero.event_id == segundo.event_id  # el sitio puede detectar el duplicado
 
@@ -625,7 +697,7 @@ def test_el_identificador_del_pedido_se_guarda_con_la_sesion():
 
 
 async def test_si_no_se_puede_confirmar_el_registro_no_se_afirma_que_no_se_envio():
-    agente, _, _, _ = await _hasta_confirmar(RegistroFalso("no_disponible"), llm_extra=(interpretar("confirmar"),))
+    agente, _, _, _ = await _hasta_confirmar(RegistroFalso("no_disponible"))
     r = await agente.responder(mensaje("sí"))
     assert r.texto == (
         "No pudimos confirmar el registro de su consulta en este momento. Si no recibe el correo en "

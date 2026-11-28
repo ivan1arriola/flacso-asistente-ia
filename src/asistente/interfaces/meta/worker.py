@@ -11,7 +11,7 @@ from asistente.application.comentarios import (
     RepositorioDisparadores, Vinculos, es_apertura_referencia, resolver_publicacion,
 )
 from asistente.application.formato import enmascarar_datos_personales
-from asistente.application.messages import IncomingMessage
+from asistente.application.messages import IncomingMessage, PREFIJO_CONFIRMACION, VALOR_LEGADO_CONFIRMACION
 from asistente.application.ports import Sesion
 from asistente.application.respuesta import Opcion, Respuesta
 from asistente.application.respuestas import vistas
@@ -142,7 +142,11 @@ class ConsumidorMeta:
         return True
 
     async def _responder(self, evento: EventoMeta, preparar: PrepararRespuesta) -> None:
-        mensaje = IncomingMessage(evento.conversation_id, evento.user_id, evento.text)
+        texto = evento.text
+        if texto == VALOR_LEGADO_CONFIRMACION and evento.tipo_entrada != "message":
+            # La cola anterior guardaba el mismo texto para una pulsación y para una frase escrita.
+            texto = f"{PREFIJO_CONFIRMACION}vencida"
+        mensaje = IncomingMessage(evento.conversation_id, evento.user_id, texto)
         if not evento.referencia_tipo:
             await self.chat.responder(mensaje, preparar=preparar)
             return

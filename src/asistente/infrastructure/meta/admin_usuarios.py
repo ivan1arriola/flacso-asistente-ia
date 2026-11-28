@@ -81,7 +81,8 @@ class AdminUsuarioStore:
 
     async def cambiar_clave(
         self, usuario: str, clave: str, *, hash_previo: str | None = None, reactivar: bool = False,
-    ) -> bool:
+    ) -> str | None:
+        """Devuelve el hash de la clave escrita si se actualizó la cuenta."""
         await self.inicializar()
         calculado = await asyncio.to_thread(hash_clave, clave)
         consulta = update(usuarios).where(usuarios.c.usuario == usuario).values(hash_clave=calculado)
@@ -93,7 +94,7 @@ class AdminUsuarioStore:
             consulta = consulta.where(usuarios.c.hash_clave == hash_previo)
         async with self._engine.begin() as conn:
             r = await conn.execute(consulta)
-            return r.rowcount == 1
+            return calculado if r.rowcount == 1 else None
 
     async def desactivar(self, usuario: str) -> bool:
         await self.inicializar()

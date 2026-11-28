@@ -1,8 +1,9 @@
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -58,6 +59,8 @@ class Settings(BaseSettings):
     meta_comentarios_enabled: bool = False
     # Clave inicial del panel (mínimo 32 caracteres). Vacía = 404 si no hay usuarios activos.
     admin_token: SecretStr = SecretStr('')
+    # Firma de sesiones del panel. Vacía = clave aleatoria por arranque.
+    admin_session_secret: SecretStr = SecretStr("")
     meta_comentarios_ventana_horas: float = Field(default=144, gt=0)  # Meta admite 7 días; margen de 1
     # Detecta comentarios sospechosos y los manda por Telegram con botones (ocultar / eliminar / falsa alarma).
     # Nunca actúa por su cuenta. Requiere Telegram y la dirección pública del servicio.
@@ -69,7 +72,7 @@ class Settings(BaseSettings):
     moderacion_palabras_permitidas: str = ''
     telegram_bot_token: SecretStr = SecretStr('')
     telegram_chat_id: str = ''
-    # Opcional: IDs de Telegram (separados por coma) que pueden pulsar los botones. Vacío = cualquiera del chat.
+    # IDs de operadores de Telegram separados por coma. Vacío = solo avisos.
     telegram_usuarios_autorizados: str = ''
     # Dirección pública del servicio, para los enlaces de las notificaciones (p. ej. https://ia.flacso.edu.uy).
     public_base_url: str = ''
@@ -89,6 +92,17 @@ class Settings(BaseSettings):
 
     # «produccion» hace que el arranque falle ante configuraciones de prueba (ver problemas_produccion).
     entorno: Literal["desarrollo", "produccion"] = "desarrollo"
+
+    @field_validator("telegram_usuarios_autorizados")
+    @classmethod
+    def validar_usuarios_telegram(cls, valor: str) -> str:
+        if valor.strip() and any(not re.fullmatch(r"[1-9][0-9]*", usuario.strip()) for usuario in valor.split(",")):
+            raise ValueError("Indicá IDs positivos de usuarios de Telegram, separados por coma.")
+        return valor
+
+    @property
+    def operadores_telegram(self) -> frozenset[str]:
+        return frozenset(usuario.strip() for usuario in self.telegram_usuarios_autorizados.split(",") if usuario.strip())
 
     def problemas_moderacion(self) -> list[str]:
         """Lo que hace falta para ocultar comentarios con alguien enterado. Nunca incluye valores."""
@@ -139,7 +153,7 @@ class Editable:
     opciones: tuple[str, ...] = ()
 
 
-# Lo único que el panel puede cambiar. Quedan fuera DATABASE_URL, ADMIN_TOKEN, ENTORNO
+# Lo único que el panel puede cambiar. Quedan fuera DATABASE_URL, ADMIN_TOKEN, ADMIN_SESSION_SECRET, ENTORNO
 # y los datos institucionales (sitio, zona horaria, correo de inscripciones).
 _GEMINI, _META, _INSTAGRAM, _FACEBOOK, _TELEGRAM, _SERVIDOR, _INTERRUPTORES, _POLITICAS, _RIESGO = (
     "Gemini", "Meta: datos comunes", "Instagram", "Facebook (Messenger)", "Telegram", "Servidor", "Envíos y límites",

@@ -239,4 +239,5 @@ def _procesar_item(item: Any, cuenta: MetaCuenta) -> EventoMeta | None:
         referencia_ref=ref,
         referencia_codigo=codigo_ref,
         solo_atribucion=tipo == 'referral',
+        tipo_entrada=tipo,
     )

@@ -85,6 +85,7 @@ def aplicar_expiracion(
                     info,
                     etapa=EtapaInformacion.RECOPILANDO,
                     confirmacion_expirada=True,
+                    id_resumen="",
                 )
                 opciones = ()
         else:
@@ -100,6 +101,7 @@ def aplicar_expiracion(
                     info,
                     etapa=EtapaInformacion.RECOPILANDO,
                     confirmacion_expirada=True,
+                    id_resumen="",
                 )
                 opciones = ()
 

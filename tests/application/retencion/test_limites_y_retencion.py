@@ -235,7 +235,7 @@ async def test_confirmacion_vencida_entre_2h_y_24h_exige_revisar_el_resumen_de_n
     # Pasaron 3 horas (> ttl_confirmacion de 2h, < ttl_pedido_pendiente de 24h).
     ahora[0] += timedelta(hours=3)
 
-    llm = ScriptLLM(interpretar("confirmar"), interpretar("confirmar"))
+    llm = ScriptLLM()
     agente, _, registro = armar(llm, store=store)
 
     # El primer «sí» no registra: avisa que la confirmación venció y muestra el resumen de nuevo.

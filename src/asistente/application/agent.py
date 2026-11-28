@@ -11,7 +11,7 @@ from asistente.application.guardrails import LimitadorFrecuencia, Limits, trim_h
 from asistente.application.heuristicas import es_trivial, tipo_trivial
 from asistente.application.llm import Message
 from asistente.application.locks import KeyedLock
-from asistente.application.messages import IncomingMessage
+from asistente.application.messages import IncomingMessage, PREFIJO_CONFIRMACION
 from asistente.application.ports import Sesion, SessionStore
 from asistente.application.proceso_informacion import TEXTO_CANCELADO, ProcesoInformacionFlow
 from asistente.application.respuesta import Opcion, Respuesta
@@ -19,7 +19,7 @@ from asistente.application.respuestas import vistas
 from asistente.application.respuestas.base import Catalogo, Contexto, Salida
 from asistente.application.seleccion import es_referencia_opcion, resolver_opcion, resolver_opcion_por_texto
 from asistente.application.selector import Selector
-from asistente.domain.conversacion import ProgramaConsultado, transicion
+from asistente.domain.conversacion import EstadoConversacion, ProgramaConsultado, transicion
 
 log = logging.getLogger(__name__)
 PrepararRespuesta = Callable[[Respuesta, Sesion | None], Awaitable[None]]
@@ -158,6 +158,7 @@ class Agent:
                     log.exception("Falló el proveedor de IA")
                     respuesta = Respuesta(vistas.texto_fallo_proveedor(self._correo), vistas.MENU_INICIAL)
                     sesion.opciones = vistas.MENU_INICIAL
+                    sesion.estado = self._invalidar_resumen(sesion.estado)
             await self._guardar_turno(message, sesion, respuesta, preparar)
             return respuesta
 
@@ -276,9 +277,18 @@ class Agent:
             )
         )
         if directa is None and estado.informacion is not None and not foco_distinto:
-            if not self._limitador.admitir_llamada_ia():
-                return Respuesta(vistas.texto_limite_frecuencia(True), sesion.opciones)
-            salida = await self._informacion.continuar(ctx, text)
+            original = message.text.strip()
+            opcion_vigente = opcion if len(original) <= self._limits.max_user_text_chars else None
+            salida = await self._informacion.confirmar(ctx, original, opcion_vigente)
+            if salida is None:
+                if not self._limitador.admitir_llamada_ia():
+                    return Respuesta(vistas.texto_limite_frecuencia(True), sesion.opciones)
+                texto_datos = (
+                    original[: self._limits.max_user_text_chars]
+                    if opcion is not None and opcion.valor.startswith(PREFIJO_CONFIRMACION)
+                    else text
+                )
+                salida = await self._informacion.continuar(ctx, texto_datos)
             if salida is not None:
                 return self._cerrar(sesion, text, salida)
             # Era otra consulta: se atiende normalmente y el proceso sigue abierto.
@@ -312,6 +322,13 @@ class Agent:
         return self._cerrar(sesion, text, salida)
 
     @staticmethod
+    def _invalidar_resumen(estado: EstadoConversacion) -> EstadoConversacion:
+        pedido = estado.informacion
+        if pedido is not None and pedido.id_resumen:
+            return replace(estado, informacion=replace(pedido, id_resumen=""))
+        return estado
+
+    @staticmethod
     def _cerrar(sesion: Sesion, text: str, salida: Salida) -> Respuesta:
         """Guarda el turno (sin datos personales si la salida los lleva) y arma la respuesta."""
         texto = a_texto_plano(salida.texto)
@@ -330,6 +347,6 @@ class Agent:
         estado = reduce(transicion, salida.eventos, sesion.estado)
         if salida.actualiza_proceso:
             estado = replace(estado, informacion=salida.proceso)
-        sesion.estado = estado
+        sesion.estado = estado if salida.actualiza_proceso else Agent._invalidar_resumen(estado)
         sesion.opciones = salida.opciones
         return Respuesta(texto, salida.opciones)

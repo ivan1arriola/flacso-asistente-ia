@@ -101,7 +101,10 @@ def _pagina(titulo: str, contenido: str) -> HTMLResponse:
 
 def crear_router(settings: Settings) -> APIRouter:
     token = settings.admin_token.get_secret_value()
-    firma = token or secrets.token_urlsafe(32)
+    firma = settings.admin_session_secret.get_secret_value()
+    if firma and (len(firma.strip()) < 32 or hmac.compare_digest(firma.encode(), token.encode())):
+        raise ValueError("ADMIN_SESSION_SECRET debe tener al menos 32 caracteres y ser distinta de ADMIN_TOKEN.")
+    firma = firma or secrets.token_urlsafe(32)
     bloqueo_arranque = asyncio.Lock()
 
     def persistente(request: Request):
@@ -138,16 +141,20 @@ def crear_router(settings: Settings) -> APIRouter:
 
     def sesion(request: Request):
         raw = request.cookies.get(COOKIE, "").split(".")
-        if len(raw) != 3:
+        if len(raw) != 3 or raw[2] != "v2":
             return None
         try:
             contenido = _decodificar(raw[0])
-            vencimiento, usuario, rol, csrf, cambio = contenido.split("|", 4)
+            vencimiento, usuario, csrf, cambio, huella = contenido.split("|", 4)
             if int(vencimiento) < time.time() or not hmac.compare_digest(raw[1], _hash(firma, raw[0])):
                 return None
-            return {"usuario": usuario, "rol": rol, "csrf": csrf, "cambio": cambio == "1"}
+            return {"usuario": usuario, "csrf": csrf, "cambio": cambio == "1", "huella": huella}
         except (ValueError, UnicodeError):
             return None
+
+    def huella_cuenta(hash_clave: str, csrf: str) -> str:
+        # El hash scrypt cambia de sal en cada reinicio de clave y queda en el servidor.
+        return _hash(firma, f"cuenta:{csrf}:{hash_clave}")
 
     async def exigir(request: Request, rol: str | None = None):
         actual = sesion(request)
@@ -155,9 +162,11 @@ def crear_router(settings: Settings) -> APIRouter:
             raise HTTPException(303, headers={"Location": RUTA + "/entrar"})
         users, _ = persistente(request)
         cuenta = await users.obtener(actual["usuario"])
-        if cuenta is None or not cuenta["activo"]:
+        if (cuenta is None or not cuenta["activo"]
+                or not hmac.compare_digest(actual["huella"], huella_cuenta(cuenta["hash_clave"], actual["csrf"]))):
             raise HTTPException(303, headers={"Location": RUTA + "/entrar"})
         actual["rol"] = cuenta["rol"]
+        actual["hash_clave"] = cuenta["hash_clave"]
         if actual["cambio"] and request.url.path != RUTA + "/clave":
             raise HTTPException(303, headers={"Location": RUTA + "/clave"})
         if rol == "admin" and actual["rol"] != "admin":
@@ -182,12 +191,12 @@ def crear_router(settings: Settings) -> APIRouter:
     def seguro(request: Request) -> bool:
         return settings.entorno == "produccion" or request.url.scheme == "https"
 
-    def cookie(request: Request, usuario: str, rol: str, cambio=False):
+    def cookie(request: Request, usuario: str, hash_clave: str, cambio=False):
         vence = str(int(time.time()) + DURACION)
         csrf = secrets.token_urlsafe(24)
-        payload = _codificar("|".join((vence, usuario, rol, csrf, "1" if cambio else "0")))
+        payload = _codificar("|".join((vence, usuario, csrf, "1" if cambio else "0", huella_cuenta(hash_clave, csrf))))
         r = RedirectResponse(RUTA + ("/clave" if cambio else "/palabras"), status_code=303)
-        r.set_cookie(COOKIE, f"{payload}.{_hash(firma, payload)}.v1", max_age=DURACION, httponly=True, secure=seguro(request), samesite="strict", path="/admin")
+        r.set_cookie(COOKIE, f"{payload}.{_hash(firma, payload)}.v2", max_age=DURACION, httponly=True, secure=seguro(request), samesite="strict", path="/admin")
         return r
 
     def volver(aviso="", error=""):
@@ -250,7 +259,7 @@ def crear_router(settings: Settings) -> APIRouter:
                 _fallos.pop(llave, None)
             if not bootstrap:
                 await usuarios.registrar_ingreso(nombre)
-            return cookie(request, nombre, cuenta["rol"], bootstrap)
+            return cookie(request, nombre, cuenta["hash_clave"], bootstrap)
         finally:
             _intentos_en_curso.difference_update(llaves)
 
@@ -268,16 +277,14 @@ def crear_router(settings: Settings) -> APIRouter:
     @router.post("/admin/clave")
     async def clave_post(request: Request):
         s, d = await formulario(request); usuarios, _ = persistente(request)
-        cuenta = await usuarios.obtener(s['usuario'])
-        if cuenta is None or not cuenta["activo"]:
-            return RedirectResponse(RUTA + "/entrar", status_code=303)
-        hash_previo = cuenta["hash_clave"]
+        hash_previo = s["hash_clave"]
         if not await _verificar_clave_limitada(d.get('actual',''), hash_previo) or len(d.get('nueva','')) < MIN_CLAVE or d.get('nueva') != d.get('repetir') or (token and hmac.compare_digest(d.get('nueva','').encode(), token.encode())):
             html = admin_vistas.vista_cambiar_clave(SesionVista(s["usuario"], s["rol"], s["csrf"]), f"La clave debe tener al menos {MIN_CLAVE} caracteres y coincidir.")
             return HTMLResponse(html, status_code=400)
-        if not await usuarios.cambiar_clave(s["usuario"], d["nueva"], hash_previo=hash_previo):
+        hash_nuevo = await usuarios.cambiar_clave(s["usuario"], d["nueva"], hash_previo=hash_previo)
+        if hash_nuevo is None:
             return RedirectResponse(RUTA + "/entrar", status_code=303)
-        return cookie(request, s['usuario'], s['rol'])
+        return cookie(request, s["usuario"], hash_nuevo)
 
     async def publicaciones(request: Request, espera: float = 20) -> tuple[list, str]:
         """Publicaciones de la cuenta de Instagram, con caché de 5 minutos. Devuelve (lista, motivo del error)."""
@@ -412,7 +419,7 @@ def crear_router(settings: Settings) -> APIRouter:
                         config.origen(k) if config else ".env", e.opciones)
             for k, e in EDITABLES.items()
         ]
-        enmascaradas = {"admin_token", "database_url"}
+        enmascaradas = {"admin_token", "admin_session_secret", "database_url"}
         fijas = [
             (k, "configurada" if k in enmascaradas and v else str(v) if k not in enmascaradas else "vacía",
              "secreto" if k in enmascaradas else "")

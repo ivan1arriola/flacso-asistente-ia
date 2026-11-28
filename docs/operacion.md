@@ -111,7 +111,7 @@ Los usuarios con rol `admin` pueden ajustar variables operativas directamente de
 1. Los valores guardados desde el panel se persisten en la tabla `configuracion_panel` de PostgreSQL y tienen prioridad sobre el `.env`.
 2. Para revertir cualquier variable a su valor original del `.env`, se tilda «Volver al valor del .env» en el formulario.
 3. Se mantiene una bitácora de auditoría en la tabla `configuracion_cambios` visible en pantalla («Últimos cambios»), que registra fecha UTC, usuario responsable, nombre de variable y acción (`cambio` o `restaurar`), sin registrar nunca valores ni secretos.
-4. Las variables de infraestructura crítica (`DATABASE_URL`, `ADMIN_TOKEN`, `ENTORNO`, `WORDPRESS_BASE_URL`, `TIMEZONE`, `INSCRIPCIONES_EMAIL`) quedan intencionalmente fuera del panel y solo pueden modificarse por SSH en el servidor.
+4. Las variables de infraestructura crítica (`DATABASE_URL`, `ADMIN_TOKEN`, `ADMIN_SESSION_SECRET`, `ENTORNO`, `WORDPRESS_BASE_URL`, `TIMEZONE`, `INSCRIPCIONES_EMAIL`) se modifican por SSH en el servidor.
 5. Los usuarios con rol `editor` únicamente pueden consultar el estado de la configuración en modo de solo lectura.
 
 ## Cambiar la configuración de Gemini (`asistente-config`)
@@ -188,6 +188,15 @@ se puede configurar `ADMIN_TOKEN` (mínimo 32 caracteres, `openssl rand -hex 32`
 cambiar esa clave inicial. La sesión usa una cookie firmada de 8 h, HttpOnly, Secure y SameSite
 estricta, con protección CSRF. El panel permite gestionar palabras clave y probar comentarios sin enviar nada.
 
+Para conservar las sesiones del panel entre reinicios, configurá `ADMIN_SESSION_SECRET` en el `.env`
+con un valor independiente de `ADMIN_TOKEN`, generado con `openssl rand -hex 32`. Si lo dejás
+vacío, cada arranque genera su propia clave de firma. Al actualizar a este esquema de firma o rotar
+la clave, las personas que usan el panel tienen que volver a entrar.
+
+Al cambiar tu clave, el panel renueva la sesión de ese navegador y cierra las anteriores de
+tu cuenta. Al reiniciar la clave de otra cuenta o desactivarla, sus sesiones quedan revocadas,
+incluso si se la reactiva con la misma clave.
+
 Activar: `META_COMENTARIOS_ENABLED=true` (requiere Instagram habilitado y suscribir el campo `comments` en Meta).
 Con `META_SEND_ENABLED=false` todo es ensayo. Palabras clave por SSH (alternativa al panel):
 
@@ -234,11 +243,15 @@ y la IA de Gemini) y los manda a un chat de Telegram **con tres botones**: 🙈 
    (en un chat privado, escribile primero al bot).
 2. Obtené el **ID del chat** (p. ej. escribile al bot y mirá `https://api.telegram.org/bot<TOKEN>/getUpdates`; los grupos llevan `-`).
 3. En el panel, Configuración → **Telegram**: token, ID del chat, y la **dirección pública** del servicio (`https://ia.flacso.edu.uy`).
-   Opcional: IDs de usuarios autorizados a decidir (vacío = cualquiera del chat). Aplicá y usá **«Enviar mensaje de prueba»**.
+   Para operar desde Telegram, ingresá los IDs numéricos de los usuarios autorizados, separados por coma.
+   Si la lista queda vacía, llegan los avisos y funciona el botón de prueba. Las decisiones de moderación y de
+   vinculación de publicaciones y el comando /publicaciones requieren que el usuario figure en la lista.
+   Las decisiones desde el panel siguen disponibles para los usuarios autorizados del panel.
+   Aplicá y usá **«Enviar mensaje de prueba»**.
 4. En el bloque de **Instagram** activá «Moderar comentarios» (requiere comentarios activos y lo anterior; la clave de Gemini es opcional).
 
 **Seguridad**: las pulsaciones llegan a `POST /telegram/webhook`, que exige el secreto que Telegram devuelve en cada llamada (derivado del
-token, no se configura). Solo cuentan las del chat configurado. Cada comentario se decide una sola vez aunque haya varias pulsaciones.
+token, no se configura). Las acciones exigen el chat configurado y un usuario autorizado. Las decisiones de Telegram quedan asociadas al ID del operador. Cada comentario se decide una sola vez aunque haya varias pulsaciones.
 El token no se registra en logs (el registro de URLs de `httpx` se silencia). El texto del comentario se guarda con correos y teléfonos
 enmascarados.
 
