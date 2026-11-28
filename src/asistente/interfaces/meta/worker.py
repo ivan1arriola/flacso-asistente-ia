@@ -22,6 +22,7 @@ from asistente.application.respuesta import Opcion, Respuesta
 from asistente.application.respuestas import vistas
 from asistente.application.respuestas.parametros import a_tipo
 from asistente.application.use_cases.programas import BuscarProgramas, ObtenerPrograma, ResolverPrograma
+from asistente.domain.comentarios import PEDIDOS_GENERICOS, normalizar as normalizar_comentario
 from asistente.domain.ports import FuenteNoDisponible, ProgramasRepository
 from asistente.domain.programas import Foco
 from asistente.infrastructure.atribucion import contexto_origen
@@ -49,6 +50,58 @@ _CORTESIA_SALUDO = frozenset({
     "todos", "todas", "a", "y", "un", "muy", "en", "breve", "pronto", "te", "le", "les",
     "responderemos", "atenderemos", "podemos", "puedo", "ayudarte", "ayudar",
 })
+_VERBOS_SOLICITUD_MENCION = frozenset({
+    "quiero", "quisiera", "necesito", "solicito", "consulto", "consultar", "consulta",
+    "pregunto", "preguntar", "pregunta", "busco", "averiguar", "tienen", "tiene",
+    "hay", "pasan", "pasame", "pueden", "podrian", "queria", "duda", "dudas",
+})
+_INTERROGATIVOS_MENCION = frozenset({
+    "cuando", "donde", "como", "cual", "cuales", "cuanto", "cuantos", "cuanta", "cuantas",
+})
+_ELOGIOS_MENCION = frozenset({
+    "lindo", "linda", "bueno", "buena", "excelente", "genial", "hermoso", "hermosa",
+    "interesante", "gran", "maravilloso", "maravillosa", "increible",
+})
+_NEGACIONES_MENCION = ("no quiero", "no necesito", "no busco", "no solicito", "no me interesa", "ya no")
+
+
+def _contiene_frase(tokens: list[str], frase: str) -> bool:
+    buscada = frase.split()
+    n = len(buscada)
+    return bool(n) and any(tokens[i : i + n] == buscada for i in range(len(tokens) - n + 1))
+
+
+def _segmento_mencion_con_solicitud(segmento: str) -> bool:
+    limpio = segmento.strip()
+    if not limpio or es_trivial(limpio):
+        return False
+    tokens = normalizar_comentario(limpio).split()
+    if not tokens or not any(c.isalpha() for c in "".join(tokens)):
+        return False
+    if "?" in limpio or "¿" in limpio:
+        return True
+    normalizado = " ".join(tokens)
+    if any(normalizado == neg or normalizado.startswith(f"{neg} ") for neg in _NEGACIONES_MENCION):
+        return False
+    if tokens[0] == "gracias" or tokens[:2] in (["muchas", "gracias"], ["muchisimas", "gracias"], ["mil", "gracias"]):
+        return False
+    if tokens[0] == "que" and len(tokens) >= 2 and tokens[1] in _ELOGIOS_MENCION:
+        return False
+    if tokens[0] in ("felicitaciones", "felicidades", "bravo", "exitos"):
+        return False
+    if any(_contiene_frase(tokens, pedido) for pedido in PEDIDOS_GENERICOS):
+        return True
+    return tokens[0] in _INTERROGATIVOS_MENCION or any(t in _VERBOS_SOLICITUD_MENCION for t in tokens)
+
+
+def _mencion_historia_con_solicitud(texto: str) -> bool:
+    """Indica si una mención en historia contiene una pregunta o solicitud explícita."""
+    if not texto.strip() or es_trivial(texto):
+        return False
+    return any(
+        _segmento_mencion_con_solicitud(segmento)
+        for segmento in re.split(r"(?<=[?!.])|[\n;,]+", texto)
+    )
 
 
 def _huella_saludo_generico(evento: EventoMeta) -> str | None:
@@ -230,6 +283,16 @@ class ConsumidorMeta:
         if evento.referencia_tipo == 'adjunto':
             if await self.chat.adjunto_sin_texto(mensaje, preparar=preparar) is None:
                 await self.store.marcar(evento.key, 'done', 'attachment_repeated')
+            return
+
+        if (
+            evento.referencia_tipo == 'mencion_historia'
+            and evento.tipo_entrada in ('', 'message')
+            and evento.text != VALOR_LEGADO_CONFIRMACION
+            and not evento.text.startswith(PREFIJO_CONFIRMACION)
+            and not _mencion_historia_con_solicitud(mensaje.text)
+        ):
+            await self.store.marcar(evento.key, 'done', 'story_mention_without_request')
             return
 
         disparador, propia = await self._resolver_referencia(evento)
