@@ -788,3 +788,89 @@ async def test_mencion_en_historia_con_disparador_no_responde_sin_solicitud(cons
     sesion = await runtime.aplicacion.sesiones.load(evento.conversation_id)
     assert sesion.estado.foco is None
     assert sesion.estado.informacion is None
+
+
+@pytest.mark.parametrize('texto', [
+    '👏',
+    'Gracias por compartir',
+])
+async def test_publicacion_externa_con_reaccion_o_agradecimiento_no_responde_ni_abre_consulta(construir_runtime, texto):
+    payload = cargar('instagram_publicacion_compartida')
+    entrada = payload['entry'][0]['messaging'][0]
+    entrada['message']['text'] = texto
+    entrada['message']['attachments'] = [{
+        'type': 'share',
+        'payload': {
+            'url': 'https://ejemplo.test/publicacion-externa',
+            'title': f'Nota externa sobre {MAESTRIA}',
+        },
+    }]
+    llm = ScriptLLM(elegir('contacto'))
+    _, runtime, cliente = construir_runtime(llm, entrada)
+    [evento] = normalizar_eventos(payload, runtime.cuentas['instagram'])
+    await runtime.store.guardar_eventos([evento])
+    assert await runtime.consumidor.paso()
+    assert not await runtime.consumidor.paso()
+    assert not cliente.enviados
+    assert llm.cantidad == 0
+    assert await runtime.store.estado(evento.key) == 'done'
+    sesion = await runtime.aplicacion.sesiones.load(evento.conversation_id)
+    assert sesion.estado.foco is None
+    assert sesion.estado.informacion is None
+
+
+@pytest.mark.parametrize('tipo_entrada,payload_accion', [
+    ('postback', 'contacto'),
+    ('quick_reply', 'contacto'),
+])
+async def test_publicacion_externa_con_interaccion_estructurada_o_confirmacion_responde(
+    construir_runtime, tipo_entrada, payload_accion,
+):
+    payload = cargar('instagram_publicacion_compartida')
+    entrada = payload['entry'][0]['messaging'][0]
+    entrada['message']['attachments'] = [{
+        'type': 'share',
+        'payload': {
+            'url': 'https://ejemplo.test/publicacion-externa',
+            'title': f'Nota externa sobre {MAESTRIA}',
+        },
+    }]
+    if tipo_entrada == 'postback':
+        entrada.get('message', {}).pop('text', None)
+        entrada['postback'] = {
+            'mid': 'mid.postback.123',
+            'title': 'Contacto',
+            'payload': payload_accion,
+        }
+    else:
+        entrada['message']['text'] = 'Contacto'
+        entrada['message']['quick_reply'] = {'payload': payload_accion}
+
+    llm = ScriptLLM(elegir('contacto'))
+    _, runtime, cliente = construir_runtime(llm, entrada)
+    [evento] = normalizar_eventos(payload, runtime.cuentas['instagram'])
+    assert evento.tipo_entrada == tipo_entrada
+    await runtime.store.guardar_eventos([evento])
+    assert await runtime.consumidor.paso()
+    assert await runtime.consumidor.paso()
+    assert any(CORREO in m.texto for _, m in cliente.enviados if hasattr(m, 'texto'))
+    assert llm.cantidad == 1
+
+
+async def test_respuesta_a_historia_propia_vacia_sin_disparador_aclara(construir_runtime):
+    payload = cargar('instagram_respuesta_historia')
+    entrada = payload['entry'][0]['messaging'][0]
+    entrada['message']['text'] = ''
+    llm = ScriptLLM()
+    _, runtime, cliente = construir_runtime(llm, entrada)
+    [evento] = normalizar_eventos(payload, runtime.cuentas['instagram'])
+    assert evento.referencia_tipo == 'historia'
+    await runtime.store.guardar_eventos([evento])
+    assert await runtime.consumidor.paso()
+    assert await runtime.consumidor.paso()
+    textos = [m.texto for _, m in cliente.enviados if hasattr(m, 'texto')]
+    assert vistas.TEXTO_REFERENCIA_ACLARAR in textos
+    assert any(m.opciones for _, m in cliente.enviados if hasattr(m, 'opciones'))
+    assert llm.cantidad == 0
+    sesion = await runtime.aplicacion.sesiones.load(evento.conversation_id)
+    assert sesion.estado.foco is None
