@@ -193,6 +193,10 @@ con un valor independiente de `ADMIN_TOKEN`, generado con `openssl rand -hex 32`
 vacío, cada arranque genera su propia clave de firma. Al actualizar a este esquema de firma o rotar
 la clave, las personas que usan el panel tienen que volver a entrar.
 
+Al cambiar tu clave, el panel renueva la sesión de ese navegador y cierra las anteriores de
+tu cuenta. Al reiniciar la clave de otra cuenta o desactivarla, sus sesiones quedan revocadas,
+incluso si se la reactiva con la misma clave.
+
 Activar: `META_COMENTARIOS_ENABLED=true` (requiere Instagram habilitado y suscribir el campo `comments` en Meta).
 Con `META_SEND_ENABLED=false` todo es ensayo. Palabras clave por SSH (alternativa al panel):
 

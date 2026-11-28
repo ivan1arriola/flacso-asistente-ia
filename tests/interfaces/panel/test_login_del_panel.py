@@ -106,7 +106,7 @@ async def test_sesion_cuando_la_cookie_esta_alterada_redirige_a_entrar(panel):
         await entrar(http)
         http.cookies.set("admin_sesion", "a.b.c", path="/admin")
         r = await http.get("/admin/palabras")
-        http.cookies.set("admin_sesion", "!!.firma.v1", path="/admin")
+        http.cookies.set("admin_sesion", "!!.firma.v2", path="/admin")
         r2 = await http.get("/admin/palabras")
     assert r.headers["location"].endswith("/entrar") and r2.headers["location"].endswith("/entrar")
 
@@ -299,6 +299,49 @@ async def test_cambio_de_clave_cuando_los_datos_son_validos_guarda_y_mantiene_la
             "csrf": csrf, "actual": CLAVE_EDITORA, "nueva": "clave-nueva-larga", "repetir": "clave-nueva-larga"})
         assert r.status_code == 303 and r.headers["location"].endswith("/palabras")
         assert (await http.get("/admin/palabras")).status_code == 200
+
+
+async def test_cambio_de_clave_revoca_las_otras_sesiones_de_la_cuenta(panel):
+    app = panel.app(admin_session_secret=FIRMA_SESION)
+    async with panel.http(app) as actual, panel.http(app) as anterior:
+        csrf = await entrar(actual, "editora", CLAVE_EDITORA)
+        await entrar(anterior, "editora", CLAVE_EDITORA)
+        cookie_anterior = anterior.cookies.get(admin.COOKIE)
+        cuenta = await app.state.admin_usuarios.obtener("editora")
+        contenido = admin._decodificar(cookie_anterior.split(".")[0])
+        assert all(secreto not in contenido for secreto in (cuenta["hash_clave"], CLAVE_EDITORA, FIRMA_SESION, TOKEN))
+        nueva = "clave-nueva-de-la-editora"
+        r = await actual.post("/admin/clave", data={
+            "csrf": csrf, "actual": CLAVE_EDITORA, "nueva": nueva, "repetir": nueva,
+        })
+        assert r.headers["location"] == "/admin/palabras"
+        assert (await actual.get("/admin/palabras")).status_code == 200
+        assert (await anterior.get("/admin/palabras")).headers["location"] == "/admin/entrar"
+
+    nueva_app = panel.app(admin_session_secret=FIRMA_SESION)
+    async with panel.http(nueva_app) as http:
+        http.cookies.set(admin.COOKIE, cookie_anterior, path="/admin")
+        assert (await http.get("/admin/palabras")).headers["location"] == "/admin/entrar"
+        await entrar(http, "editora", nueva)
+
+
+@pytest.mark.parametrize("desactivar", [False, True], ids=["reinicio", "reactivacion"])
+async def test_reinicio_de_clave_revoca_sesiones_aunque_se_reutilice_la_clave(panel, desactivar):
+    app = panel.app(admin_session_secret=FIRMA_SESION)
+    async with panel.http(app) as responsable, panel.http(app) as editora:
+        csrf = await entrar(responsable)
+        await entrar(editora, "editora", CLAVE_EDITORA)
+        if desactivar:
+            baja = await responsable.post("/admin/usuarios/desactivar", data={"csrf": csrf, "usuario": "editora"})
+            assert baja.headers["location"] == "/admin/usuarios"
+            assert (await editora.get("/admin/palabras")).headers["location"] == "/admin/entrar"
+        reinicio = await responsable.post("/admin/usuarios/reiniciar", data={
+            "csrf": csrf, "usuario": "editora", "clave": CLAVE_EDITORA,
+        })
+        assert reinicio.headers["location"] == "/admin/usuarios"
+        assert (await responsable.get("/admin/usuarios")).status_code == 200
+        assert (await editora.get("/admin/palabras")).headers["location"] == "/admin/entrar"
+        await entrar(editora, "editora", CLAVE_EDITORA)
 
 
 async def test_cambio_de_clave_cuando_la_cuenta_se_desactivo_redirige_a_entrar(panel):
