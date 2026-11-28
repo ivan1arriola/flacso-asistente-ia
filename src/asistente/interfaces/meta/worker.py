@@ -156,7 +156,10 @@ class ConsumidorMeta:
                 await self.store.marcar(evento.key, 'done', 'attachment_repeated')
             return
 
-        disparador = await self._resolver_referencia(evento)
+        disparador, propia = await self._resolver_referencia(evento)
+        if not mensaje.text.strip() and evento.referencia_tipo in ('publicacion', 'reel') and not propia:
+            await self.store.marcar(evento.key, 'done', 'external_reference_without_text')
+            return
         parametros = disparador.parametros if disparador else {}
         programa = parametros.get('programa', '')
         titulo = ' '.join(enmascarar_datos_personales(programa or evento.referencia_titulo).split())[:500]
@@ -173,7 +176,8 @@ class ConsumidorMeta:
         foco = await self._foco(programa, parametros.get('tipo', 'cualquiera'))
         await self.chat.responder(replace(mensaje, foco=foco, origen=origen), preparar=preparar)
 
-    async def _resolver_referencia(self, evento: EventoMeta):
+    async def _resolver_referencia(self, evento: EventoMeta) -> tuple[object | None, bool]:
+        """Devuelve `(disparador, propia)` donde `propia` indica si la referencia pertenece o está vinculada."""
         disparadores = await self.disparadores.activos() if self.disparadores is not None else []
 
         async def clasificar(titulo: str) -> list[str]:
@@ -191,11 +195,11 @@ class ConsumidorMeta:
         decision = await resolver_publicacion(
             evento.text, evento.referencia_id, disparadores, None, desde_mensaje=True,
             ids_alternativos=(evento.referencia_post_id, evento.referencia_ref, evento.referencia_codigo),
-            por_titulo=lambda: clasificar(evento.referencia_titulo),
+            por_titulo=(lambda: clasificar(evento.referencia_titulo)) if evento.referencia_id else None,
             por_etiquetas=lambda: etiquetas(evento.referencia_id),
         )
         if decision.disparador or (decision.accion == 'aclarar' and not decision.pedido_generico):
-            return decision.disparador
+            return decision.disparador, True
 
         media_id = evento.referencia_post_id if evento.referencia_tipo == 'anuncio' else evento.referencia_id
         cliente = self.clientes.get(evento.channel)
@@ -212,7 +216,8 @@ class ConsumidorMeta:
                 por_titulo=lambda: clasificar(publicacion.titulo),
                 por_etiquetas=lambda: etiquetas(publicacion.id),
             )
-        return decision.disparador
+            return decision.disparador, True
+        return decision.disparador, bool(evento.referencia_id or evento.referencia_post_id or evento.referencia_ref)
 
     async def _foco(self, programa: str, tipo: str) -> Foco | None:
         if not programa or self.resolver_programa is None or self.obtener_programa is None:
