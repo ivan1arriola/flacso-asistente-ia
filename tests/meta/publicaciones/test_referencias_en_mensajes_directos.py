@@ -651,3 +651,51 @@ async def test_publicacion_externa_con_shortcode_y_consulta_explicita_responde(c
     assert await runtime.consumidor.paso()
     assert await runtime.consumidor.paso()
     assert any(CORREO in m.texto for _, m in cliente.enviados if hasattr(m, 'texto'))
+
+
+async def test_referencia_con_oferta_ambigua_por_tema_pide_aclaracion_sin_sustituir(construir_runtime):
+    payload = cargar('instagram_publicacion_compartida')
+    entrada = payload['entry'][0]['messaging'][0]
+    entrada['message']['attachments'][0]['payload']['title'] = 'Especialización en Salud Mental'
+    llm = ScriptLLM()
+    _, runtime, cliente = construir_runtime(llm, entrada)
+    [evento] = normalizar_eventos(payload, runtime.cuentas['instagram'])
+    await runtime.store.guardar_eventos([evento])
+    assert await runtime.consumidor.paso()
+    assert await runtime.consumidor.paso()
+    textos = [m.texto for _, m in cliente.enviados if hasattr(m, 'texto')]
+    assert vistas.TEXTO_REFERENCIA_ACLARAR in textos
+    assert not any(SALUD in texto for texto in textos)
+    assert any(m.opciones for _, m in cliente.enviados if hasattr(m, 'opciones'))
+    assert llm.cantidad == 0
+    sesion = await runtime.aplicacion.sesiones.load(evento.conversation_id)
+    assert sesion.estado.foco is None
+
+
+async def test_referencia_graph_con_titulo_contradictorio_no_abre_ni_enfoca_oferta_corta(construir_runtime):
+    payload = cargar('instagram_publicacion_compartida')
+    entrada = payload['entry'][0]['messaging'][0]
+    adjunto = entrada['message']['attachments'][0]['payload']
+    del adjunto['title']
+    publicaciones = [PublicacionMeta(adjunto['ig_post_media_id'], 'Maestría en Salud Mental', '', '', '')]
+    llm = ScriptLLM()
+    _, runtime, cliente = construir_runtime(llm, entrada, publicaciones)
+    corta = 'Salud Mental'
+    larga = 'Diploma en Salud Mental Comunitaria'
+    runtime.consumidor.programas._catalogo.extend([
+        resumen(10, corta, 'diploma'),
+        resumen(11, larga, 'diploma'),
+    ])
+    runtime.consumidor.programas._ofertas[10] = oferta(10, corta, 'diploma')
+    runtime.consumidor.programas._ofertas[11] = oferta(11, larga, 'diploma')
+    [evento] = normalizar_eventos(payload, runtime.cuentas['instagram'])
+    await runtime.store.guardar_eventos([evento])
+    assert await runtime.consumidor.paso()
+    assert await runtime.consumidor.paso()
+    textos = [m.texto for _, m in cliente.enviados if hasattr(m, 'texto')]
+    assert vistas.TEXTO_REFERENCIA_ACLARAR in textos
+    assert not any(corta in texto or larga in texto for texto in textos)
+    assert any(m.opciones for _, m in cliente.enviados if hasattr(m, 'opciones'))
+    assert llm.cantidad == 0
+    sesion = await runtime.aplicacion.sesiones.load(evento.conversation_id)
+    assert sesion.estado.foco is None
