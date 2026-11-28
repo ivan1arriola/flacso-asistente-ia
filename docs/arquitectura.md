@@ -88,11 +88,16 @@ Historial (solo texto) y estado por clave `canal:usuario`. `InMemorySessionStore
 se aplica `aplicar_expiracion` con la
 `PoliticaRetencion` configurada (expiración de confirmación tras inactividad, expiración de pedido
 pendiente y reinicio de sesión vencida, preservando la identidad de pedidos con
-`registro_incierto=True` durante su ventana de conciliación). La purga física periódica
-(`PurgarSesionesVencidas` / `TareaPurgaPeriodica`) está preparada y **desactivada por defecto**
-(`RETENTION_PURGE_ENABLED=false`), igual que la expiración lógica
-(`RETENTION_EXPIRATION_ENABLED=false`), hasta que se aprueben los plazos definitivos. El formato guardado
-está versionado (`serialization.py`, v2) y lee los anteriores.
+`registro_incierto=True` durante su ventana de conciliación). En los **defaults del código**, la
+purga física periódica (`PurgarSesionesVencidas` / `TareaPurgaPeriodica`) y la expiración lógica
+están desactivadas (`RETENTION_PURGE_ENABLED=false` y `RETENTION_EXPIRATION_ENABLED=false`), al
+igual que `RATE_LIMIT_ENABLED=false`. Sin embargo, `deploy/compose.production.yml` fija los tres
+interruptores en `"true"` sobre `.env` al desplegar, aplicando los valores configurados en `.env` o
+los defaults técnicos (salvo override en `/admin/configuracion`), pese a que los plazos y límites
+siguen **pendientes de aprobación institucional** (esa purga alcanza solo a `sesiones` y no implica
+aprobación ni borrado automático para las bandejas de Meta; ver
+[Operación](operacion.md#parámetros-propuestos-de-límites-y-retención-pendientes-de-aprobación)).
+El formato guardado está versionado (`serialization.py`, v2) y lee los anteriores.
 
 ### Concurrencia y restricción de un solo proceso (`application/locks.py`)
 `KeyedLock` serializa los mensajes de una misma conversación y expone `en_espera(key)` para acotar
