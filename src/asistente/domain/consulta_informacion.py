@@ -163,8 +163,19 @@ def _texto(valor: str, minimo: int, maximo: int) -> str | None:
 
 
 def _correo(valor: str) -> str | None:
-    limpio = valor.strip().lower()
+    limpio = valor.strip().lower().rstrip(".,;:!?")
     return limpio if len(limpio) <= 100 and _CORREO.match(limpio) else None
+
+
+def extraer_correos(texto: str) -> list[str]:
+    encontrados = []
+    # Reemplazar comas, puntos y comas, y paréntesis por espacios para separar correctamente
+    texto_limpio = texto.replace(",", " ").replace(";", " ").replace("(", " ").replace(")", " ").replace('"', " ").replace("'", " ")
+    for palabra in texto_limpio.split():
+        c = _correo(palabra)
+        if c and c not in encontrados:
+            encontrados.append(c)
+    return encontrados
 
 
 def _pais(valor: str) -> str | None:
