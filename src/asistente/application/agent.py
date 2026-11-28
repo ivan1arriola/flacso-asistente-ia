@@ -256,6 +256,7 @@ class Agent:
             usuario=message.user_id,
             hoy=self._hoy(),
             primer_contacto=not any(m.role == "assistant" for m in sesion.history),
+            texto_usuario=text,
         )
 
         directa = (
