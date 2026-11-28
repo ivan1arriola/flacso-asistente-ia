@@ -30,3 +30,10 @@ Antes de proponer o desplegar una migración: inventariar columnas, restriccione
 Un ensayo verificable debe usar una base PostgreSQL aislada y descartable, esquema vacío y copia sintética sin datos reales ni secretos. Confirmar que cada store inicializa sus tablas, que las restricciones únicas/composite impiden duplicados, que los estados inciertos permanecen conciliables, que el vaciado de contenido conserva los campos mínimos de seguimiento y que la migración puede aplicarse desde la versión de esquema de origen. Registrar versión de código/esquema, comandos, resultado y conteos sintéticos. No activar ni ejecutar purga como parte de este ensayo.
 
 Fuentes: `src/asistente/infrastructure/meta/store.py`, `comentarios.py`, `moderacion.py`, `publicaciones.py`, `src/asistente/infrastructure/storage/sql.py`, `configuracion.py`, `src/asistente/config.py`, `deploy/compose.production.yml` y `docs/operacion.md`.
+
+## Compatibilidad de la entrega
+
+- La columna `meta_inbox.tipo_entrada` es aditiva, tiene default vacío y es compatible con el escritor de la versión anterior; se puede volver a esa versión sin exigir que conozca la columna.
+- Una sesión legada del proceso de consulta refresca el resumen antes de continuar si no se puede determinar el origen de la opción.
+- Las cookies de sesión `v1` requieren un nuevo inicio de sesión. Configurá `ADMIN_SESSION_SECRET` independiente, de al menos 32 caracteres; si se omite, las sesiones nuevas no persisten entre reinicios.
+- `TELEGRAM_USUARIOS_AUTORIZADOS` acepta IDs positivos separados por comas. Vacío mantiene avisos y modo de prueba, pero bloquea las acciones.
