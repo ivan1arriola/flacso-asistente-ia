@@ -8,7 +8,12 @@ from helpers import RegistroFalso, RepoProgramas, oferta, resumen
 
 from asistente.application.respuestas import vistas
 from asistente.application.use_cases.consultas import RegistrarConsultaInformacion
-from asistente.application.use_cases.programas import BuscarProgramas, FichaPrograma, ObtenerPrograma
+from asistente.application.use_cases.programas import (
+    BuscarProgramas,
+    FichaPrograma,
+    ObtenerPrograma,
+    ResolverPrograma,
+)
 from asistente.domain.busqueda import coincide_alias, puntaje
 from asistente.domain.consulta_informacion import DatosContacto, EtapaInformacion, ProcesoInformacion
 from asistente.domain.institucional import PreguntaFrecuente
@@ -28,6 +33,27 @@ async def test_buscar_con_categoria_solo_considera_programas_de_esa_categoria():
 
 async def test_buscar_con_solo_palabras_de_catalogo_no_encuentra_nada_por_palabras_ni_siglas():
     assert await BuscarProgramas(CATALOGO).ejecutar("posgrados disponibles") == []
+
+
+async def test_buscar_diploma_ante_ofertas_parecidas_no_lo_sustituye_por_diplomado():
+    diploma = resumen(10, "Diploma en Políticas de Salud", "diploma")
+    diplomado = resumen(11, "Diplomado en Políticas de Salud y Gestión", "diplomado")
+    repo = RepoProgramas([diplomado, diploma])
+
+    encontrados = await BuscarProgramas(repo).ejecutar("Diploma")
+
+    assert encontrados == [diploma]
+
+
+async def test_consultar_diploma_cuando_solo_hay_diplomado_parecido_no_lo_resuelve_como_unico():
+    diplomado = resumen(11, "Diplomado en Políticas de Salud", "diplomado")
+    buscar = BuscarProgramas(RepoProgramas([diplomado]))
+
+    coincidencias = await buscar.coincidencias("Diploma en Políticas de Salud")
+    resolucion = await ResolverPrograma(buscar).ejecutar("Diploma en Políticas de Salud")
+
+    assert coincidencias.aproximadas is True
+    assert resolucion.estado == "varios" and resolucion.aproximadas is True
 
 
 async def test_obtener_programa_de_una_oferta_inexistente_devuelve_none():
