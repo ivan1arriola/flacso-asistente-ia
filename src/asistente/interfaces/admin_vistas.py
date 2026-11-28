@@ -932,7 +932,7 @@ _ETIQUETAS_CONFIG = {
     "moderacion_palabras_permitidas": "Moderación: palabras que nunca se marcan (coma)",
     "telegram_bot_token": "Token del bot de Telegram",
     "telegram_chat_id": "ID del chat o grupo de Telegram",
-    "telegram_usuarios_autorizados": "Usuarios de Telegram autorizados a decidir (IDs, coma; vacío = todo el chat)",
+    "telegram_usuarios_autorizados": "Usuarios de Telegram autorizados a operar (IDs separados por coma, vacío = solo avisos)",
     "public_base_url": "Dirección pública del servicio (https://…)",
 }
 

@@ -110,6 +110,18 @@ def test_no_arranca_moderando_sin_telegram_y_el_motivo_no_incluye_valores():
     assert "Telegram" in str(error.value) and TOKEN not in str(error.value)
 
 
+@pytest.mark.parametrize("valor", ["@operador", "-100", "1,,2"])
+def test_los_ids_de_operadores_invalidos_se_rechazan_al_arrancar_y_al_editar(valor):
+    from pydantic import ValidationError
+
+    from asistente.config import con_ajustes
+
+    with pytest.raises(ValidationError, match="IDs positivos"):
+        _config(telegram_usuarios_autorizados=valor)
+    with pytest.raises(ValidationError, match="IDs positivos"):
+        con_ajustes(_config(), {"telegram_usuarios_autorizados": valor})
+
+
 def test_lo_necesario_es_editable_desde_el_panel_y_los_secretos_no_se_muestran():
     assert EDITABLES["telegram_bot_token"].tipo == "secreto"
     for variable in ("telegram_chat_id", "telegram_usuarios_autorizados"):

@@ -243,11 +243,15 @@ y la IA de Gemini) y los manda a un chat de Telegram **con tres botones**: 🙈 
    (en un chat privado, escribile primero al bot).
 2. Obtené el **ID del chat** (p. ej. escribile al bot y mirá `https://api.telegram.org/bot<TOKEN>/getUpdates`; los grupos llevan `-`).
 3. En el panel, Configuración → **Telegram**: token, ID del chat, y la **dirección pública** del servicio (`https://ia.flacso.edu.uy`).
-   Opcional: IDs de usuarios autorizados a decidir (vacío = cualquiera del chat). Aplicá y usá **«Enviar mensaje de prueba»**.
+   Para operar desde Telegram, ingresá los IDs numéricos de los usuarios autorizados, separados por coma.
+   Si la lista queda vacía, llegan los avisos y funciona el botón de prueba. Las decisiones de moderación y de
+   vinculación de publicaciones y el comando /publicaciones requieren que el usuario figure en la lista.
+   Las decisiones desde el panel siguen disponibles para los usuarios autorizados del panel.
+   Aplicá y usá **«Enviar mensaje de prueba»**.
 4. En el bloque de **Instagram** activá «Moderar comentarios» (requiere comentarios activos y lo anterior; la clave de Gemini es opcional).
 
 **Seguridad**: las pulsaciones llegan a `POST /telegram/webhook`, que exige el secreto que Telegram devuelve en cada llamada (derivado del
-token, no se configura). Solo cuentan las del chat configurado. Cada comentario se decide una sola vez aunque haya varias pulsaciones.
+token, no se configura). Las acciones exigen el chat configurado y un usuario autorizado. Las decisiones de Telegram quedan asociadas al ID del operador. Cada comentario se decide una sola vez aunque haya varias pulsaciones.
 El token no se registra en logs (el registro de URLs de `httpx` se silencia). El texto del comentario se guarda con correos y teléfonos
 enmascarados.
 

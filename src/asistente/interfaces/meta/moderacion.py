@@ -167,13 +167,12 @@ class DecisionesModeracion:
             return  # otro chat: se ignora sin responder
         usuario = pulsacion.get("from") or {}
         usuario_id = str(usuario.get("id", ""))
-        quien = str(usuario.get("username") or usuario.get("first_name") or usuario_id)[:60]
         pulsacion_id = str(pulsacion.get("id", ""))
 
         async def responder(texto: str = "") -> None:
             await self._telegram.responder_pulsacion(pulsacion_id, texto)
 
-        if self._autorizados and usuario_id not in self._autorizados:
+        if usuario_id not in self._autorizados:
             await responder("No estás autorizado/a para decidir.")
             return
         partes = str(pulsacion.get("data", "")).split(":", 2)
@@ -203,7 +202,7 @@ class DecisionesModeracion:
         if accion not in traduccion:
             await responder()
             return
-        resultado = await self.aplicar(comentario_id, traduccion[accion], quien)
+        resultado = await self.aplicar(comentario_id, traduccion[accion], f"telegram:{usuario_id}")
         await responder(resultado.mensaje)
 
 

@@ -36,7 +36,7 @@ class DecisionesFalsas:
 async def mundo(tmp_path):
     e = armar_servicio(tmp_path, instagram=InstagramFalso([publicacion(111, MAESTRIA)]))
     e.decisiones = DecisionesFalsas()
-    e.despachador = DespachadorTelegram(e.telegram, frozenset(), e.decisiones, e.servicio)
+    e.despachador = DespachadorTelegram(e.telegram, frozenset({"42", "7"}), e.decisiones, e.servicio)
     yield e
     await cerrar(e)
 
@@ -72,13 +72,13 @@ async def test_una_pulsacion_p_c_confirma_la_sugerencia_y_responde_a_quien_pulso
     await mundo.despachador.desde_telegram(_pulsacion("p:c:111:1"))
     assert (await mundo.store.obtener("111"))["estado"] == "etiquetada"
     assert mundo.telegram.respuestas == [("cb1", "Vinculada.")]
-    assert "Vinculada por ana" in mundo.telegram.ediciones[0][1] and mundo.telegram.ediciones[0][0] == 1001
+    assert "Vinculada por telegram:42" in mundo.telegram.ediciones[0][1] and mundo.telegram.ediciones[0][0] == 1001
 
 
 async def test_una_pulsacion_p_n_marca_sin_vinculo(mundo):
     await mundo.servicio.buscar_nuevas()
     await mundo.despachador.desde_telegram(_pulsacion("p:n:111:1", usuario={"first_name": "Beto", "id": 7}))
-    assert (await mundo.store.obtener("111"))["actualizado_por"] == "Beto"
+    assert (await mundo.store.obtener("111"))["actualizado_por"] == "telegram:7"
     assert mundo.telegram.respuestas == [("cb1", "Marcada sin vínculo.")]
 
 
@@ -96,13 +96,13 @@ async def test_una_pulsacion_con_datos_invalidos_o_prefijo_desconocido_solo_apag
 
 
 async def test_una_pulsacion_de_publicaciones_sin_el_servicio_activo_solo_apaga_el_cargando(mundo):
-    sin_servicio = DespachadorTelegram(mundo.telegram, frozenset(), mundo.decisiones, None)
+    sin_servicio = DespachadorTelegram(mundo.telegram, frozenset({"42"}), mundo.decisiones, None)
     await sin_servicio.desde_telegram(_pulsacion("p:c:111:1"))
     assert mundo.telegram.respuestas == [("cb1", "")]
 
 
 async def test_una_pulsacion_de_moderacion_sin_moderacion_activa_solo_apaga_el_cargando(mundo):
-    solo_publicaciones = DespachadorTelegram(mundo.telegram, frozenset(), None, mundo.servicio)
+    solo_publicaciones = DespachadorTelegram(mundo.telegram, frozenset({"42"}), None, mundo.servicio)
     await solo_publicaciones.desde_telegram(_pulsacion("m:h:c1"))
     assert mundo.telegram.respuestas == [("cb1", "")]
 
@@ -112,9 +112,10 @@ async def test_una_pulsacion_de_otro_chat_se_ignora_sin_responder(mundo):
     assert mundo.telegram.respuestas == [] and mundo.decisiones.recibidas == []
 
 
-@pytest.mark.parametrize("dato", ["p:c:111:1", "m:h:c1"])
-async def test_una_pulsacion_de_un_usuario_no_autorizado_responde_no_autorizado(mundo, dato):
-    d = DespachadorTelegram(mundo.telegram, frozenset({"7"}), mundo.decisiones, mundo.servicio)
+@pytest.mark.parametrize("dato", ["p:c:111:1", "p:n:111:1", "m:h:c1"])
+@pytest.mark.parametrize("autorizados", [frozenset(), frozenset({"7"})])
+async def test_una_pulsacion_de_un_usuario_no_autorizado_responde_no_autorizado(mundo, dato, autorizados):
+    d = DespachadorTelegram(mundo.telegram, autorizados, mundo.decisiones, mundo.servicio)
     await d.desde_telegram(_pulsacion(dato))
     assert mundo.telegram.respuestas == [("cb1", "No estás autorizado/a para decidir.")]
     assert mundo.decisiones.recibidas == [] and (await mundo.store.obtener("111")) is None
@@ -167,9 +168,17 @@ async def test_el_comando_con_una_busqueda_en_curso_responde_que_ya_hay_una(mund
     assert mundo.instagram.pedidos == 0
 
 
-async def test_el_comando_de_un_usuario_no_autorizado_responde_no_autorizado(mundo):
-    d = DespachadorTelegram(mundo.telegram, frozenset({"7"}), mundo.decisiones, mundo.servicio)
+@pytest.mark.parametrize("autorizados", [frozenset(), frozenset({"7"})])
+async def test_el_comando_de_un_usuario_no_autorizado_responde_no_autorizado(mundo, autorizados):
+    d = DespachadorTelegram(mundo.telegram, autorizados, mundo.decisiones, mundo.servicio)
     await d.desde_telegram(_mensaje("/publicaciones"))
+    assert mundo.telegram.textos == ["No autorizado."] and mundo.instagram.pedidos == 0
+
+
+async def test_el_comando_enviado_en_nombre_de_un_chat_no_se_autoriza(mundo):
+    actualizacion = _mensaje("/publicaciones")
+    actualizacion["message"]["sender_chat"] = {"id": int(CHAT)}
+    await mundo.despachador.desde_telegram(actualizacion)
     assert mundo.telegram.textos == ["No autorizado."] and mundo.instagram.pedidos == 0
 
 
@@ -185,7 +194,7 @@ async def test_un_mensaje_que_no_es_el_comando_se_ignora(mundo, texto):
 
 
 async def test_el_comando_sin_publicaciones_activas_se_ignora(mundo):
-    d = DespachadorTelegram(mundo.telegram, frozenset(), mundo.decisiones, None)
+    d = DespachadorTelegram(mundo.telegram, frozenset({"42"}), mundo.decisiones, None)
     await d.desde_telegram(_mensaje("/publicaciones"))
     assert mundo.telegram.textos == []
 

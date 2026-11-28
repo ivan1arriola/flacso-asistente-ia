@@ -83,7 +83,7 @@ async def _correr(consumidor):
         pass
 
 
-async def _armar(tmp_path, clasificador, telegram=None, instagram=None, enviar=True, autorizados=frozenset(), permite_eliminar=True):
+async def _armar(tmp_path, clasificador, telegram=None, instagram=None, enviar=True, autorizados=frozenset({"42"}), permite_eliminar=True):
     from asistente.infrastructure.storage.sql import SqlSessionStore
 
     url = f"sqlite+aiosqlite:///{tmp_path / 'm.db'}"

@@ -33,7 +33,7 @@ class DespachadorTelegram:
         return ok, motivo
 
     def _autorizado(self, usuario_id: str) -> bool:
-        return not self._autorizados or usuario_id in self._autorizados
+        return usuario_id in self._autorizados
 
     async def desde_telegram(self, actualizacion: dict) -> None:
         if isinstance(actualizacion.get("callback_query"), dict):
@@ -49,29 +49,28 @@ class DespachadorTelegram:
         usuario = pulsacion.get("from") or {}
         usuario_id = str(usuario.get("id", ""))
         pulsacion_id = str(pulsacion.get("id", ""))
-        if not self._autorizado(usuario_id):
+        prefijo = str(pulsacion.get("data", "")).split(":", 1)[0]
+        if (self._autorizados or prefijo in (PREFIJO_MODERACION, pub.PREFIJO)) and not self._autorizado(usuario_id):
             await self._telegram.responder_pulsacion(pulsacion_id, "No estás autorizado/a para decidir.")
             return
-        prefijo = str(pulsacion.get("data", "")).split(":", 1)[0]
         if prefijo == PREFIJO_MODERACION and self._decisiones is not None:
             await self._decisiones.desde_telegram(actualizacion)
         elif prefijo == pub.PREFIJO and self._publicaciones is not None:
-            await self._decidir_publicacion(pulsacion, usuario, pulsacion_id, mensaje.get("message_id"))
+            await self._decidir_publicacion(pulsacion, usuario_id, pulsacion_id, mensaje.get("message_id"))
         elif prefijo == "prueba":
             await self._telegram.responder_pulsacion(pulsacion_id, "Botón de prueba recibido correctamente.")
         else:
             await self._telegram.responder_pulsacion(pulsacion_id, "")
 
-    async def _decidir_publicacion(self, pulsacion: dict, usuario: dict, pulsacion_id: str, mensaje_id) -> None:
+    async def _decidir_publicacion(self, pulsacion: dict, usuario_id: str, pulsacion_id: str, mensaje_id) -> None:
         partes = str(pulsacion.get("data", "")).split(":")
-        quien = str(usuario.get("username") or usuario.get("first_name") or usuario.get("id", ""))[:60]
         if (len(partes) not in (3, 4) or partes[1] not in ("c", "n") or not pub.es_media_id(partes[2])
                 or (len(partes) == 4 and not _INTENTO.fullmatch(partes[3]))):
             await self._telegram.responder_pulsacion(pulsacion_id, "")
             return
         accion = self._publicaciones.confirmar if partes[1] == "c" else self._publicaciones.descartar
         intento = int(partes[3]) if len(partes) == 4 else None  # sin intento: botón de un aviso anterior a esta versión
-        resultado = await accion(partes[2], quien, intento, mensaje_id if isinstance(mensaje_id, int) else None)
+        resultado = await accion(partes[2], f"telegram:{usuario_id}", intento, mensaje_id if isinstance(mensaje_id, int) else None)
         await self._telegram.responder_pulsacion(pulsacion_id, resultado.mensaje)
 
     async def _mensaje(self, mensaje: dict) -> None:
@@ -80,7 +79,7 @@ class DespachadorTelegram:
         palabras = str(mensaje.get("text") or "").split()
         if not palabras or not _COMANDO.fullmatch(palabras[0]) or self._publicaciones is None:
             return
-        if not self._autorizado(str((mensaje.get("from") or {}).get("id", ""))):
+        if mensaje.get("sender_chat") or not self._autorizado(str((mensaje.get("from") or {}).get("id", ""))):
             await self._telegram.enviar("No autorizado.")
             return
         if self._publicaciones.ocupado:
