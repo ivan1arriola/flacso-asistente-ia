@@ -50,19 +50,33 @@ Se lee de `.env` (ver `.env.example`; **nunca se commitea**) o de variables de e
 ### Parámetros propuestos de límites y retención (pendientes de aprobación)
 
 Los valores por defecto en `config.py`, `guardrails.py` y `retencion.py` son **propuestas técnicas
-configurables** (no decisiones cerradas). Los límites, la expiración lógica y la purga física
-se activan por separado y están **desactivados por defecto**. Cambiar un plazo o una cuota no
-activa la política: hay que habilitar el indicador correspondiente después de revisar sus valores.
+configurables** (no decisiones cerradas). Conviene distinguir cuatro planos:
 
-**Producción (`deploy/compose.production.yml`) no usa los valores por defecto del código:** activa
-`RATE_LIMIT_ENABLED`, `RETENTION_EXPIRATION_ENABLED` y `RETENTION_PURGE_ENABLED` (el compose
-dice «aprobadas el 02/11/2026 con los valores propuestos»; no hay otro registro de esa aprobación).
-Como no redefine ningún plazo ni cuota, **rigen los valores de la tabla** (8 mensajes/60 s,
-120 llamadas de IA, 4 turnos en cola; opciones 1 h, resumen 2 h, pedido incompleto 24 h,
-inactividad 180 días, conciliación 30 días, purga a 30 días cada hora). Sin aprobación
-explícita y por escrito siguen pendientes todos esos valores; el más sensible es
-`SESSION_OPTIONS_TTL_SECONDS`: con opciones vencidas, un número suelto se resuelve contra el
-menú inicial (fijo) si ya hubo conversación, en vez de pedir «Elija una opción».
+1. **Defaults del código (`.env.example` y `Settings`):** los tres interruptores
+   (`RATE_LIMIT_ENABLED`, `RETENTION_EXPIRATION_ENABLED` y `RETENTION_PURGE_ENABLED`) están en
+   `false` por defecto. Cambiar un plazo o una cuota numérica no activa la política por sí solo.
+2. **Overrides versionados en `deploy/compose.production.yml`:** el bloque `environment:` del
+   servicio `api` fija explícitamente `RATE_LIMIT_ENABLED: "true"`,
+   `RETENTION_EXPIRATION_ENABLED: "true"` y `RETENTION_PURGE_ENABLED: "true"`, sin redefinir
+   ningún plazo ni cuota numérica.
+3. **Efecto efectivo al desplegar `deploy/compose.production.yml`:** en Docker Compose, el bloque
+   `environment:` sobrescribe los valores de `.env` para esos tres indicadores. Por lo tanto, al
+   desplegar este compose (y salvo que exista un ajuste posterior guardado desde
+   `/admin/configuracion` en `configuracion_panel`), la API arranca con límites de frecuencia,
+   expiración lógica al cargar sesiones y purga física periódica de la tabla `sesiones` activos,
+   usando los umbrales del `.env` del servidor o, si se omiten, los defaults de la tabla siguiente
+   (8 mensajes/60 s, margen 4, 120 llamadas de IA, 4 turnos en cola; opciones 1 h, confirmación
+   2 h, pedido incompleto 24 h, inactividad 180 días, conciliación 30 días, purga tras 30 días
+   cada hora; el caso más sensible es `SESSION_OPTIONS_TTL_SECONDS`: con opciones vencidas, un
+   número suelto se resuelve contra el menú inicial fijo si ya hubo conversación, en vez de pedir
+   «Elija una opción»). La purga periódica solo elimina filas inactivas de `sesiones` (preservando
+   `registro_incierto=True` dentro de su ventana); no purga las tablas Meta.
+4. **Estado de aprobación institucional:** los plazos de retención, expiración y límites siguen
+   **pendientes de definición y aprobación institucional**. Que `deploy/compose.production.yml`
+   active esas banderas no constituye aprobación institucional ni existe registro de aprobación
+   para esos valores; tampoco implica aprobación para la retención de las bandejas y tablas de
+   Meta. Hasta contar con definición institucional formal, no debe asumirse que esos valores
+   estén aprobados.
 
 | Variable | Propuesta por defecto | Qué regula |
 |---|---|---|
@@ -157,7 +171,11 @@ mensaje indica el respaldo: copiarlo sobre `.env` y recrear el servicio a mano. 
 Con `ENTORNO=produccion` el servicio **no arranca** si falta `GEMINI_API_KEY`, si `DATABASE_URL` no es
 PostgreSQL, o si se habilitan envíos reales (`META_SEND_ENABLED=true`) sin `FLACSO_INQUIRIES_TOKEN` o
 sin `RATE_LIMIT_ENABLED` (`Settings.problemas_produccion`; el mensaje nunca incluye valores).
-`compose.production.yml` activa límites, expiración y purga con los valores propuestos (aprobados el 02/11/2026).
+`deploy/compose.production.yml` fija `RATE_LIMIT_ENABLED`, `RETENTION_EXPIRATION_ENABLED` y
+`RETENTION_PURGE_ENABLED` en `"true"` por encima de `.env` (por lo que al desplegarlo quedan activos
+con los umbrales de `.env` o los defaults del código, salvo override desde `/admin/configuracion`).
+Esto **no** implica aprobación institucional: los plazos y cuotas siguen pendientes de definición, y
+esa purga alcanza solo a `sesiones` (no a las bandejas ni tablas de Meta).
 
 Backup de PostgreSQL: `deploy/backup-db.sh` (volcado comprimido y verificado, rotación de 14 días por
 defecto, `BACKUP_DIR`/`BACKUP_DIAS`). Programarlo con cron en el servidor y **probar una restauración**
@@ -393,9 +411,10 @@ En orden sugerido:
    [configuración y recuperación](meta-mensajes-privados.md). Falta validar cuentas/permisos,
    HTTPS y comportamiento real con cuentas de prueba, aprobar retención de inbox/outbox y
    desplegar. No agrupa mensajes consecutivos ni procesa comentarios públicos.
-2. **Aprobar políticas de límites y retención:** revisar las propuestas configurables en
-   `config.py` (`RATE_LIMIT_*`, `RETENTION_*`) y decidir si se activa `RETENTION_PURGE_ENABLED=true`
-   en producción.
+2. **Aprobar políticas de límites y retención:** definir y aprobar institucionalmente los valores
+   propuestos en `config.py` (`RATE_LIMIT_*`, `SESSION_*`, `RETENTION_*`) y decidir si mantener
+   activos o desactivar en `deploy/compose.production.yml` (y en el panel `/admin/configuracion`, si
+   hubiera overrides) los tres indicadores que hoy ese compose fuerza en `"true"` al desplegar.
 3. **Bloqueo distribuido en la base** si se despliega más de un proceso (hoy `KeyedLock` y
    `LimitadorFrecuencia` son en memoria y exigen un solo worker/proceso): usar `SELECT … FOR UPDATE`
    o advisory locks en `SqlSessionStore`.

@@ -30,7 +30,7 @@ services:
     restart: unless-stopped
     env_file: ../.env
     environment:
-      # Políticas aprobadas el 02/11/2026 con los valores propuestos de .env.example.
+      # Activa límites y retención con los plazos propuestos, pendientes de aprobación institucional.
       RATE_LIMIT_ENABLED: "true"
       RETENTION_EXPIRATION_ENABLED: "true"
       RETENTION_PURGE_ENABLED: "true"

@@ -24,10 +24,23 @@ La imagen usa Python 3.13 y un solo worker. Límites de recursos: API 512 MiB/1 
 PostgreSQL 256 MiB/0,5 CPU. Se rotan los logs de contenedores.
 
 La configuración privada está en `/srv/apps/flacso-asistente-ia/.env`, modo 600, con clave
-de PostgreSQL generada en el servidor. No contiene todavía una clave Gemini ni credenciales
-de Meta. El archivo Compose de esta instalación fuerza Instagram, Messenger, envíos y registro
-institucional apagados. Para una activación posterior hay que configurar las credenciales y
-modificar esos overrides explícitos; cambiar solo el `.env` no habilita envíos reales.
+de PostgreSQL generada en el servidor. En la instalación inicial del 01/11/2026 no contenía todavía
+clave de Gemini ni credenciales de Meta, y el Compose de esa instalación forzaba Instagram,
+Messenger, envíos y registro institucional apagados.
+
+En la versión actual de `deploy/compose.production.yml`, esos bloqueos de Meta ya no están en
+`environment:`; en su lugar, el servicio `api` fija explícitamente:
+
+- `RATE_LIMIT_ENABLED: "true"`
+- `RETENTION_EXPIRATION_ENABLED: "true"`
+- `RETENTION_PURGE_ENABLED: "true"`
+
+Al desplegar este archivo, esos overrides de `environment:` prevalecen sobre `.env` para los tres
+interruptores (salvo un ajuste posterior guardado desde `/admin/configuracion` en
+`configuracion_panel`) y activan límites de frecuencia, expiración lógica al cargar sesiones y purga
+periódica de `sesiones` con los valores de `.env` o los defaults del código. **Los plazos de
+retención y límites siguen pendientes de aprobación institucional**, y la purga periódica de
+`sesiones` no equivale a una política aprobada para las bandejas y tablas de Meta.
 
 ## Apache / ISPConfig
 
