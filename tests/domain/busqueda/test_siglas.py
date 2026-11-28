@@ -6,15 +6,18 @@ from helpers import (
     RepoProgramas,
     ScriptLLM,
     armar,
+    con_foco,
     elegir,
     mensaje,
     oferta,
     resumen,
+    seminario,
 )
 
+from asistente.application.messages import IncomingMessage
 from asistente.application.use_cases.programas import BuscarProgramas, ResolverPrograma
 from asistente.domain.ports import FuenteNoDisponible
-from asistente.domain.programas import Categoria
+from asistente.domain.programas import Categoria, Foco
 from asistente.infrastructure.wordpress.programas import WordPressProgramasRepository
 
 
@@ -367,4 +370,100 @@ async def test_wordpress_programas_repository_tolera_fallo_en_endpoint_secundari
     repo = WordPressProgramasRepository(ApiParcial())  # type: ignore[arg-type]
     programas = await repo.listar()
     assert len(programas) == 1 and programas[0].id == 24160
+
+
+async def test_control_devbg_sin_foco_resuelve_al_diploma():
+    repo = RepoProgramas(
+        catalogo=[
+            resumen(101, "Diploma en Evaluación de Violencias Basadas en Género", "diploma", abreviacion="DEVBG"),
+            resumen(202, "Seminario de Feminismos y Perspectiva de Género", "seminario"),
+        ],
+        ofertas=[
+            oferta(101, "Diploma en Evaluación de Violencias Basadas en Género", "diploma", abreviacion="DEVBG"),
+        ],
+        seminarios=[
+            seminario(202, "Seminario de Feminismos y Perspectiva de Género"),
+        ],
+    )
+    llm = ScriptLLM(elegir("ficha_programa", programa="DEVBG"))
+    agente, store, _ = armar(llm, repo, correo=CORREO)
+
+    respuesta = await agente.responder(IncomingMessage("consola:u1", "u1", "DEVBG"))
+    assert respuesta.texto.startswith("Diploma en Evaluación de Violencias Basadas en Género")
+    sesion = await store.load("consola:u1")
+    assert sesion.estado.foco.id == 101
+
+
+async def test_sigla_inequivoca_en_conflicto_con_foco_o_publicacion_prevalece_sobre_programa_previo():
+    # Incidente observado: «DEVBG» respondido con otro programa/seminario por foco o publicación previa.
+    # Se simula un seminario previo en foco (ej. feminismo/género).
+    # Ante la entrada de la sigla inequívoca «DEVBG», si el selector se inclina temáticamente por
+    # el programa en foco o por una búsqueda genérica, el código o la resolución debe garantizar que
+    # la sigla inequívoca resuelva canónicamente a su oferta y no al foco previo.
+    repo = RepoProgramas(
+        catalogo=[
+            resumen(101, "Diploma en Evaluación de Violencias Basadas en Género", "diploma", abreviacion="DEVBG"),
+            resumen(202, "Seminario de Feminismos y Perspectiva de Género", "seminario"),
+        ],
+        ofertas=[
+            oferta(101, "Diploma en Evaluación de Violencias Basadas en Género", "diploma", abreviacion="DEVBG"),
+        ],
+        seminarios=[
+            seminario(202, "Seminario de Feminismos y Perspectiva de Género"),
+        ],
+    )
+    # El modelo arrastrado por el foco responde refiriéndose al foco previo o a la temática de feminismo:
+    llm = ScriptLLM(elegir("ficha_programa", programa="Seminario de Feminismos y Perspectiva de Género"))
+    agente, store, _ = armar(llm, repo, correo=CORREO)
+
+    # Establecemos foco previo en el seminario
+    await con_foco(store, Foco(Categoria.SEMINARIO, 202, "Seminario de Feminismos y Perspectiva de Género"))
+
+    # El usuario envía la sigla inequívoca «DEVBG»
+    respuesta = await agente.responder(IncomingMessage("consola:u1", "u1", "DEVBG"))
+
+    assert respuesta.texto.startswith("Diploma en Evaluación de Violencias Basadas en Género")
+    assert "Seminario de Feminismos" not in respuesta.texto
+    sesion = await store.load("consola:u1")
+    assert sesion.estado.foco.id == 101
+    assert sesion.estado.foco.categoria is Categoria.OFERTA
+
+
+async def test_desempate_sigla_respeta_tipo_y_maneja_fuente_no_disponible():
+    repo = RepoProgramas(
+        catalogo=[
+            resumen(101, "Diploma en Evaluación de Violencias Basadas en Género", "diploma", abreviacion="DEVBG"),
+            resumen(202, "Seminario de Feminismos y Perspectiva de Género", "seminario"),
+        ],
+        ofertas=[
+            oferta(101, "Diploma en Evaluación de Violencias Basadas en Género", "diploma", abreviacion="DEVBG"),
+        ],
+        seminarios=[
+            seminario(202, "Seminario de Feminismos y Perspectiva de Género"),
+        ],
+    )
+    # 1. Si el tipo explícito es incompatible (ej. maestria), no debe forzar el diploma DEVBG
+    llm1 = ScriptLLM(
+        elegir(
+            "ficha_programa",
+            programa="Seminario de Feminismos y Perspectiva de Género",
+            tipo="maestria",
+        )
+    )
+    agente1, store1, _ = armar(llm1, repo, correo=CORREO)
+    await con_foco(store1, Foco(Categoria.SEMINARIO, 202, "Seminario de Feminismos y Perspectiva de Género"))
+    r1 = await agente1.responder(IncomingMessage("consola:u1", "u1", "DEVBG"))
+    assert "Diploma en Evaluación de Violencias" not in r1.texto
+
+    # 2. Si la fuente de catálogo lanza FuenteNoDisponible, Catalogo.ejecutar lo categoriza como sin_fuente
+    class RepoConFallo(RepoProgramas):
+        async def listar(self):
+            raise FuenteNoDisponible("wp-json/flacso/v1/chatbot/catalogo")
+
+    repo_fallo = RepoConFallo()
+    llm2 = ScriptLLM(elegir("ficha_programa", programa="Seminario de Feminismos y Perspectiva de Género"))
+    agente2, store2, _ = armar(llm2, repo_fallo, correo=CORREO)
+    await con_foco(store2, Foco(Categoria.SEMINARIO, 202, "Seminario de Feminismos y Perspectiva de Género"))
+    r2 = await agente2.responder(IncomingMessage("consola:u1", "u1", "DEVBG"))
+    assert "No pudimos consultar el sitio de FLACSO Uruguay en este momento" in r2.texto
 

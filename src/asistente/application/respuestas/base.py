@@ -31,6 +31,7 @@ class Contexto:
     usuario: str
     hoy: date
     primer_contacto: bool = False
+    texto_usuario: str = ""
 
 
 @dataclass(frozen=True)
