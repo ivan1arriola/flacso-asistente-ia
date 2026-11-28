@@ -246,9 +246,12 @@ class MetaClient:
 
     def _params(self, extra: dict[str, Any] | None = None) -> dict[str, Any]:
         params = dict(extra) if extra else {}
-        proof = calcular_appsecret_proof(self.cuenta.access_token, self.cuenta.app_secret)
-        if proof:
-            params["appsecret_proof"] = proof
+        # Solo graph.facebook.com (Messenger) valida appsecret_proof;
+        # graph.instagram.com (Instagram Login) ignora el parámetro.
+        if self.cuenta.channel == "messenger":
+            proof = calcular_appsecret_proof(self.cuenta.access_token, self.cuenta.app_secret)
+            if proof:
+                params["appsecret_proof"] = proof
         return params
 
     def _base(self) -> str:

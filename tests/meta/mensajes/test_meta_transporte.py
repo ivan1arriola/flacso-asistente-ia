@@ -380,7 +380,7 @@ async def test_enviar_mensaje_texto_instagram_exitoso(cuenta_instagram: MetaCuen
     req = llamadas[0]
     assert req.url.host == "graph.instagram.com"
     assert req.url.path == "/v21.0/ig_flacso_id/messages"
-    assert req.url.params["appsecret_proof"] == calcular_appsecret_proof("tok_ig", "sec_ig")
+    assert "appsecret_proof" not in req.url.params
     assert "access_token" not in req.url.params
     assert req.headers["Authorization"] == "Bearer tok_ig"
     assert req.headers["Content-Type"] == "application/json"

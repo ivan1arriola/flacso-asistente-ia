@@ -386,7 +386,7 @@ async def test_todas_las_operaciones_envian_appsecret_proof_y_nunca_access_token
             return httpx.Response(200, json={"message_id": "mid.1"})
         return httpx.Response(200, json={"success": True})
 
-    cliente = _cliente(manejador, IG)
+    cliente = _cliente(manejador, MS)
     await cliente.enviar("u1", MensajeTexto("hola"))
     await cliente.responder_privado("c1", "hola")
     await cliente.responder_publico("c1", "gracias")
@@ -399,12 +399,13 @@ async def test_todas_las_operaciones_envian_appsecret_proof_y_nunca_access_token
     esperado = calcular_appsecret_proof("tok", "sec")
     assert len(pedidos) == 9
     for req in pedidos:
+        assert req.url.host == "graph.facebook.com"
         assert req.url.params["appsecret_proof"] == esperado
         assert "access_token" not in req.url.params
         assert req.headers["authorization"] == "Bearer tok"
 
 
-async def test_instagram_y_messenger_usan_su_propio_host_y_appsecret_proof_independiente():
+async def test_instagram_y_messenger_separan_host_y_politica_de_appsecret_proof():
     ig = MetaCuenta("instagram", "ig1", "tok_ig_login", "sec_ig_login", "ver", "v25.0")
     ms = MetaCuenta("messenger", "pg1", "tok_fb_page", "sec_fb_page", "ver", "v25.0")
     pedidos: list[httpx.Request] = []
@@ -419,11 +420,12 @@ async def test_instagram_y_messenger_usan_su_propio_host_y_appsecret_proof_indep
     assert len(pedidos) == 2
     assert pedidos[0].url.host == "graph.instagram.com"
     assert pedidos[0].headers["authorization"] == "Bearer tok_ig_login"
-    assert pedidos[0].url.params["appsecret_proof"] == calcular_appsecret_proof("tok_ig_login", "sec_ig_login")
+    assert "appsecret_proof" not in pedidos[0].url.params
+    assert "access_token" not in pedidos[0].url.params
     assert pedidos[1].url.host == "graph.facebook.com"
     assert pedidos[1].headers["authorization"] == "Bearer tok_fb_page"
     assert pedidos[1].url.params["appsecret_proof"] == calcular_appsecret_proof("tok_fb_page", "sec_fb_page")
-    assert pedidos[0].url.params["appsecret_proof"] != pedidos[1].url.params["appsecret_proof"]
+    assert "access_token" not in pedidos[1].url.params
 
 
 @pytest.mark.parametrize(
@@ -437,14 +439,14 @@ async def test_sin_app_secret_o_sin_token_no_agrega_appsecret_proof(token, secre
         pedidos.append(request)
         return httpx.Response(200, json={"message_id": "m1"})
 
-    cuenta = MetaCuenta("instagram", "ig1", token, secreto, "ver", "v25.0")
+    cuenta = MetaCuenta("messenger", "pg1", token, secreto, "ver", "v25.0")
     await _cliente(manejador, cuenta).enviar("u1", MensajeTexto("hola"))
     assert "appsecret_proof" not in pedidos[0].url.params
     assert "access_token" not in pedidos[0].url.params
 
 
 async def test_rechazo_de_firma_invalida_y_repr_no_filtran_credenciales_en_resultado_ni_logs(caplog):
-    cuenta = MetaCuenta("instagram", "ig1", "TOKEN_SUPER_SECRETO", "SECRETO_SUPER_PRIVADO", "ver", "v25.0")
+    cuenta = MetaCuenta("messenger", "pg1", "TOKEN_SUPER_SECRETO", "SECRETO_SUPER_PRIVADO", "ver", "v25.0")
     assert "TOKEN_SUPER_SECRETO" not in repr(cuenta)
     assert "SECRETO_SUPER_PRIVADO" not in repr(cuenta)
 
