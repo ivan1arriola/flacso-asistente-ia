@@ -6,7 +6,7 @@ import hashlib
 import logging
 import re
 import unicodedata
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 from asistente.application.agent import PrepararRespuesta
@@ -102,6 +102,56 @@ def _mencion_historia_con_solicitud(texto: str) -> bool:
         _segmento_mencion_con_solicitud(segmento)
         for segmento in re.split(r"(?<=[?!.])|[\n;,]+", texto)
     )
+
+
+def _es_texto_ordinario(evento: EventoMeta) -> bool:
+    """Verifica si el evento corresponde a texto ordinario (no postback ni confirmación estructurada)."""
+    if evento.tipo_entrada not in ('', 'message'):
+        return False
+    texto = evento.text.strip()
+    if texto == VALOR_LEGADO_CONFIRMACION or texto.startswith(PREFIJO_CONFIRMACION):
+        return False
+    return True
+
+
+@dataclass(frozen=True)
+class DecisionIntervencion:
+    accion: str  # 'responder', 'ignorar', 'aclarar'
+    motivo: str = ''
+
+
+def evaluar_politica_intervencion(
+    evento: EventoMeta,
+    texto_mensaje: str,
+    *,
+    propia: bool | None = None,
+    disparador: object | None = None,
+) -> DecisionIntervencion:
+    """Evalúa de forma centralizada si corresponde responder, ignorar o aclarar un evento Meta."""
+    if not evento.referencia_tipo:
+        return DecisionIntervencion('responder')
+
+    if evento.referencia_tipo == 'adjunto':
+        return DecisionIntervencion('responder')
+
+    texto_ordinario = _es_texto_ordinario(evento)
+
+    if evento.referencia_tipo == 'mencion_historia':
+        if texto_ordinario and not _mencion_historia_con_solicitud(texto_mensaje):
+            return DecisionIntervencion('ignorar', 'story_mention_without_request')
+        return DecisionIntervencion('responder')
+
+    if evento.referencia_tipo in ('publicacion', 'reel'):
+        if propia is False and texto_ordinario and not _mencion_historia_con_solicitud(texto_mensaje):
+            return DecisionIntervencion('ignorar', 'external_reference_without_request')
+
+    if es_apertura_referencia(texto_mensaje):
+        if disparador is not None:
+            return DecisionIntervencion('responder')
+        if not texto_mensaje.strip():
+            return DecisionIntervencion('aclarar')
+
+    return DecisionIntervencion('responder')
 
 
 def _huella_saludo_generico(evento: EventoMeta) -> str | None:
@@ -276,6 +326,12 @@ class ConsumidorMeta:
             # La cola anterior guardaba el mismo texto para una pulsación y para una frase escrita.
             texto = f"{PREFIJO_CONFIRMACION}vencida"
         mensaje = IncomingMessage(evento.conversation_id, evento.user_id, texto)
+
+        decision_inicial = evaluar_politica_intervencion(evento, mensaje.text)
+        if decision_inicial.accion == 'ignorar':
+            await self.store.marcar(evento.key, 'done', decision_inicial.motivo)
+            return
+
         if not evento.referencia_tipo:
             await self.chat.responder(mensaje, preparar=preparar)
             return
@@ -285,33 +341,31 @@ class ConsumidorMeta:
                 await self.store.marcar(evento.key, 'done', 'attachment_repeated')
             return
 
-        if (
-            evento.referencia_tipo == 'mencion_historia'
-            and evento.tipo_entrada in ('', 'message')
-            and evento.text != VALOR_LEGADO_CONFIRMACION
-            and not evento.text.startswith(PREFIJO_CONFIRMACION)
-            and not _mencion_historia_con_solicitud(mensaje.text)
-        ):
-            await self.store.marcar(evento.key, 'done', 'story_mention_without_request')
+        disparador, propia = await self._resolver_referencia(evento)
+        decision = evaluar_politica_intervencion(
+            evento, mensaje.text, propia=propia, disparador=disparador,
+        )
+        if decision.accion == 'ignorar':
+            await self.store.marcar(evento.key, 'done', decision.motivo)
             return
 
-        disparador, propia = await self._resolver_referencia(evento)
-        if not mensaje.text.strip() and evento.referencia_tipo in ('publicacion', 'reel') and not propia:
-            await self.store.marcar(evento.key, 'done', 'external_reference_without_text')
-            return
         parametros = disparador.parametros if disparador else {}
         programa = parametros.get('programa', '')
         titulo = ' '.join(enmascarar_datos_personales(programa or evento.referencia_titulo).split())[:500]
         origen = vistas.origen_referencia(evento.referencia_tipo, titulo)
+
+        if decision.accion == 'aclarar':
+            apertura = replace(mensaje, text=vistas.origen_referencia(evento.referencia_tipo, programa))
+            respuesta = Respuesta(vistas.TEXTO_REFERENCIA_ACLARAR, vistas.MENU_INICIAL)
+            await self.chat.registrar_apertura(apertura, respuesta, preparar=preparar)
+            return
+
         if es_apertura_referencia(mensaje.text):
             apertura = replace(mensaje, text=vistas.origen_referencia(evento.referencia_tipo, programa))
             if disparador:
                 await self.chat.abrir(apertura, disparador.respuesta, parametros, preparar=preparar)
                 return
-            if not mensaje.text.strip():
-                respuesta = Respuesta(vistas.TEXTO_REFERENCIA_ACLARAR, vistas.MENU_INICIAL)
-                await self.chat.registrar_apertura(apertura, respuesta, preparar=preparar)
-                return
+
         foco = await self._foco(programa, parametros.get('tipo', 'cualquiera'))
         await self.chat.responder(replace(mensaje, foco=foco, origen=origen), preparar=preparar)
 
