@@ -29,10 +29,8 @@ def respaldo(tmp_path):
     return ejecutar
 
 
-@pytest.mark.parametrize(
-    "comando", ['echo "SQL incompleto"; return 1', "return 0"], ids=["parcial", "vacio"],
-)
-def test_backup_fallido_no_publica_ni_rota_respaldos(respaldo, tmp_path, monkeypatch, comando):
+def _preparar_respaldo_previo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    """Crea un respaldo previo antiguo y configura el entorno de destino."""
     destino = tmp_path / "backups" / "db"
     destino.mkdir(parents=True)
     anterior = destino / "asistente-20000101T000000Z.sql.gz"
@@ -40,8 +38,38 @@ def test_backup_fallido_no_publica_ni_rota_respaldos(respaldo, tmp_path, monkeyp
     os.utime(anterior, (946684800, 946684800))
     monkeypatch.setenv("BACKUP_DIR", "backups/db")
     monkeypatch.setenv("BACKUP_DIAS", "14")
+    return destino, anterior
+
+
+@pytest.mark.parametrize(
+    "comando", ['echo "SQL incompleto"; return 1', "return 0"], ids=["parcial", "vacio"],
+)
+def test_backup_fallido_no_publica_ni_rota_respaldos(respaldo, tmp_path, monkeypatch, comando):
+    destino, anterior = _preparar_respaldo_previo(tmp_path, monkeypatch)
 
     resultado = respaldo("-c", f"docker() {{ {comando}; }}; . deploy/backup-db.sh")
+
+    assert resultado.returncode != 0
+    assert list(destino.iterdir()) == [anterior]
+    assert gzip.decompress(anterior.read_bytes()) == b"respaldo anterior"
+
+
+@pytest.mark.parametrize(
+    "dobles",
+    [
+        'docker() { echo "SELECT 1;"; }; gzip() { echo "parcial"; return 1; }',
+        'docker() { echo "SELECT 1;"; }; gzip() { if [ "$1" = "-t" ]; then return 1; fi; command gzip "$@"; }',
+        'docker() { echo "SELECT 1;"; }; mv() { return 1; }',
+    ],
+    ids=["compresion", "integridad", "publicacion"],
+)
+def test_backup_fallido_por_etapa_no_publica_ni_rota_respaldos(
+    respaldo, tmp_path, monkeypatch, dobles,
+):
+    """Verifica que un fallo al comprimir, verificar o publicar no corrompa ni rote respaldos."""
+    destino, anterior = _preparar_respaldo_previo(tmp_path, monkeypatch)
+
+    resultado = respaldo("-c", f"{dobles}; . deploy/backup-db.sh")
 
     assert resultado.returncode != 0
     assert list(destino.iterdir()) == [anterior]
