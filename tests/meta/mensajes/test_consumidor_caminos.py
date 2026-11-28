@@ -1,7 +1,8 @@
 """`ConsumidorMeta`: ciclo de vida, entrega por partes y foco por programa. SQLite en memoria, sin red."""
 
 import asyncio
-from datetime import timedelta
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from dobles_meta import ChatFicticio, TransporteFicticio
@@ -314,3 +315,102 @@ async def test_paso_cuando_el_chat_lanza_deja_el_evento_en_revision(store, caplo
     assert await ConsumidorMeta(ChatRoto(), store, {}).paso() is True
     assert await store.estado(e.key) == "review"
     assert "contenido privado" not in caplog.text and "ValueError" in caplog.text
+
+
+# --- anti-bucle ante saludos repetidos ----------------------------------------------------------
+
+
+async def test_rafaga_de_saludos_repetidos_en_una_conversacion_deja_de_encolar_tras_el_umbral(store):
+    base = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
+    saludo = "Hola, gracias por comunicarte."
+    eventos = [
+        replace(evento(id=f"m{i}", user="u1"), text=saludo, occurred_at=base + timedelta(seconds=i * 5))
+        for i in range(1, 5)
+    ]
+    eventos.append(replace(evento(id="m5", user="u2"), text=saludo, occurred_at=base + timedelta(seconds=20)))
+
+    await store.guardar_eventos(eventos)
+    transporte = TransporteFicticio()
+    consumidor = ConsumidorMeta(
+        ChatFicticio(), store, {"messenger": transporte}, enviar=True,
+        ahora=lambda: base + timedelta(seconds=25),
+    )
+
+    while await consumidor.paso():
+        pass
+
+    salidas_u1 = [m for usuario, m in transporte.enviados if usuario == "u1"]
+    salidas_u2 = [m for usuario, m in transporte.enviados if usuario == "u2"]
+    assert 1 <= len(salidas_u1) <= 2
+    assert len(salidas_u2) == 1
+
+
+async def test_saludo_repetido_se_recupera_con_mensaje_distinto_y_al_vencer_ventana(store):
+    base = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
+    reloj = [base]
+    saludo = "Hola, gracias por comunicarte."
+    transporte = TransporteFicticio()
+    consumidor = ConsumidorMeta(
+        ChatFicticio(), store, {"messenger": transporte}, enviar=True, ahora=lambda: reloj[0],
+    )
+
+    async def procesar(id_evento: str, texto: str) -> None:
+        await store.guardar_eventos([replace(evento(id=id_evento, user="u1"), text=texto, occurred_at=reloj[0])])
+        while await consumidor.paso():
+            pass
+
+    for i in range(1, 4):
+        await procesar(f"s{i}", saludo)
+    assert len(transporte.enviados) == 2
+    assert await store.estado("messenger:p1:message:s3") == "done"
+
+    # Un mensaje distinto se procesa normalmente y reinicia la racha.
+    reloj[0] = base + timedelta(seconds=10)
+    await procesar("c1", "¿Cuánto sale la maestría?")
+    assert len(transporte.enviados) == 3
+
+    for i in range(4, 7):
+        reloj[0] = base + timedelta(seconds=15)
+        await procesar(f"s{i}", saludo)
+    assert len(transporte.enviados) == 5
+
+    # Al vencer la ventana de 30 s vuelve a responder al saludo.
+    reloj[0] = base + timedelta(seconds=46)
+    await procesar("s7", saludo)
+    assert len(transporte.enviados) == 6
+
+
+async def test_consultas_botones_y_confirmaciones_repetidos_no_se_cortan(store):
+    from asistente.application.messages import PREFIJO_CONFIRMACION, VALOR_LEGADO_CONFIRMACION
+
+    base = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
+    casos = [
+        ("u_precio", "¿Cuánto sale?", "message"),
+        ("u_consulta", "Quiero información sobre diplomas", "message"),
+        ("u_boton", "Hola", "postback"),
+        ("u_conf_prefijo", f"{PREFIJO_CONFIRMACION}abc", "postback"),
+        ("u_conf_legada", VALOR_LEGADO_CONFIRMACION, "message"),
+    ]
+    eventos = [
+        replace(
+            evento(id=f"{usuario}-{i}", user=usuario),
+            text=texto,
+            tipo_entrada=tipo_entrada,
+            occurred_at=base + timedelta(seconds=i * 2),
+        )
+        for usuario, texto, tipo_entrada in casos
+        for i in range(1, 4)
+    ]
+
+    await store.guardar_eventos(eventos)
+    transporte = TransporteFicticio()
+    consumidor = ConsumidorMeta(
+        ChatFicticio(), store, {"messenger": transporte}, enviar=True,
+        ahora=lambda: base + timedelta(seconds=10),
+    )
+
+    while await consumidor.paso():
+        pass
+
+    for usuario, _, _ in casos:
+        assert len([m for u, m in transporte.enviados if u == usuario]) == 3

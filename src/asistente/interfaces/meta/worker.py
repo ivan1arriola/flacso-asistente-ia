@@ -1,7 +1,11 @@
 """Coordina el transporte externo sin introducir sus detalles en el chat."""
 
 import asyncio
+from collections import OrderedDict
+import hashlib
 import logging
+import re
+import unicodedata
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -11,6 +15,7 @@ from asistente.application.comentarios import (
     RepositorioDisparadores, Vinculos, es_apertura_referencia, resolver_publicacion,
 )
 from asistente.application.formato import enmascarar_datos_personales
+from asistente.application.heuristicas import es_trivial, tipo_trivial
 from asistente.application.messages import IncomingMessage, PREFIJO_CONFIRMACION, VALOR_LEGADO_CONFIRMACION
 from asistente.application.ports import Sesion
 from asistente.application.respuesta import Opcion, Respuesta
@@ -31,6 +36,42 @@ from asistente.interfaces.presentacion import (
 
 log = logging.getLogger(__name__)
 _TIPOS = {t.__name__: t for t in (MensajeTexto, MensajeBotones, MensajeLista, MensajeRespuestasRapidas)}
+_VENTANA_SALUDO_REPETIDO = timedelta(seconds=30)
+_MAX_SALUDOS_SEGUIDOS = 2
+_MAX_CONVERSACIONES_SALUDO = 1024
+_ANCLAS_SALUDO = frozenset({
+    "hola", "holi", "holis", "ola", "buenas", "buenos", "buen", "buena", "hey", "ey", "saludos",
+})
+_CORTESIA_SALUDO = frozenset({
+    "dias", "dia", "tardes", "noches", "tal", "que", "como", "estas", "estan", "andas", "va",
+    "gracias", "muchas", "muchisimas", "mil", "por", "comunicarte", "contactarte", "contactarnos",
+    "escribirnos", "escribir", "tu", "su", "mensaje", "con", "nosotros", "equipo", "flacso",
+    "todos", "todas", "a", "y", "un", "muy", "en", "breve", "pronto", "te", "le", "les",
+    "responderemos", "atenderemos", "podemos", "puedo", "ayudarte", "ayudar",
+})
+
+
+def _huella_saludo_generico(evento: EventoMeta) -> str | None:
+    """Devuelve una huella corta si el evento es un saludo genérico de texto, sin PII."""
+    if evento.tipo_entrada not in ("", "message"):
+        return None
+    texto = evento.text.strip()
+    if not texto or texto == VALOR_LEGADO_CONFIRMACION or texto.startswith(PREFIJO_CONFIRMACION):
+        return None
+    if any(c.isdigit() for c in texto):
+        return None
+    sin_acentos = "".join(
+        c for c in unicodedata.normalize("NFD", texto.casefold()) if unicodedata.category(c) != "Mn"
+    )
+    palabras = re.findall(r"[a-z]+", sin_acentos)
+    if not palabras or len(palabras) > 8:
+        return None
+    if not (es_trivial(texto) and tipo_trivial(texto) == "saludo"):
+        if not any(p in _ANCLAS_SALUDO for p in palabras):
+            return None
+        if not all(p in _ANCLAS_SALUDO or p in _CORTESIA_SALUDO for p in palabras):
+            return None
+    return hashlib.sha256(" ".join(palabras).encode("utf-8")).hexdigest()[:16]
 
 
 def codificar(mensaje: Mensaje) -> dict:
@@ -76,6 +117,7 @@ class ConsumidorMeta:
         self.publicaciones = publicaciones  # vínculos de publicaciones con programas y eventos (opcional)
         self.resolver_programa = ResolverPrograma(BuscarProgramas(programas)) if programas is not None else None
         self.obtener_programa = ObtenerPrograma(programas, lambda: self.ahora().date()) if programas is not None else None
+        self._saludos_recientes: OrderedDict[str, tuple[str, datetime, int]] = OrderedDict()
 
     def iniciar(self):
         if self._tarea is None:
@@ -88,6 +130,37 @@ class ConsumidorMeta:
     def _vigente(self, evento) -> bool:
         diferencia = self.ahora() - evento.occurred_at
         return -timedelta(minutes=5) <= diferencia < timedelta(hours=24)
+
+    def _es_saludo_repetido(self, evento: EventoMeta) -> bool:
+        clave = hashlib.sha256(evento.conversation_id.encode("utf-8")).hexdigest()
+        huella = _huella_saludo_generico(evento)
+        if huella is None:
+            self._saludos_recientes.pop(clave, None)
+            return False
+
+        ahora = self.ahora()
+        registro = self._saludos_recientes.get(clave)
+        if registro is None or registro[0] != huella or ahora - registro[1] > _VENTANA_SALUDO_REPETIDO:
+            self._depurar_saludos(ahora)
+            self._saludos_recientes[clave] = (huella, ahora, 1)
+            self._saludos_recientes.move_to_end(clave)
+            return False
+
+        _, inicio, cantidad = registro
+        cantidad += 1
+        self._saludos_recientes[clave] = (huella, inicio, cantidad)
+        self._saludos_recientes.move_to_end(clave)
+        return cantidad > _MAX_SALUDOS_SEGUIDOS
+
+    def _depurar_saludos(self, ahora: datetime) -> None:
+        expiradas = [
+            k for k, (_, inicio, _) in self._saludos_recientes.items()
+            if ahora - inicio > _VENTANA_SALUDO_REPETIDO
+        ]
+        for k in expiradas:
+            del self._saludos_recientes[k]
+        while len(self._saludos_recientes) >= _MAX_CONVERSACIONES_SALUDO:
+            self._saludos_recientes.popitem(last=False)
 
     async def paso(self) -> bool:
         if self._recuperacion_pendiente:
@@ -111,6 +184,9 @@ class ConsumidorMeta:
             return False
         if not self._vigente(evento):
             await self.store.marcar(evento.key, 'expired', 'outside_window')
+            return True
+        if self._es_saludo_repetido(evento):
+            await self.store.marcar(evento.key, 'done', 'repeated_greeting')
             return True
         async def preparar(respuesta: Respuesta, sesion: Sesion | None) -> None:
             respuesta = atribuir_respuesta(respuesta, evento.channel)
