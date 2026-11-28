@@ -1,6 +1,8 @@
 """Cliente HTTP asíncrono para las APIs Graph de Meta."""
 
 import asyncio
+import hashlib
+import hmac
 import re
 from time import monotonic
 from typing import Any
@@ -15,6 +17,17 @@ from asistente.interfaces.presentacion import (
     MensajeRespuestasRapidas,
     MensajeTexto,
 )
+
+
+def calcular_appsecret_proof(access_token: str, app_secret: str) -> str:
+    """Calcula appsecret_proof (HMAC-SHA256 hex); devuelve vacío si falta token o secreto."""
+    if not access_token or not app_secret:
+        return ""
+    return hmac.new(
+        app_secret.encode("utf-8"),
+        access_token.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
 
 
 class MetaClient:
@@ -59,7 +72,8 @@ class MetaClient:
         headers = {"Authorization": f"Bearer {self.cuenta.access_token}"}
         try:
             respuesta = await self._http.post(
-                url, params={"hide": "true" if ocultar else "false"}, headers=headers, follow_redirects=False
+                url, params=self._params({"hide": "true" if ocultar else "false"}),
+                headers=headers, follow_redirects=False,
             )
         except httpx.TimeoutException:
             return ResultadoEnvio(estado="incierta", codigo="timeout")
@@ -87,8 +101,10 @@ class MetaClient:
         """Elimina un comentario de forma definitiva. Solo se usa tras una decisión humana confirmada."""
         headers = {"Authorization": f"Bearer {self.cuenta.access_token}"}
         try:
-            respuesta = await self._http.delete(f"{self._base()}/{comentario_id}", headers=headers,
-                                                follow_redirects=False)
+            respuesta = await self._http.delete(
+                f"{self._base()}/{comentario_id}", params=self._params(), headers=headers,
+                follow_redirects=False,
+            )
         except httpx.TimeoutException:
             return ResultadoEnvio(estado="incierta", codigo="timeout")
         except Exception:
@@ -117,8 +133,10 @@ class MetaClient:
 
         async def pedir(ruta: str, campo: str) -> str:
             try:
-                r = await self._http.get(f"{self._base()}/{ruta}", params={"fields": campo}, headers=headers,
-                                         follow_redirects=False)
+                r = await self._http.get(
+                    f"{self._base()}/{ruta}", params=self._params({"fields": campo}), headers=headers,
+                    follow_redirects=False,
+                )
                 valor = r.json().get(campo) if r.is_success else ""
                 return valor if isinstance(valor, str) else ""
             except Exception:
@@ -146,7 +164,7 @@ class MetaClient:
                                        codigo_de_publicacion(p.permalink, solo_enlace=True) == identificador), None)
                 else:
                     respuesta = await self._http.get(
-                        f"{self._base()}/{identificador}", params={"fields": "caption,permalink"},
+                        f"{self._base()}/{identificador}", params=self._params({"fields": "caption,permalink"}),
                         headers={"Authorization": f"Bearer {self.cuenta.access_token}"}, follow_redirects=False,
                     )
                     if respuesta.is_success:
@@ -193,7 +211,9 @@ class MetaClient:
             if despues:
                 params["after"] = despues
             try:
-                respuesta = await self._http.get(url, params=params, headers=headers, follow_redirects=False)
+                respuesta = await self._http.get(
+                    url, params=self._params(params), headers=headers, follow_redirects=False,
+                )
             except httpx.TimeoutException:
                 return None, "timeout"
             except Exception:
@@ -224,6 +244,13 @@ class MetaClient:
                 return None, "respuesta_invalida"
         return encontradas, ""
 
+    def _params(self, extra: dict[str, Any] | None = None) -> dict[str, Any]:
+        params = dict(extra) if extra else {}
+        proof = calcular_appsecret_proof(self.cuenta.access_token, self.cuenta.app_secret)
+        if proof:
+            params["appsecret_proof"] = proof
+        return params
+
     def _base(self) -> str:
         host = "graph.instagram.com" if self.cuenta.channel == "instagram" else "graph.facebook.com"
         return f"https://{host}/{self.cuenta.api_version}"
@@ -234,7 +261,9 @@ class MetaClient:
             "Content-Type": "application/json",
         }
         try:
-            response = await self._http.post(url, json=body, headers=headers, follow_redirects=False)
+            response = await self._http.post(
+                url, params=self._params(), json=body, headers=headers, follow_redirects=False,
+            )
         except httpx.TimeoutException:
             return ResultadoEnvio(estado="incierta", codigo="timeout")
         except httpx.RequestError:

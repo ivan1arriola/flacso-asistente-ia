@@ -287,14 +287,15 @@ def crear_router(settings: Settings) -> APIRouter:
         actual = vigente(request)
         cuenta_id = actual.meta_instagram_account_id
         acceso = actual.meta_instagram_access_token.get_secret_value()
+        secreto = actual.meta_instagram_app_secret.get_secret_value()
         if not (cuenta_id and acceso and actual.meta_graph_api_version):
             return [], ("Para elegir una publicación, cargá en Configuración el ID de la cuenta, el token de "
                         "acceso y la versión de Graph de Instagram.")
-        huella = (cuenta_id, acceso, actual.meta_graph_api_version)
+        huella = (cuenta_id, acceso, secreto, actual.meta_graph_api_version)
         guardada = getattr(request.app.state, "admin_publicaciones", None)
         if guardada and guardada[0] == huella and time.monotonic() - guardada[1] < 300:
             return guardada[2], ""
-        cliente = MetaClient(MetaCuenta("instagram", cuenta_id, acceso, "", "", actual.meta_graph_api_version))
+        cliente = MetaClient(MetaCuenta("instagram", cuenta_id, acceso, secreto, "", actual.meta_graph_api_version))
         try:
             lista, codigo = await asyncio.wait_for(cliente.listar_publicaciones(), timeout=espera)
         except Exception:
@@ -494,9 +495,10 @@ def crear_router(settings: Settings) -> APIRouter:
         actual = vigente(request)
         cuenta_id = actual.meta_instagram_account_id
         acceso = actual.meta_instagram_access_token.get_secret_value()
+        secreto = actual.meta_instagram_app_secret.get_secret_value()
         if not (cuenta_id and acceso and actual.meta_graph_api_version):
             return None, "Faltan el ID de la cuenta, el token de acceso o la versión de Graph de Instagram."
-        return MetaClient(MetaCuenta("instagram", cuenta_id, acceso, "", "", actual.meta_graph_api_version)), ""
+        return MetaClient(MetaCuenta("instagram", cuenta_id, acceso, secreto, "", actual.meta_graph_api_version)), ""
 
     def almacenes_moderacion(request: Request):
         """(almacén de avisos, almacén de comentarios): los de la integración si existe; si no, propios."""

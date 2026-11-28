@@ -13,7 +13,7 @@ import pytest
 import httpx
 
 from asistente.application.respuesta import Opcion
-from asistente.infrastructure.meta.client import MetaClient
+from asistente.infrastructure.meta.client import MetaClient, calcular_appsecret_proof
 from asistente.infrastructure.meta.eventos import normalizar_eventos
 from asistente.infrastructure.meta.models import EventoMeta, MetaCuenta, ResultadoEnvio
 from asistente.infrastructure.meta.seguridad import verificar_challenge, verificar_firma
@@ -378,7 +378,10 @@ async def test_enviar_mensaje_texto_instagram_exitoso(cuenta_instagram: MetaCuen
     assert res.message_id == "mid.resp.001"
     assert len(llamadas) == 1
     req = llamadas[0]
-    assert req.url == "https://graph.instagram.com/v21.0/ig_flacso_id/messages"
+    assert req.url.host == "graph.instagram.com"
+    assert req.url.path == "/v21.0/ig_flacso_id/messages"
+    assert req.url.params["appsecret_proof"] == calcular_appsecret_proof("tok_ig", "sec_ig")
+    assert "access_token" not in req.url.params
     assert req.headers["Authorization"] == "Bearer tok_ig"
     assert req.headers["Content-Type"] == "application/json"
 
@@ -403,7 +406,11 @@ async def test_enviar_messenger_agrega_messaging_type(cuenta_messenger: MetaCuen
     assert res.estado == "enviada"
     assert res.message_id == "mid.fb.resp.001"
     assert len(llamadas) == 1
-    assert llamadas[0].url == "https://graph.facebook.com/v21.0/fb_page_flacso_id/messages"
+    req = llamadas[0]
+    assert req.url.host == "graph.facebook.com"
+    assert req.url.path == "/v21.0/fb_page_flacso_id/messages"
+    assert req.url.params["appsecret_proof"] == calcular_appsecret_proof("tok_fb", "sec_fb")
+    assert "access_token" not in req.url.params
 
 
 @pytest.mark.asyncio
