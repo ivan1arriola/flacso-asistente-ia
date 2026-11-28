@@ -440,3 +440,19 @@ async def test_panel_ensayo_cuando_se_oculta_se_ejecuta(panel):
         r = await http.post("/admin/moderacion/accion", data={"csrf": csrf, "comentario_id": "c1", "accion": "ocultar"})
     assert _mensaje(r, "aviso") == "Comentario oculto." and llamadas["instagram"] == [("ocultar", "c1")]
     assert await estado_de(url, "c1") == "oculto"
+
+
+async def test_moderacion_del_panel_pasa_el_secreto_de_instagram_al_cliente(panel, monkeypatch):
+    crear, _, _, _ = panel
+    cuentas = []
+
+    async def espia(self, comentario_id, ocultar=True):
+        cuentas.append(self.cuenta)
+        return ResultadoEnvio("enviada")
+
+    monkeypatch.setattr(MetaClient, "ocultar_comentario", espia)
+    async with crear(meta_instagram_app_secret="sec-mod-ig") as http:
+        csrf, _ = await entrar(http)
+        r = await http.post("/admin/moderacion/accion", data={"csrf": csrf, "comentario_id": "c1", "accion": "ocultar"})
+    assert _mensaje(r, "aviso") == "Comentario oculto."
+    assert len(cuentas) == 1 and cuentas[0].app_secret == "sec-mod-ig"

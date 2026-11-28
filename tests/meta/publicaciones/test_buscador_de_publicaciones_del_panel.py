@@ -9,7 +9,7 @@ import pytest
 
 from asistente.config import Settings
 from asistente.infrastructure.meta.admin_usuarios import AdminUsuarioStore
-from asistente.infrastructure.meta.client import MetaClient
+from asistente.infrastructure.meta.client import MetaClient, calcular_appsecret_proof
 from asistente.infrastructure.meta.comentarios import DisparadorStore
 from asistente.infrastructure.meta.models import MetaCuenta, PublicacionMeta
 from asistente.interfaces.meta.http import create_app
@@ -262,3 +262,21 @@ async def test_la_pantalla_trae_el_buscador_y_su_script(panel):
         assert 'id="buscar-publicacion"' in pagina.text and 'id="lista-publicaciones"' in pagina.text
         js = (await http.get("/admin/static/admin.js")).text
         assert "/admin/api/publicaciones" in js
+
+
+async def test_el_buscador_del_panel_pasa_el_secreto_de_instagram_al_cliente(panel, monkeypatch):
+    crear, _, _ = panel
+    cuentas = []
+
+    async def espia(self, paginas=3, por_pagina=50):
+        cuentas.append(self.cuenta)
+        return list(PUBLICACIONES), ""
+
+    monkeypatch.setattr(MetaClient, "listar_publicaciones", espia)
+    async with crear(meta_instagram_app_secret="sec-panel-ig") as http:
+        await entrar(http)
+        resp = await http.get("/admin/api/publicaciones")
+        assert resp.status_code == 200
+    assert len(cuentas) == 1
+    assert cuentas[0].app_secret == "sec-panel-ig"
+    assert calcular_appsecret_proof(cuentas[0].access_token, cuentas[0].app_secret) != ""

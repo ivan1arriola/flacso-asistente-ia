@@ -1,11 +1,15 @@
 """`MetaClient`: un test por camino de resultado de Graph. `httpx.MockTransport`, sin red."""
 
+import hashlib
+import hmac
+import logging
+
 import httpx
 import pytest
 
 from asistente.application.respuesta import Opcion
 from asistente.infrastructure.meta import client as modulo_cliente
-from asistente.infrastructure.meta.client import MetaClient
+from asistente.infrastructure.meta.client import MetaClient, calcular_appsecret_proof
 from asistente.infrastructure.meta.models import MetaCuenta, PublicacionMeta
 from asistente.interfaces.presentacion import (
     MensajeBotones,
@@ -349,3 +353,116 @@ async def test_listar_publicaciones_con_una_sola_pagina_pedida_se_detiene_aunque
     datos = {"data": [_item(1)], "paging": {"cursors": {"after": "A"}, "next": "u"}}
     lista, _ = await _cliente(_responde(json=datos)).listar_publicaciones(paginas=1)
     assert [p.id for p in lista] == ["1"]
+
+
+# --- appsecret_proof y seguridad de transporte -------------------------------------------------
+
+
+def test_calcular_appsecret_proof_produce_hmac_sha256_y_omite_si_falta_dato():
+    esperado = hmac.new(b"sec_ig", b"tok_ig", hashlib.sha256).hexdigest()
+    assert calcular_appsecret_proof("tok_ig", "sec_ig") == esperado
+    assert calcular_appsecret_proof("tok_ig", "otro_sec") != esperado
+    assert calcular_appsecret_proof("otro_tok", "sec_ig") != esperado
+    assert calcular_appsecret_proof("", "sec_ig") == ""
+    assert calcular_appsecret_proof("tok_ig", "") == ""
+
+
+async def test_todas_las_operaciones_envian_appsecret_proof_y_nunca_access_token_en_url():
+    pedidos: list[httpx.Request] = []
+
+    def manejador(request: httpx.Request) -> httpx.Response:
+        pedidos.append(request)
+        if request.url.path.endswith("/media"):
+            return httpx.Response(200, json={"data": [_item(1)]})
+        if request.url.path.endswith("/p1"):
+            return httpx.Response(200, json={"permalink": "https://www.instagram.com/p/X/"})
+        if request.url.path.endswith("/c1") and request.method == "GET":
+            return httpx.Response(200, json={"username": "ana"})
+        if request.url.path.endswith("/m1"):
+            return httpx.Response(200, json={"caption": "Hola", "permalink": "https://www.instagram.com/p/Y/"})
+        if request.url.path.endswith("/replies"):
+            return httpx.Response(200, json={"id": "r1"})
+        if request.url.path.endswith("/messages"):
+            return httpx.Response(200, json={"message_id": "mid.1"})
+        return httpx.Response(200, json={"success": True})
+
+    cliente = _cliente(manejador, MS)
+    await cliente.enviar("u1", MensajeTexto("hola"))
+    await cliente.responder_privado("c1", "hola")
+    await cliente.responder_publico("c1", "gracias")
+    await cliente.ocultar_comentario("c1")
+    await cliente.eliminar_comentario("c1")
+    await cliente.detalle_comentario("c1", "p1")
+    await cliente.obtener_publicacion("999")
+    await cliente.listar_publicaciones(paginas=1)
+
+    esperado = calcular_appsecret_proof("tok", "sec")
+    assert len(pedidos) == 9
+    for req in pedidos:
+        assert req.url.host == "graph.facebook.com"
+        assert req.url.params["appsecret_proof"] == esperado
+        assert "access_token" not in req.url.params
+        assert req.headers["authorization"] == "Bearer tok"
+
+
+async def test_instagram_y_messenger_separan_host_y_politica_de_appsecret_proof():
+    ig = MetaCuenta("instagram", "ig1", "tok_ig_login", "sec_ig_login", "ver", "v25.0")
+    ms = MetaCuenta("messenger", "pg1", "tok_fb_page", "sec_fb_page", "ver", "v25.0")
+    pedidos: list[httpx.Request] = []
+
+    def manejador(request: httpx.Request) -> httpx.Response:
+        pedidos.append(request)
+        return httpx.Response(200, json={"message_id": "m1"})
+
+    await _cliente(manejador, ig).enviar("u1", MensajeTexto("hola ig"))
+    await _cliente(manejador, ms).enviar("u2", MensajeTexto("hola fb"))
+
+    assert len(pedidos) == 2
+    assert pedidos[0].url.host == "graph.instagram.com"
+    assert pedidos[0].headers["authorization"] == "Bearer tok_ig_login"
+    assert "appsecret_proof" not in pedidos[0].url.params
+    assert "access_token" not in pedidos[0].url.params
+    assert pedidos[1].url.host == "graph.facebook.com"
+    assert pedidos[1].headers["authorization"] == "Bearer tok_fb_page"
+    assert pedidos[1].url.params["appsecret_proof"] == calcular_appsecret_proof("tok_fb_page", "sec_fb_page")
+    assert "access_token" not in pedidos[1].url.params
+
+
+@pytest.mark.parametrize(
+    ("token", "secreto"),
+    [("tok", ""), ("", "sec"), ("", "")],
+)
+async def test_sin_app_secret_o_sin_token_no_agrega_appsecret_proof(token, secreto):
+    pedidos: list[httpx.Request] = []
+
+    def manejador(request: httpx.Request) -> httpx.Response:
+        pedidos.append(request)
+        return httpx.Response(200, json={"message_id": "m1"})
+
+    cuenta = MetaCuenta("messenger", "pg1", token, secreto, "ver", "v25.0")
+    await _cliente(manejador, cuenta).enviar("u1", MensajeTexto("hola"))
+    assert "appsecret_proof" not in pedidos[0].url.params
+    assert "access_token" not in pedidos[0].url.params
+
+
+async def test_rechazo_de_firma_invalida_y_repr_no_filtran_credenciales_en_resultado_ni_logs(caplog):
+    cuenta = MetaCuenta("messenger", "pg1", "TOKEN_SUPER_SECRETO", "SECRETO_SUPER_PRIVADO", "ver", "v25.0")
+    assert "TOKEN_SUPER_SECRETO" not in repr(cuenta)
+    assert "SECRETO_SUPER_PRIVADO" not in repr(cuenta)
+
+    def manejador(request: httpx.Request) -> httpx.Response:
+        if request.url.params.get("appsecret_proof") != "firma_esperada":
+            return httpx.Response(400, json={
+                "error": {"code": 100, "message": "Invalid appsecret_proof provided in the API argument"}
+            })
+        return httpx.Response(200, json={"message_id": "m1"})
+
+    with caplog.at_level(logging.DEBUG):
+        resultado = await _cliente(manejador, cuenta).enviar("u1", MensajeTexto("hola"))
+
+    assert resultado.estado == "rechazada"
+    assert resultado.codigo == "http_400:100"
+    assert "TOKEN_SUPER_SECRETO" not in repr(resultado)
+    assert "SECRETO_SUPER_PRIVADO" not in repr(resultado)
+    assert "TOKEN_SUPER_SECRETO" not in caplog.text
+    assert "SECRETO_SUPER_PRIVADO" not in caplog.text
