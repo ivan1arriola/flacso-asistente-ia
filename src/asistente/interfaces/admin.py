@@ -101,7 +101,10 @@ def _pagina(titulo: str, contenido: str) -> HTMLResponse:
 
 def crear_router(settings: Settings) -> APIRouter:
     token = settings.admin_token.get_secret_value()
-    firma = token or secrets.token_urlsafe(32)
+    firma = settings.admin_session_secret.get_secret_value()
+    if firma and (len(firma.strip()) < 32 or hmac.compare_digest(firma.encode(), token.encode())):
+        raise ValueError("ADMIN_SESSION_SECRET debe tener al menos 32 caracteres y ser distinta de ADMIN_TOKEN.")
+    firma = firma or secrets.token_urlsafe(32)
     bloqueo_arranque = asyncio.Lock()
 
     def persistente(request: Request):
@@ -412,7 +415,7 @@ def crear_router(settings: Settings) -> APIRouter:
                         config.origen(k) if config else ".env", e.opciones)
             for k, e in EDITABLES.items()
         ]
-        enmascaradas = {"admin_token", "database_url"}
+        enmascaradas = {"admin_token", "admin_session_secret", "database_url"}
         fijas = [
             (k, "configurada" if k in enmascaradas and v else str(v) if k not in enmascaradas else "vacía",
              "secreto" if k in enmascaradas else "")

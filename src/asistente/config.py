@@ -58,6 +58,8 @@ class Settings(BaseSettings):
     meta_comentarios_enabled: bool = False
     # Clave inicial del panel (mínimo 32 caracteres). Vacía = 404 si no hay usuarios activos.
     admin_token: SecretStr = SecretStr('')
+    # Firma de sesiones del panel. Vacía = clave aleatoria por arranque.
+    admin_session_secret: SecretStr = SecretStr("")
     meta_comentarios_ventana_horas: float = Field(default=144, gt=0)  # Meta admite 7 días; margen de 1
     # Detecta comentarios sospechosos y los manda por Telegram con botones (ocultar / eliminar / falsa alarma).
     # Nunca actúa por su cuenta. Requiere Telegram y la dirección pública del servicio.
@@ -139,7 +141,7 @@ class Editable:
     opciones: tuple[str, ...] = ()
 
 
-# Lo único que el panel puede cambiar. Quedan fuera DATABASE_URL, ADMIN_TOKEN, ENTORNO
+# Lo único que el panel puede cambiar. Quedan fuera DATABASE_URL, ADMIN_TOKEN, ADMIN_SESSION_SECRET, ENTORNO
 # y los datos institucionales (sitio, zona horaria, correo de inscripciones).
 _GEMINI, _META, _INSTAGRAM, _FACEBOOK, _TELEGRAM, _SERVIDOR, _INTERRUPTORES, _POLITICAS, _RIESGO = (
     "Gemini", "Meta: datos comunes", "Instagram", "Facebook (Messenger)", "Telegram", "Servidor", "Envíos y límites",

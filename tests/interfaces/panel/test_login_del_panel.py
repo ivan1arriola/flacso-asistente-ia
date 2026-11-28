@@ -14,6 +14,8 @@ from dobles_panel import (  # noqa: F401
     CLAVE_ADMIN, CLAVE_EDITORA, TOKEN, Panel, csrf_de, entrar, fallos_limpios, panel,
 )
 
+FIRMA_SESION = "clave-de-firma-inventada-para-las-pruebas"
+
 
 @pytest.fixture
 def reloj_admin(monkeypatch):
@@ -61,6 +63,42 @@ async def test_sesion_cuando_vence_redirige_a_entrar(panel, monkeypatch):
         monkeypatch.setattr(admin.time, "time", lambda: ahora + 8 * 3600 + 1)
         r = await http.get("/admin/palabras")
     assert r.status_code == 303 and r.headers["location"].endswith("/entrar")
+
+
+async def test_sesion_con_firma_configurada_sobrevive_al_cambio_de_token_de_arranque(panel):
+    async with panel.http(panel.app(admin_session_secret=FIRMA_SESION)) as http:
+        await entrar(http)
+        cookie = http.cookies.get(admin.COOKIE)
+        config = await http.get("/admin/configuracion")
+        assert FIRMA_SESION not in config.text
+
+    nueva_app = panel.app(admin_token="", admin_session_secret=FIRMA_SESION)
+    async with panel.http(nueva_app) as http:
+        http.cookies.set(admin.COOKIE, cookie, path="/admin")
+        assert (await http.get("/admin/palabras")).status_code == 200
+
+    nueva_app = panel.app(admin_session_secret=FIRMA_SESION + "-rotada")
+    async with panel.http(nueva_app) as http:
+        http.cookies.set(admin.COOKIE, cookie, path="/admin")
+        assert (await http.get("/admin/palabras")).headers["location"] == "/admin/entrar"
+
+
+async def test_sesion_sin_firma_configurada_caduca_al_recrear_la_app(panel):
+    async with panel.http(panel.app()) as http:
+        await entrar(http)
+        cookie = http.cookies.get(admin.COOKIE)
+
+    async with panel.http(panel.app()) as http:
+        http.cookies.set(admin.COOKIE, cookie, path="/admin")
+        assert (await http.get("/admin/palabras")).headers["location"] == "/admin/entrar"
+        await entrar(http)
+
+
+@pytest.mark.parametrize("firma", [TOKEN, "firma-corta"])
+def test_la_firma_configurada_debe_ser_extensa_y_distinta_del_token(panel, firma):
+    with pytest.raises(ValueError, match="ADMIN_SESSION_SECRET") as error:
+        panel.app(admin_session_secret=firma)
+    assert firma not in str(error.value)
 
 
 async def test_sesion_cuando_la_cookie_esta_alterada_redirige_a_entrar(panel):
