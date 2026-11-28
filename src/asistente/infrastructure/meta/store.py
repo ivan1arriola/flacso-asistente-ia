@@ -32,6 +32,7 @@ inbox = Table(
     Column('account_id', String(128), nullable=False),
     Column('user_id', String(128), nullable=False),
     Column('text', Text, nullable=False),
+    Column('tipo_entrada', Text, nullable=False, server_default=''),
     Column('occurred_at', DateTime(timezone=True), nullable=False),
     Column('status', String(20), nullable=False, index=True),
     Column('codigo', String(64), nullable=False, default=''),
@@ -54,7 +55,7 @@ class ColaLlena(Exception):
 def _inicializar(conn) -> None:
     _metadata.create_all(conn)
     columnas = {c['name'] for c in inspect(conn).get_columns(inbox.name)}
-    for campo in _CAMPOS_REFERENCIA:
+    for campo in (*_CAMPOS_REFERENCIA, 'tipo_entrada'):
         if campo not in columnas:
             conn.exec_driver_sql(f"ALTER TABLE meta_inbox ADD COLUMN {campo} TEXT NOT NULL DEFAULT ''")
     conn.execute(inbox.update().where(
@@ -76,7 +77,8 @@ def _evento(row) -> EventoMeta:
     return EventoMeta(
         key=row['event_key'], event_id=row['event_id'], channel=row['channel'],
         account_id=row['account_id'], user_id=row['user_id'], text=row['text'],
-        occurred_at=fecha, **{campo: row[campo] for campo in _CAMPOS_REFERENCIA},
+        occurred_at=fecha, tipo_entrada=row.get('tipo_entrada', ''),
+        **{campo: row[campo] for campo in _CAMPOS_REFERENCIA},
     )
 
 
@@ -188,7 +190,7 @@ class MetaEventStore:
                     referencia[campo] = enmascarar_datos_personales(referencia[campo])[:500]
                 await conn.execute(inbox.insert().values(
                     event_key=e.key, event_id=e.event_id, channel=e.channel,
-                    account_id=e.account_id, user_id=e.user_id, text=e.text,
+                    account_id=e.account_id, user_id=e.user_id, text=e.text, tipo_entrada=e.tipo_entrada,
                     occurred_at=e.occurred_at, status='attribution' if e.solo_atribucion else 'pending',
                     codigo=_ATRIBUCION if e.solo_atribucion else '', **referencia,
                 ))

@@ -159,7 +159,8 @@ una confirmación inequívoca como «Sí», «Confirmo» o «Sí, confirmo el en
 las cancelaciones explícitas se resuelven sin consultar al modelo. Cada botón de envío lleva un
 identificador opaco del resumen. Una pulsación de un resumen anterior vuelve a mostrar el vigente
 y pide confirmarlo. Al actualizar desde una versión anterior, la primera confirmación de un
-resumen existente también pide revisarlo de nuevo.
+resumen existente también pide revisarlo de nuevo. El consumidor de Meta pide esa revisión si
+recibe el valor exacto del botón anterior sin un origen que acredite que fue escrito como texto.
 
 Si la persona incluye una corrección («sí, pero mi correo es otro@…»), se valida el dato y se
 solicita confirmación sobre el resumen actualizado. Si dice «no, está mal» o vence la

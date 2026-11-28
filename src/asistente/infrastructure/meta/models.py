@@ -43,6 +43,7 @@ class EventoMeta:
     referencia_ref: str = ""
     referencia_codigo: str = ""
     solo_atribucion: bool = False
+    tipo_entrada: str = ""  # Vacío para eventos guardados antes de distinguir texto de pulsación.
 
     @property
     def conversation_id(self) -> str:
