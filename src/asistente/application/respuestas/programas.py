@@ -209,8 +209,23 @@ class PlantillaFichaPrograma(Plantilla):
 
     async def ejecutar(self, params: Params, ctx: Contexto) -> Salida:
         foco = ctx.estado.foco
+        texto_usuario = ctx.texto_usuario.strip()
+        tipo_filtro = a_tipo(params.tipo)
+
+        # Desempate efímero cuando el selector repite el nombre en foco pero el usuario envió una sigla sola
+        if (
+            foco is not None
+            and texto_usuario
+            and texto_usuario.isalnum()
+            and params.programa.strip() == foco.nombre
+        ):
+            res_sigla = await self._resolver.ejecutar(texto_usuario, tipo_filtro, aproximar=False)
+            if res_sigla.estado == "unico":
+                elegido = res_sigla.programas[0]
+                return await self.por_id(elegido.categoria, elegido.id, params.aspecto)
+
         if params.programa.strip():
-            resolucion = await self._resolver.ejecutar(params.programa, a_tipo(params.tipo))
+            resolucion = await self._resolver.ejecutar(params.programa, tipo_filtro)
             if resolucion.estado != "unico":
                 return vistas.salida_de_resolucion(resolucion, params.programa, self._correo, aspecto=params.aspecto)
             elegido = resolucion.programas[0]
