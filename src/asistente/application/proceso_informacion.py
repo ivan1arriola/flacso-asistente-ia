@@ -6,6 +6,7 @@ el único que dispara el registro, solo después de una confirmación. El regist
 herramienta del modelo.
 """
 
+import unicodedata
 from dataclasses import replace
 from typing import Literal
 
@@ -43,6 +44,11 @@ _OPCIONES_CONFIRMAR = (
     Opcion("Corregir un dato", "Quiero corregir un dato"),
     Opcion("Cancelar", "Cancelar, no quiero recibir más información"),
 )
+_FRASES_CONFIRMAR = frozenset({
+    "si", "confirmo", "confirmo el envio",
+    "si, enviar", "si enviar", "si, confirmo", "si confirmo",
+    "si, confirmo el envio", "si confirmo el envio",
+})
 _CORTO_NIVEL = {
     NivelAcademico.UNIVERSITARIO: "Universitario",
     NivelAcademico.TERCIARIO: "Terciario",
@@ -79,7 +85,7 @@ TEXTO_CANCELADO = (
 
 
 class _Interpretacion(BaseModel):
-    accion: Literal["continuar", "confirmar", "cancelar", "cambiar_programa", "otra_consulta"]
+    accion: Literal["continuar", "cancelar", "cambiar_programa", "otra_consulta"]
     programa: str = Field(default="", description=AYUDA_PROGRAMA)
     tipo: Tipo = Field(default="cualquiera", description=AYUDA_TIPO)
     nombre: str = ""
@@ -140,6 +146,27 @@ class ProcesoInformacionFlow:
             registro_incierto=previo.registro_incierto if previo else False,
         )
 
+    async def confirmar(self, ctx: Contexto, texto: str, opcion: Opcion | None) -> Salida | None:
+        """Valida el consentimiento en el mensaje original y en el estado del pedido."""
+        proceso = ctx.estado.informacion
+        assert proceso is not None
+        if proceso.programa is None:
+            return None
+        sin_tildes = "".join(
+            c for c in unicodedata.normalize("NFD", texto.casefold()) if unicodedata.category(c) != "Mn"
+        )
+        frase = " ".join(sin_tildes.split()).removesuffix(".")
+        referencia_clara = opcion == _OPCIONES_CONFIRMAR[0] and frase.replace(" ", "").isalnum()
+        if frase not in _FRASES_CONFIRMAR and not referencia_clara:
+            return None
+        if (
+            proceso.etapa is EtapaInformacion.CONFIRMANDO
+            and not proceso.confirmacion_expirada
+            and not proceso.datos.faltantes()
+        ):
+            return await self._enviar(proceso, ctx.conversacion_id, ctx.usuario)
+        return self._pedir_datos(proceso)
+
     async def continuar(self, ctx: Contexto, texto: str) -> Salida | None:
         """Atiende un mensaje con el pedido abierto. None = era otra consulta."""
         proceso = ctx.estado.informacion
@@ -189,16 +216,13 @@ class ProcesoInformacionFlow:
                 redactar=any(nuevos.values()),
             )
 
-        if proceso.etapa is EtapaInformacion.CONFIRMANDO:
-            if it.accion == "confirmar" and sin_cambios and not datos.faltantes():
-                return await self._enviar(proceso, ctx.conversacion_id, ctx.usuario)
-            if it.accion == "continuar" and sin_cambios:
-                # Sale de la confirmación: un «sí» suelto después no envía nada sin ver el resumen.
-                return self._salida(
-                    replace(proceso, etapa=EtapaInformacion.RECOPILANDO, confirmacion_expirada=False),
-                    "¿Qué dato desea corregir?",
-                    redactar=True,
-                )
+        if proceso.etapa is EtapaInformacion.CONFIRMANDO and sin_cambios and not proceso.confirmacion_expirada:
+            # Para volver a confirmar, primero tiene que ver el resumen actualizado.
+            return self._salida(
+                replace(proceso, etapa=EtapaInformacion.RECOPILANDO),
+                "¿Qué dato desea corregir?",
+                redactar=True,
+            )
         return self._pedir_datos(proceso, rechazados)
 
     # --- Pasos -----------------------------------------------------------------
@@ -391,7 +415,6 @@ class ProcesoInformacionFlow:
             f"más información (fechas, precios, etc.) de un programa de FLACSO Uruguay. {contexto}\n"
             "Elegí `accion`:\n"
             "- continuar: aporta datos, elige un programa o responde algo relacionado.\n"
-            "- confirmar: acepta enviar (solo si se le mostró el resumen).\n"
             "- cancelar: ya no quiere recibir más información.\n"
             "- cambiar_programa: quiere información de otro programa.\n"
             "- otra_consulta: pregunta algo distinto, sin relación con este pedido.\n"

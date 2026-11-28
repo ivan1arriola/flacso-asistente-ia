@@ -276,9 +276,13 @@ class Agent:
             )
         )
         if directa is None and estado.informacion is not None and not foco_distinto:
-            if not self._limitador.admitir_llamada_ia():
-                return Respuesta(vistas.texto_limite_frecuencia(True), sesion.opciones)
-            salida = await self._informacion.continuar(ctx, text)
+            original = message.text.strip()
+            opcion_vigente = opcion if len(original) <= self._limits.max_user_text_chars else None
+            salida = await self._informacion.confirmar(ctx, original, opcion_vigente)
+            if salida is None:
+                if not self._limitador.admitir_llamada_ia():
+                    return Respuesta(vistas.texto_limite_frecuencia(True), sesion.opciones)
+                salida = await self._informacion.continuar(ctx, text)
             if salida is not None:
                 return self._cerrar(sesion, text, salida)
             # Era otra consulta: se atiende normalmente y el proceso sigue abierto.

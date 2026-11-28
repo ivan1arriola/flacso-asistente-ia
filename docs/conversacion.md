@@ -151,18 +151,18 @@ debe ser. **Si ya los escribió en el primer mensaje** («info de la maestría e
 ana@mail.com, Uruguay»), la IA los completa en los parámetros de `pedir_informacion` y no se vuelven
 a pedir: solo se piden los que faltan, o se pasa directo al resumen si estaba todo.
 
-**Quién hace qué.** En cada mensaje, la IA interpreta qué quiso decir la persona (`continuar`,
-`confirmar`, `cancelar`, `cambiar_programa`, `otra_consulta`), qué programa o tipo nombró y qué
-datos escribió. Además, expresiones claras de cancelación («cancelar», «no enviar») se resuelven en
-forma determinista sin consumir llamadas al modelo. El código valida cada dato, lleva la etapa y
-**solo registra después de un `confirmar` en la etapa de confirmación** con los datos obligatorios
-completos y válidos, **sin correcciones en ese mismo mensaje** y con la **confirmación vigente**
-(con `RETENTION_EXPIRATION_ENABLED=true`, si pasaron varias horas desde que se mostró el resumen y `confirmacion_expirada=True`, un «sí»
-vuelve a mostrar el resumen actualizado antes de enviar). Si la persona confirma pero trae un dato
-distinto («sí, pero mi correo es otro@…») o inválido, no se registra: se muestra de nuevo el resumen
-con lo que de verdad se enviaría. Y si dice «no, está mal», el pedido sale de la confirmación
-(vuelve a recopilar): un «sí» suelto a continuación muestra el resumen otra vez en lugar de enviar.
-Si la persona hace otra pregunta en medio, se atiende normalmente y el proceso queda abierto.
+**Quién hace qué.** La IA interpreta los datos y otras intenciones del pedido: continuar, cancelar,
+cambiar de programa o hacer otra consulta. El código valida cada dato, lleva la etapa y reconoce
+la confirmación explícita en el mensaje original. Con el resumen vigente y los datos completos,
+se puede elegir **«Sí, enviar»**, indicar su número mientras la opción esté disponible o escribir
+una confirmación inequívoca como «Sí», «Confirmo» o «Sí, confirmo el envío». Estas confirmaciones y
+las cancelaciones explícitas se resuelven sin consultar al modelo.
+
+Si la persona incluye una corrección («sí, pero mi correo es otro@…»), se valida el dato y se
+solicita confirmación sobre el resumen actualizado. Si dice «no, está mal» o vence la
+confirmación por inactividad con `RETENTION_EXPIRATION_ENABLED=true`, un «sí» vuelve a mostrar el
+resumen antes del envío. Si la persona hace otra pregunta en medio, se atiende normalmente y el
+proceso queda abierto.
 
 **Datos personales.** El modelo recibe lo que la persona escribe para poder interpretarlo, pero en
 el historial guardado esos mensajes y las respuestas que los contienen quedan redactados

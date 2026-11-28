@@ -26,7 +26,7 @@ from asistente.infrastructure.storage.sql import SqlSessionStore
 from asistente.interfaces.meta.http import create_app
 from asistente.interfaces.meta.worker import codificar
 from asistente.interfaces.presentacion import MensajeBotones, MensajeLista, MensajeRespuestasRapidas
-from helpers import CORREO, DATOS, RepoProgramas, ScriptLLM, armar, elegir, interpretar, oferta, resumen
+from helpers import CORREO, DATOS, RepoProgramas, ScriptLLM, armar, elegir, oferta, resumen
 from dobles_meta import TransporteFicticio
 
 MAESTRIA = 'Maestría en Educación, Sociedad y Política'
@@ -296,7 +296,7 @@ async def test_pedido_desde_historia_muestra_carta_solo_con_inscripcion_abierta(
     payload = cargar('instagram_respuesta_historia')
     entrada = payload['entry'][0]['messaging'][0]
     entrada['message']['text'] = 'precios'
-    llm = ScriptLLM(elegir('pedir_informacion', **DATOS), interpretar('confirmar'))
+    llm = ScriptLLM(elegir('pedir_informacion', **DATOS))
     _, runtime, cliente = construir_runtime(llm, entrada, abierta=abierta)
     historia_id = entrada['message']['reply_to']['story']['id']
     await runtime.disparadores.guardar(Disparador('historia', (), 'ficha_programa', {'programa': SALUD}, historia_id))
