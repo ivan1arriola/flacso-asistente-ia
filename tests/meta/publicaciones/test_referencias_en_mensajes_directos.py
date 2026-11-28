@@ -606,3 +606,48 @@ def test_outbox_con_opciones_se_puede_decodificar_en_main(tipo, campo):
     assert tuple(OpcionMain(**o) for o in datos[campo]) == (
         OpcionMain('Eventos', 'eventos', '', 'Próximos', 'Agenda'),
     )
+
+
+@pytest.mark.parametrize('url', [
+    'https://ejemplo.test/publicacion-externa',
+    'https://www.instagram.com/p/Ajena99/?igsh=ficticio',
+])
+async def test_publicacion_externa_compartida_sin_texto_no_responde_ni_abre_consulta(construir_runtime, url):
+    payload = cargar('instagram_publicacion_compartida')
+    entrada = payload['entry'][0]['messaging'][0]
+    entrada['message']['attachments'] = [{
+        'type': 'share',
+        'payload': {
+            'url': url,
+            'title': f'Nota externa sobre {MAESTRIA}',
+        },
+    }]
+    llm = ScriptLLM()
+    _, runtime, cliente = construir_runtime(llm, entrada)
+    [evento] = normalizar_eventos(payload, runtime.cuentas['instagram'])
+    await runtime.store.guardar_eventos([evento])
+    assert await runtime.consumidor.paso()
+    assert not await runtime.consumidor.paso()
+    assert not cliente.enviados
+    assert llm.cantidad == 0
+    assert await runtime.store.estado(evento.key) == 'done'
+    sesion = await runtime.aplicacion.sesiones.load(evento.conversation_id)
+    assert sesion.estado.foco is None
+    assert sesion.estado.informacion is None
+
+
+async def test_publicacion_externa_con_shortcode_y_consulta_explicita_responde(construir_runtime):
+    payload = cargar('instagram_publicacion_compartida')
+    entrada = payload['entry'][0]['messaging'][0]
+    entrada['message']['text'] = '¿Cómo me comunico con FLACSO?'
+    entrada['message']['attachments'] = [{
+        'type': 'share',
+        'payload': {'url': 'https://www.instagram.com/p/Ajena99/?igsh=ficticio'},
+    }]
+    llm = ScriptLLM(elegir('contacto'))
+    _, runtime, cliente = construir_runtime(llm, entrada)
+    [evento] = normalizar_eventos(payload, runtime.cuentas['instagram'])
+    await runtime.store.guardar_eventos([evento])
+    assert await runtime.consumidor.paso()
+    assert await runtime.consumidor.paso()
+    assert any(CORREO in m.texto for _, m in cliente.enviados if hasattr(m, 'texto'))
