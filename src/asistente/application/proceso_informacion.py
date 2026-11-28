@@ -6,13 +6,16 @@ el único que dispara el registro, solo después de una confirmación. El regist
 herramienta del modelo.
 """
 
+import re
 import unicodedata
 from dataclasses import replace
 from typing import Literal
+from uuid import uuid4
 
 from pydantic import BaseModel, Field, ValidationError
 
 from asistente.application.llm import Message, ToolSpec
+from asistente.application.messages import PREFIJO_CONFIRMACION, VALOR_LEGADO_CONFIRMACION
 from asistente.application.ports import LLMClient
 from asistente.application.respuesta import Opcion
 from asistente.application.respuestas import vistas
@@ -39,8 +42,7 @@ AVISO_CONSENTIMIENTO = "Al confirmar, acepta recibir información de FLACSO Urug
 
 _HERRAMIENTA = "actualizar_consulta"
 
-_OPCIONES_CONFIRMAR = (
-    Opcion("Sí, enviar", "Sí, confirmo el envío"),
+_OPCIONES_CORREGIR = (
     Opcion("Corregir un dato", "Quiero corregir un dato"),
     Opcion("Cancelar", "Cancelar, no quiero recibir más información"),
 )
@@ -49,6 +51,7 @@ _FRASES_CONFIRMAR = frozenset({
     "si, enviar", "si enviar", "si, confirmo", "si confirmo",
     "si, confirmo el envio", "si confirmo el envio",
 })
+_REFERENCIA_CONFIRMACION = re.compile(r"[a-záéíóúüñ0-9]+(?: [a-záéíóúüñ0-9]+)*\.?")
 _CORTO_NIVEL = {
     NivelAcademico.UNIVERSITARIO: "Universitario",
     NivelAcademico.TERCIARIO: "Terciario",
@@ -99,6 +102,10 @@ class _Interpretacion(BaseModel):
     profesion: str = ""
     # Solo estas opciones (las del formulario web); vacío si no lo dijo.
     nivel_academico: Literal["", *NIVELES] = ""
+
+
+def _opciones_confirmar(id_resumen: str) -> tuple[Opcion, ...]:
+    return (Opcion("Sí, enviar", f"{PREFIJO_CONFIRMACION}{id_resumen}"), *_OPCIONES_CORREGIR)
 
 
 def _lista(campos: list[str]) -> str:
@@ -152,15 +159,27 @@ class ProcesoInformacionFlow:
         assert proceso is not None
         if proceso.programa is None:
             return None
-        sin_tildes = "".join(
-            c for c in unicodedata.normalize("NFD", texto.casefold()) if unicodedata.category(c) != "Mn"
-        )
-        frase = " ".join(sin_tildes.split()).removesuffix(".")
-        referencia_clara = opcion == _OPCIONES_CONFIRMAR[0] and frase.replace(" ", "").isalnum()
-        if frase not in _FRASES_CONFIRMAR and not referencia_clara:
-            return None
+        valor_vigente = f"{PREFIJO_CONFIRMACION}{proceso.id_resumen}"
+        if texto.startswith(PREFIJO_CONFIRMACION):
+            consentimiento = texto == valor_vigente
+        else:
+            normalizado = unicodedata.normalize("NFC", " ".join(texto.casefold().split()))
+            sin_tildes = "".join(
+                c for c in unicodedata.normalize("NFD", normalizado) if unicodedata.category(c) != "Mn"
+            )
+            valor_elegido = (
+                opcion.valor
+                if opcion is not None and _REFERENCIA_CONFIRMACION.fullmatch(normalizado)
+                else ""
+            )
+            es_frase = sin_tildes.removesuffix(".") in _FRASES_CONFIRMAR
+            consentimiento = es_frase or valor_elegido == valor_vigente
+            if not consentimiento and valor_elegido != VALOR_LEGADO_CONFIRMACION:
+                return None
         if (
-            proceso.etapa is EtapaInformacion.CONFIRMANDO
+            consentimiento
+            and proceso.id_resumen
+            and proceso.etapa is EtapaInformacion.CONFIRMANDO
             and not proceso.confirmacion_expirada
             and not proceso.datos.faltantes()
         ):
@@ -219,7 +238,7 @@ class ProcesoInformacionFlow:
         if proceso.etapa is EtapaInformacion.CONFIRMANDO and sin_cambios and not proceso.confirmacion_expirada:
             # Para volver a confirmar, primero tiene que ver el resumen actualizado.
             return self._salida(
-                replace(proceso, etapa=EtapaInformacion.RECOPILANDO),
+                replace(proceso, etapa=EtapaInformacion.RECOPILANDO, id_resumen=""),
                 "¿Qué dato desea corregir?",
                 redactar=True,
             )
@@ -303,6 +322,7 @@ class ProcesoInformacionFlow:
                 proceso,
                 datos=proceso.datos.con_profesion_por_defecto(),
                 confirmacion_expirada=False,
+                id_resumen=uuid4().hex,
             )
             resumen = "\n".join(
                 f"- {ETIQUETAS[c].capitalize()}: {getattr(proceso.datos, c)}" for c in CAMPOS
@@ -318,7 +338,7 @@ class ProcesoInformacionFlow:
             return self._salida(
                 replace(proceso, etapa=EtapaInformacion.CONFIRMANDO),
                 texto,
-                _OPCIONES_CONFIRMAR,
+                _opciones_confirmar(proceso.id_resumen),
                 redactar=True,
             )
 
@@ -344,7 +364,7 @@ class ProcesoInformacionFlow:
             partes.append("Puede enviarlos todos juntos en un mismo mensaje.")
         opciones = _OPCIONES_NIVEL if faltantes == ["nivel_academico"] else ()
         return self._salida(
-            replace(proceso, etapa=EtapaInformacion.RECOPILANDO, confirmacion_expirada=False),
+            replace(proceso, etapa=EtapaInformacion.RECOPILANDO, confirmacion_expirada=False, id_resumen=""),
             " ".join(partes),
             opciones,
             redactar=True,
@@ -381,7 +401,7 @@ class ProcesoInformacionFlow:
                     replace(proceso, confirmacion_expirada=False),
                     "El sitio no aceptó los datos y no se envió ningún correo. Revise el "
                     "correo electrónico y el resto de los datos y confirme nuevamente.",
-                    _OPCIONES_CONFIRMAR,
+                    _opciones_confirmar(proceso.id_resumen),
                     redactar=True,
                 )
             case _:
@@ -390,7 +410,7 @@ class ProcesoInformacionFlow:
                     "No pudimos confirmar el registro de su consulta en este momento. Si no "
                     "recibe el correo en unos minutos, puede confirmar nuevamente o escribir "
                     f"a {contacto}.",
-                    _OPCIONES_CONFIRMAR,
+                    _opciones_confirmar(proceso.id_resumen),
                     redactar=True,
                 )
         if carta:

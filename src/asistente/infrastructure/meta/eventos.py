@@ -5,6 +5,7 @@ from typing import Any
 import hashlib
 import json
 
+from asistente.application.messages import PREFIJO_CONFIRMACION, VALOR_LEGADO_CONFIRMACION
 from asistente.infrastructure.meta.models import EventoMeta, MetaCuenta
 from asistente.infrastructure.meta.publicaciones import codigo_de_publicacion
 
@@ -223,6 +224,9 @@ def _procesar_item(item: Any, cuenta: MetaCuenta) -> EventoMeta | None:
     key = hashlib.sha256(json.dumps(identidad).encode()).hexdigest()
     if not mid:
         mid = f'local-{tipo}-{key}'
+
+    if tipo in ('quick_reply', 'postback') and texto == VALOR_LEGADO_CONFIRMACION:
+        texto = f"{PREFIJO_CONFIRMACION}vencida"
 
     return EventoMeta(
         key=key,

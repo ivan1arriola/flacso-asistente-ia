@@ -189,14 +189,14 @@ async def test_confirmar_registra_una_vez_con_los_datos_normalizados():
     assert await _proceso(store) is None
 
 
-@pytest.mark.parametrize("texto", ["Sí, confirmo el envío", "sí, enviar", "Confirmo.", "1", "la primera"])
+@pytest.mark.parametrize("texto", ["Sí, confirmo el envío", "sí, enviar", "Confirmo.", "1", "la opción 1", "la primera"])
 async def test_consentimiento_explicito_registra_sin_consultar_al_modelo(texto):
     agente, _, registro, _ = await _hasta_confirmar()
     assert await agente.reply(mensaje(texto)) == REGISTRADA
     assert len(registro.consultas) == 1
 
 
-@pytest.mark.parametrize("texto", ["no sé si quiero enviarlo", "¿ya lo enviaron?", "sí, pero revisemos", "¿1?"])
+@pytest.mark.parametrize("texto", ["no sé si quiero enviarlo", "¿ya lo enviaron?", "sí, pero revisemos", "¿1?", "1 でも教えてください"])
 async def test_el_modelo_no_puede_convertir_un_mensaje_ambiguo_en_autorizacion(texto):
     agente, _, registro, _ = await _hasta_confirmar(llm_extra=(interpretar("confirmar"),))
     await agente.responder(mensaje(texto))
@@ -208,6 +208,42 @@ async def test_una_referencia_truncada_no_equivale_a_elegir_la_confirmacion():
     texto = "1" + " " * Limits().max_user_text_chars + "pero quiero corregir mis datos"
     await agente.responder(mensaje(texto))
     assert not registro.consultas
+
+
+async def test_despues_de_otra_pregunta_se_muestra_el_resumen_antes_de_registrar():
+    agente, _, registro, _ = await _hasta_confirmar(
+        llm_extra=(interpretar("otra_consulta"), elegir("contacto")),
+    )
+    await agente.responder(mensaje("¿Cuál es el correo de Inscripciones?"))
+    assert await agente.reply(mensaje("sí")) == RESUMEN
+    assert not registro.consultas
+    assert await agente.reply(mensaje("sí")) == REGISTRADA
+
+
+async def test_la_opcion_de_un_resumen_anterior_no_envia_datos_corregidos():
+    agente, _, registro, anterior = await _hasta_confirmar(
+        llm_extra=(interpretar("continuar", correo="nuevo@example.org"),),
+    )
+    corregido = await agente.responder(mensaje("El correo es nuevo@example.org"))
+    assert anterior.opciones[0].valor != corregido.opciones[0].valor
+    assert "nuevo@example.org" not in corregido.opciones[0].valor
+
+    vigente = await agente.responder(mensaje(anterior.opciones[0].valor))
+    assert "nuevo@example.org" in vigente.texto and not registro.consultas
+    await agente.responder(mensaje(vigente.opciones[0].valor))
+    assert [consulta.datos.correo for consulta in registro.consultas] == ["nuevo@example.org"]
+
+
+@pytest.mark.parametrize("texto", ["Sí, confirmo el envío", "1"])
+async def test_la_primera_confirmacion_de_un_resumen_legado_pide_renovarlo(texto):
+    agente, store, registro, _ = await _hasta_confirmar()
+    guardado = a_dict(await sesion_de(store))
+    guardado["estado"]["informacion"].pop("id_resumen", None)
+    guardado["opciones"][0]["valor"] = "Sí, confirmo el envío"
+    await store.save("consola:u1", desde_dict(guardado))
+    assert await agente.reply(mensaje(texto)) == RESUMEN
+    assert not registro.consultas
+    assert await agente.reply(mensaje("Sí, confirmo el envío")) == REGISTRADA
 
 
 async def test_resumen_marcado_vencido_no_envia_aun_si_la_etapa_dice_confirmando():

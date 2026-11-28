@@ -15,7 +15,7 @@ from asistente.infrastructure.storage.serialization import a_dict, desde_dict
 def _con_pedido(datos: DatosContacto) -> Sesion:
     pedido = ProcesoInformacion(
         EtapaInformacion.CONFIRMANDO, datos, Foco(Categoria.OFERTA, 7, "Maestría X"), "género",
-        registro_incierto=True, confirmacion_expirada=True,
+        registro_incierto=True, confirmacion_expirada=True, id_resumen="resumen-de-prueba",
     )
     return Sesion(estado=EstadoConversacion(Etapa.EN_PROGRAMA, informacion=pedido))
 

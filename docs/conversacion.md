@@ -156,13 +156,16 @@ cambiar de programa o hacer otra consulta. El código valida cada dato, lleva la
 la confirmación explícita en el mensaje original. Con el resumen vigente y los datos completos,
 se puede elegir **«Sí, enviar»**, indicar su número mientras la opción esté disponible o escribir
 una confirmación inequívoca como «Sí», «Confirmo» o «Sí, confirmo el envío». Estas confirmaciones y
-las cancelaciones explícitas se resuelven sin consultar al modelo.
+las cancelaciones explícitas se resuelven sin consultar al modelo. Cada botón de envío lleva un
+identificador opaco del resumen. Una pulsación de un resumen anterior vuelve a mostrar el vigente
+y pide confirmarlo. Al actualizar desde una versión anterior, la primera confirmación de un
+resumen existente también pide revisarlo de nuevo.
 
 Si la persona incluye una corrección («sí, pero mi correo es otro@…»), se valida el dato y se
 solicita confirmación sobre el resumen actualizado. Si dice «no, está mal» o vence la
 confirmación por inactividad con `RETENTION_EXPIRATION_ENABLED=true`, un «sí» vuelve a mostrar el
 resumen antes del envío. Si la persona hace otra pregunta en medio, se atiende normalmente y el
-proceso queda abierto.
+pedido queda abierto. Antes de enviar, se vuelve a mostrar el resumen y se pide su conformidad.
 
 **Datos personales.** El modelo recibe lo que la persona escribe para poder interpretarlo, pero en
 el historial guardado esos mensajes y las respuestas que los contienen quedan redactados

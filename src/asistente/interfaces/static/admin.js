@@ -283,11 +283,11 @@
       var viejas = chat.querySelectorAll(".chat-opciones");
       for (var i = 0; i < viejas.length; i++) { viejas[i].remove(); }
     };
-    var enviar = function (texto) {
+    var enviar = function (texto, titulo) {
       texto = texto.trim();
       if (!texto) { return; }
       limpiarOpciones();
-      burbuja("chat-burbuja-persona", texto);
+      burbuja("chat-burbuja-persona", titulo || texto);
       var espera = burbuja("chat-burbuja-bot", "…");
       var boton = formChat.querySelector('button[type="submit"]');
       boton.disabled = true;
@@ -316,7 +316,7 @@
               b.href = o.url; b.target = "_blank"; b.rel = "noopener noreferrer";
             } else {
               b.type = "button";
-              b.addEventListener("click", function () { enviar(o.valor || o.titulo); });
+              b.addEventListener("click", function () { enviar(o.valor || o.titulo, o.titulo); });
             }
             caja.appendChild(b);
           });

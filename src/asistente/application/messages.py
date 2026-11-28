@@ -3,6 +3,10 @@ from dataclasses import dataclass
 from asistente.domain.programas import Foco
 
 
+PREFIJO_CONFIRMACION = "confirmar-consulta:"
+VALOR_LEGADO_CONFIRMACION = "Sí, confirmo el envío"
+
+
 @dataclass(frozen=True)
 class IncomingMessage:
     """Mensaje normalizado: lo único que el agente conoce de quien escribe.

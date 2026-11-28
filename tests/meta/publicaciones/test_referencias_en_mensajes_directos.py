@@ -301,11 +301,24 @@ async def test_pedido_desde_historia_muestra_carta_solo_con_inscripcion_abierta(
     historia_id = entrada['message']['reply_to']['story']['id']
     await runtime.disparadores.guardar(Disparador('historia', (), 'ficha_programa', {'programa': SALUD}, historia_id))
     [evento] = normalizar_eventos(payload, runtime.cuentas['instagram'])
-    confirmacion = replace(evento, key=f'{evento.key}-confirmar', event_id='confirmar', text='Sí, confirmo el envío',
-                           referencia_tipo='')
-    await runtime.store.guardar_eventos([evento, confirmacion])
+    await runtime.store.guardar_eventos([evento])
     assert await runtime.consumidor.paso()
     assert await runtime.consumidor.paso()
+    boton = next(o for _, m in cliente.enviados for o in getattr(m, 'opciones', ()) if o.titulo == 'Sí, enviar')
+    valor_legado = 'Sí, confirmo el envío'
+    for i, valor in enumerate((valor_legado, boton.valor), start=1):
+        entrada['message'] = {'mid': f'confirmar-{i}', 'text': boton.titulo, 'quick_reply': {'payload': valor}}
+        [pulsacion] = normalizar_eventos(payload, runtime.cuentas['instagram'])
+        await runtime.store.guardar_eventos([pulsacion])
+        cliente.enviados.clear()
+        assert await runtime.consumidor.paso()
+        assert await runtime.consumidor.paso()
+        assert not any('quedó registrada' in m.texto for _, m in cliente.enviados)
+
+    vigente = next(o for _, m in cliente.enviados for o in getattr(m, 'opciones', ()) if o.titulo == 'Sí, enviar')
+    entrada['message'] = {'mid': 'confirmar-actual', 'text': vigente.titulo, 'quick_reply': {'payload': vigente.valor}}
+    [pulsacion] = normalizar_eventos(payload, runtime.cuentas['instagram'])
+    await runtime.store.guardar_eventos([pulsacion])
     cliente.enviados.clear()
     assert await runtime.consumidor.paso()
     assert await runtime.consumidor.paso()

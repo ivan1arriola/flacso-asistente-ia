@@ -96,8 +96,9 @@ async def _loop(app: Aplicacion, presentador: Presentador) -> None:
             elegibles = []
             continue
         if texto.isdigit() and 1 <= int(texto) <= len(elegibles):
-            texto = elegibles[int(texto) - 1].texto_al_elegir
-            print(f"  (elegiste: {texto})")
+            opcion = elegibles[int(texto) - 1]
+            texto = opcion.texto_al_elegir
+            print(f"  (elegiste: {opcion.titulo})")
         with contexto_origen(ORIGEN):
             respuesta = await app.agent.responder(
                 IncomingMessage(conversation_id=SESION, user_id="local", text=texto)

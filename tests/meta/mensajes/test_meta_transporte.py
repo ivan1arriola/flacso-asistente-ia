@@ -215,6 +215,25 @@ def test_normalizar_quick_reply_prioriza_payload(cuenta_instagram: MetaCuenta) -
     assert len(ev.key) == 64
 
 
+@pytest.mark.parametrize("modo", ["texto", "quick_reply", "postback"])
+def test_solo_el_boton_de_confirmacion_legado_se_marca_vencido(cuenta_instagram: MetaCuenta, modo: str):
+    valor = "Sí, confirmo el envío"
+    entrada = {
+        "sender": {"id": "usuario_ig"},
+        "recipient": {"id": cuenta_instagram.account_id},
+        "timestamp": 1700000005000,
+    }
+    if modo == "postback":
+        entrada["postback"] = {"mid": "m.1", "payload": valor}
+    else:
+        entrada["message"] = {"mid": "m.1", "text": valor}
+        if modo == "quick_reply":
+            entrada["message"]["quick_reply"] = {"payload": valor}
+    payload = {"object": "instagram", "entry": [{"id": cuenta_instagram.account_id, "messaging": [entrada]}]}
+    [evento] = normalizar_eventos(payload, cuenta_instagram)
+    assert evento.text == (valor if modo == "texto" else "confirmar-consulta:vencida")
+
+
 def test_normalizar_postback(cuenta_messenger: MetaCuenta) -> None:
     payload = {
         "object": "page",
