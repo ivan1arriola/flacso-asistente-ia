@@ -63,6 +63,22 @@ _ELOGIOS_MENCION = frozenset({
     "interesante", "gran", "maravilloso", "maravillosa", "increible",
 })
 _NEGACIONES_MENCION = ("no quiero", "no necesito", "no busco", "no solicito", "no me interesa", "ya no")
+_FRASES_RESPUESTA_AUTOMATICA = (
+    "en este momento no estamos disponibles",
+    "no estamos disponibles",
+    "fuera de horario",
+    "nuestro horario de atencion",
+    "te responderemos a la brevedad",
+    "responderemos a la brevedad",
+    "nos pondremos en contacto",
+    "dejanos tu mensaje",
+    "deja tu mensaje",
+    "deje su mensaje",
+    "mensaje automatico",
+    "respuesta automatica",
+    "en breve te respondemos",
+    "en breve nos comunicamos",
+)
 
 
 def _contiene_frase(tokens: list[str], frase: str) -> bool:
@@ -114,6 +130,19 @@ def _es_texto_ordinario(evento: EventoMeta) -> bool:
     return True
 
 
+def _es_respuesta_automatica(texto: str) -> bool:
+    """Detecta respuestas automáticas de otras cuentas sin silenciar consultas humanas genuinas."""
+    limpio = texto.strip()
+    if not limpio or "?" in limpio or "¿" in limpio:
+        return False
+    tokens = normalizar_comentario(limpio).split()
+    if not tokens:
+        return False
+    if any(t in _VERBOS_SOLICITUD_MENCION or t in _INTERROGATIVOS_MENCION for t in tokens):
+        return False
+    return any(_contiene_frase(tokens, frase) for frase in _FRASES_RESPUESTA_AUTOMATICA)
+
+
 @dataclass(frozen=True)
 class DecisionIntervencion:
     accion: str  # 'responder', 'ignorar', 'aclarar'
@@ -128,6 +157,9 @@ def evaluar_politica_intervencion(
     disparador: object | None = None,
 ) -> DecisionIntervencion:
     """Evalúa de forma centralizada si corresponde responder, ignorar o aclarar un evento Meta."""
+    if _es_texto_ordinario(evento) and _es_respuesta_automatica(texto_mensaje):
+        return DecisionIntervencion('ignorar', 'auto_reply')
+
     if not evento.referencia_tipo:
         return DecisionIntervencion('responder')
 
