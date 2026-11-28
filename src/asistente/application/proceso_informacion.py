@@ -35,6 +35,7 @@ from asistente.domain.consulta_informacion import (
     aplicar,
     enlace_de_carta,
     extraer_correos,
+    menciona_varias_personas,
 )
 from asistente.domain.conversacion import ProgramaConsultado
 from asistente.domain.programas import Categoria, Foco
@@ -88,6 +89,11 @@ TEXTO_CANCELADO = (
 )
 TEXTO_CORREO_AMBIGUO = (
     "¿Cuál de los correos corresponde a la persona interesada? Envíe solo ese correo."
+)
+TEXTO_VARIAS_PERSONAS = (
+    "Cada consulta se registra por separado para una sola persona. "
+    "Indique los datos de una persona interesada por vez (nombre, apellido, correo, país y nivel académico) "
+    "y, una vez confirmada, podemos registrar la siguiente."
 )
 
 
@@ -146,24 +152,37 @@ class ProcesoInformacionFlow:
         `nuevos` son los datos de contacto que ya escribió en ese primer mensaje (se validan igual).
         """
         previo = ctx.estado.informacion
-        datos, _ = aplicar(previo.datos if previo else DatosContacto(), nuevos or {})
-
+        varias = menciona_varias_personas(ctx.texto_usuario, nuevos)
         correos = extraer_correos(ctx.texto_usuario)
-        if len(correos) > 1 and not (previo and previo.datos.correo):
-            datos = replace(datos, correo="")
+        if varias:
+            datos = previo.datos if previo else DatosContacto()
+        else:
+            datos, _ = aplicar(previo.datos if previo else DatosContacto(), nuevos or {})
+            if len(correos) > 1 and not (previo and previo.datos.correo):
+                datos = replace(datos, correo="")
 
         salida_resolucion = await self._resolver_programa(
             ctx.estado.foco,
             datos,
             programa.strip(),
             a_tipo(tipo),
-            redactar=any((nuevos or {}).values()) or bool(correos),
+            redactar=any((nuevos or {}).values()) or bool(correos) or varias,
             id_proceso=previo.id_proceso if previo else None,
             registro_incierto=previo.registro_incierto if previo else False,
         )
 
         proceso_actual = salida_resolucion.proceso
-        if len(correos) > 1 and proceso_actual is not None and not (previo and previo.datos.correo):
+        assert proceso_actual is not None
+        if varias:
+            etapa = (
+                EtapaInformacion.RECOPILANDO
+                if proceso_actual.programa is not None
+                else EtapaInformacion.ELIGIENDO_PROGRAMA
+            )
+            proceso_separado = replace(proceso_actual, etapa=etapa, id_resumen="")
+            return self._salida(proceso_separado, TEXTO_VARIAS_PERSONAS, redactar=True)
+
+        if len(correos) > 1 and not (previo and previo.datos.correo):
             proceso_ambiguo = replace(
                 proceso_actual,
                 datos=replace(proceso_actual.datos, correo=""),
@@ -228,6 +247,15 @@ class ProcesoInformacionFlow:
             )
 
         nuevos = {c: getattr(it, c) for c in CAMPOS}
+
+        if menciona_varias_personas(texto, nuevos):
+            etapa = (
+                EtapaInformacion.RECOPILANDO
+                if proceso.programa is not None
+                else EtapaInformacion.ELIGIENDO_PROGRAMA
+            )
+            proceso = replace(proceso, etapa=etapa, id_resumen="")
+            return self._salida(proceso, TEXTO_VARIAS_PERSONAS, redactar=True)
 
         correos = extraer_correos(texto)
         if len(correos) > 1:

@@ -178,6 +178,41 @@ def extraer_correos(texto: str) -> list[str]:
     return encontrados
 
 
+_MARCADORES_VARIAS_PERSONAS = (
+    "dos personas",
+    "varias personas",
+    "para dos",
+    "ambos",
+    "ambas",
+    "y para ",
+    "somos ",
+    "otra persona",
+    "mi colega",
+    "mi companero",
+    "mi companera",
+)
+_PATRON_VARIOS_NOMBRES = re.compile(r"\bpara\b.+\by\s+[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+")
+
+
+def es_identidad_compuesta(valor: str) -> bool:
+    """Detecta si un nombre o apellido agrupa a más de una persona."""
+    limpio = " ".join(valor.casefold().split())
+    if not limpio:
+        return False
+    return any(sep in limpio for sep in (",", ";", "/", " y "))
+
+
+def menciona_varias_personas(texto: str, nuevos: dict[str, str] | None = None) -> bool:
+    """Detecta si el mensaje o los datos extraídos refieren a más de una persona titular."""
+    fuente = nuevos or {}
+    if any(es_identidad_compuesta(fuente.get(campo, "")) for campo in ("nombre", "apellido")):
+        return True
+    limpio = _sin_acentos(" ".join(texto.split()))
+    if any(marcador in limpio for marcador in _MARCADORES_VARIAS_PERSONAS):
+        return True
+    return bool(_PATRON_VARIOS_NOMBRES.search(texto))
+
+
 def _pais(valor: str) -> str | None:
     limpio = _texto(valor, 2, 100)
     if limpio is None:
