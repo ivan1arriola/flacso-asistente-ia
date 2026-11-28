@@ -98,6 +98,20 @@ async def test_listar_cuando_el_catalogo_da_404_devuelve_lista_vacia():
     assert await repo.listar() == []
 
 
+async def test_listar_conserva_diploma_y_diplomado_como_tipos_distintos_en_el_catalogo():
+    repo, _ = _repo({
+        CATALOGO: {
+            "items": [
+                _oferta(1, title="Diploma en Políticas Sociales", type="diploma", abreviacion=""),
+                _oferta(2, title="Diplomado en Políticas Sociales", type="diplomado", abreviacion=""),
+            ]
+        }
+    })
+    diploma, diplomado = await repo.listar()
+    assert (diploma.tipo, diplomado.tipo) == ("diploma", "diplomado")
+    assert diploma.categoria is Categoria.OFERTA and diplomado.categoria is Categoria.OFERTA
+
+
 # --- oferta y seminario ------------------------------------------------------------------------
 
 
