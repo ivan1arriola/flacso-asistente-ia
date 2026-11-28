@@ -826,3 +826,130 @@ async def test_correccion_ambigua_con_correo_previo_invalida_resumen_y_vuelve_a_
     assert proceso_actual.datos.correo == ""
     assert proceso_actual.registro_incierto == proceso_previo.registro_incierto
     assert not registro.consultas
+
+
+async def test_dos_titulares_con_correos_distintos_no_se_mezclan_en_un_contacto():
+    """Con dos titulares y dos correos en el mensaje, no se combinan ni se registran mezclados."""
+    llm = ScriptLLM(
+        elegir("pedir_informacion"),
+        interpretar(
+            "continuar",
+            nombre="Ana",
+            apellido="Gómez",
+            correo="bruno.silva@example.org",
+            pais="Uruguay",
+            nivel_academico="Título universitario",
+        ),
+    )
+    agente, store, registro = armar(llm)
+    await con_foco(store, FOCO)
+    await agente.responder(mensaje("precio?"))
+    r = await agente.responder(
+        mensaje(
+            "Queremos información para Ana Gómez (ana.gomez@example.org) y para "
+            "Bruno Silva (bruno.silva@example.org), ambos de Uruguay, título universitario."
+        )
+    )
+
+    def _mezclado(datos: DatosContacto) -> bool:
+        nombre = datos.nombre.casefold()
+        apellido = datos.apellido.casefold()
+        correo = datos.correo.casefold()
+        compuesto = " y " in nombre or "," in nombre or " y " in apellido or "," in apellido or "," in correo
+        cruce_ana_bruno = ("ana" in nombre or "gómez" in apellido) and correo == "bruno.silva@example.org"
+        cruce_bruno_ana = ("bruno" in nombre or "silva" in apellido) and correo == "ana.gomez@example.org"
+        return compuesto or cruce_ana_bruno or cruce_bruno_ana
+
+    assert "por separado" in r.texto.lower()
+    proceso = await _proceso(store)
+    assert proceso is not None and proceso.etapa is EtapaInformacion.RECOPILANDO
+    assert not proceso.datos.nombre and not proceso.datos.correo
+    assert not _mezclado(proceso.datos)
+    assert not any(_mezclado(c.datos) for c in registro.consultas)
+
+
+async def test_dos_titulares_en_primer_mensaje_y_registro_por_separado():
+    """Al pedir info para dos personas, rechaza fusionar y permite confirmar cada consulta por separado."""
+    llm = ScriptLLM(
+        elegir(
+            "pedir_informacion",
+            programa="Maestría en Género",
+            nombre="Ana",
+            apellido="Gómez",
+            correo="bruno.silva@example.org",
+        ),
+        interpretar(
+            "continuar",
+            nombre="Ana",
+            apellido="Gómez",
+            correo="ana.gomez@example.org",
+            pais="Uruguay",
+            nivel_academico="Título universitario",
+        ),
+        elegir(
+            "pedir_informacion",
+            programa="Maestría en Género",
+            nombre="Bruno",
+            apellido="Silva",
+            correo="bruno.silva@example.org",
+            pais="Uruguay",
+            nivel_academico="Título universitario",
+        ),
+    )
+    agente, store, registro = armar(llm, _repo_genero())
+
+    r1 = await agente.responder(
+        mensaje("Info de la maestría en género para Ana Gómez y Bruno Silva (ana.gomez@example.org)")
+    )
+    assert "por separado" in r1.texto.lower()
+    proceso = await _proceso(store)
+    assert proceso.etapa is EtapaInformacion.RECOPILANDO
+    assert not proceso.datos.nombre and not proceso.datos.correo
+
+    # Primer registro: Ana Gómez
+    r2 = await agente.responder(
+        mensaje("Ana Gómez, ana.gomez@example.org, Uruguay, título universitario")
+    )
+    assert "Nombre: Ana" in r2.texto and "Apellido: Gómez" in r2.texto and "ana.gomez@example.org" in r2.texto
+    assert (await _proceso(store)).etapa is EtapaInformacion.CONFIRMANDO
+    await agente.responder(mensaje("sí"))
+    assert len(registro.consultas) == 1
+    assert registro.consultas[0].datos.nombre == "Ana"
+    assert registro.consultas[0].datos.correo == "ana.gomez@example.org"
+
+    # Segundo registro: Bruno Silva
+    r3 = await agente.responder(
+        mensaje("Ahora para Bruno Silva, bruno.silva@example.org, Uruguay, título universitario")
+    )
+    assert "Nombre: Bruno" in r3.texto and "Apellido: Silva" in r3.texto and "bruno.silva@example.org" in r3.texto
+    await agente.responder(mensaje("sí"))
+    assert len(registro.consultas) == 2
+    assert registro.consultas[1].datos.nombre == "Bruno"
+    assert registro.consultas[1].datos.correo == "bruno.silva@example.org"
+
+
+async def test_identidad_compuesta_con_correo_compartido_y_sin_programa_no_fusiona():
+    llm = ScriptLLM(
+        elegir("pedir_informacion", nombre="Ana y Bruno", correo="equipo@example.org"),
+        interpretar("continuar", nombre="Ana", apellido="Gómez", correo="equipo@example.org"),
+    )
+    agente, store, registro = armar(llm)
+    r1 = await agente.responder(mensaje("precio para equipo@example.org"))
+    assert "por separado" in r1.texto.lower()
+    p1 = await _proceso(store)
+    assert p1.etapa is EtapaInformacion.ELIGIENDO_PROGRAMA
+    assert not p1.datos.nombre and not p1.datos.correo
+    assert not registro.consultas
+
+    # También si luego llega una identidad compuesta en continuar sin programa fijo
+    llm2 = ScriptLLM(
+        elegir("pedir_informacion"),
+        interpretar("continuar", nombre="Ana, Bruno", correo="equipo@example.org"),
+    )
+    agente2, store2, _ = armar(llm2)
+    await agente2.responder(mensaje("precio?"))
+    r2 = await agente2.responder(mensaje("equipo@example.org"))
+    assert "por separado" in r2.texto.lower()
+    p2 = await _proceso(store2)
+    assert p2.etapa is EtapaInformacion.ELIGIENDO_PROGRAMA
+    assert not p2.datos.nombre and not p2.datos.correo
