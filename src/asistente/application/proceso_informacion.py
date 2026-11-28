@@ -34,6 +34,7 @@ from asistente.domain.consulta_informacion import (
     ProcesoInformacion,
     aplicar,
     enlace_de_carta,
+    extraer_correos,
 )
 from asistente.domain.conversacion import ProgramaConsultado
 from asistente.domain.programas import Categoria, Foco
@@ -84,6 +85,9 @@ TEXTO_ELEGIR_PROGRAMA_DE_NUEVO = (
 )
 TEXTO_CANCELADO = (
     "Entendido. No se envió ni se guardó nada. Quedamos a su disposición para lo que necesite."
+)
+TEXTO_CORREO_AMBIGUO = (
+    "¿Cuál de los correos corresponde a la persona interesada? Envíe solo ese correo."
 )
 
 
@@ -143,15 +147,32 @@ class ProcesoInformacionFlow:
         """
         previo = ctx.estado.informacion
         datos, _ = aplicar(previo.datos if previo else DatosContacto(), nuevos or {})
-        return await self._resolver_programa(
+
+        correos = extraer_correos(ctx.texto_usuario)
+        if len(correos) > 1 and not (previo and previo.datos.correo):
+            datos = replace(datos, correo="")
+
+        salida_resolucion = await self._resolver_programa(
             ctx.estado.foco,
             datos,
             programa.strip(),
             a_tipo(tipo),
-            redactar=any((nuevos or {}).values()),
+            redactar=any((nuevos or {}).values()) or bool(correos),
             id_proceso=previo.id_proceso if previo else None,
             registro_incierto=previo.registro_incierto if previo else False,
         )
+
+        proceso_actual = salida_resolucion.proceso
+        if len(correos) > 1 and proceso_actual is not None and not (previo and previo.datos.correo):
+            proceso_ambiguo = replace(
+                proceso_actual,
+                datos=replace(proceso_actual.datos, correo=""),
+                etapa=EtapaInformacion.RECOPILANDO,
+                id_resumen="",
+            )
+            return self._salida(proceso_ambiguo, TEXTO_CORREO_AMBIGUO, redactar=True)
+
+        return salida_resolucion
 
     async def confirmar(self, ctx: Contexto, texto: str, opcion: Opcion | None) -> Salida | None:
         """Valida el consentimiento en el mensaje original y en el estado del pedido."""
@@ -207,6 +228,20 @@ class ProcesoInformacionFlow:
             )
 
         nuevos = {c: getattr(it, c) for c in CAMPOS}
+
+        correos = extraer_correos(texto)
+        if len(correos) > 1:
+            datos, _ = aplicar(proceso.datos, {k: v for k, v in nuevos.items() if k != "correo"})
+            proceso = replace(proceso, datos=replace(datos, correo=""), etapa=EtapaInformacion.RECOPILANDO, id_resumen="")
+            return self._salida(
+                proceso,
+                TEXTO_CORREO_AMBIGUO,
+                redactar=True,
+            )
+
+        if not proceso.datos.correo and correos and len(correos) == 1:
+            nuevos["correo"] = correos[0]
+
         datos, rechazados = aplicar(proceso.datos, nuevos)
         if rechazados:
             datos = replace(

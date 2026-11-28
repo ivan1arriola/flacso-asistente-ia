@@ -783,3 +783,46 @@ def test_el_simulador_no_acumula_consultas_sin_limite():
 def test_una_ciudad_en_el_pais_se_traduce_a_su_pais(escrito, esperado):
     datos, rechazados = aplicar(DatosContacto(), {**DATOS, "pais": escrito})
     assert not rechazados and datos.pais == esperado
+
+
+async def test_correos_ambiguos_en_un_turno_preguntan_cual_corresponde_y_no_guardan_destinatario():
+    llm = ScriptLLM(
+        elegir("pedir_informacion", programa="Maestría en Género", nombre="Ana", apellido="Pérez",
+               correo="ana1@example.org"),
+        interpretar("continuar", correo="ana1@example.org"),
+    )
+    agente, store, registro = armar(llm, _repo_genero())
+    r = await agente.responder(mensaje("info de la maestría en género, soy Ana Pérez, mi correo personal es ana1@example.org y el del trabajo ana2@example.org"))
+    # Esperamos que pregunte cuál correo corresponde al titular y NO guarde destinatario ni registre en WP
+    assert "correo" in r.texto.lower() and ("cuál" in r.texto.lower() or "cual" in r.texto.lower())
+    proceso = await _proceso(store)
+    assert proceso.datos.nombre == "Ana"
+    assert proceso.datos.apellido == "Pérez"
+    assert not proceso.datos.correo
+    assert not registro.consultas
+
+    # Continuación con un único correo válido posterior para retomar flujo normal
+    r2 = await agente.responder(mensaje("es ana1@example.org"))
+    assert proceso.id_proceso == (await _proceso(store)).id_proceso
+    assert (await _proceso(store)).datos.correo == "ana1@example.org"
+
+
+async def test_correccion_ambigua_con_correo_previo_invalida_resumen_y_vuelve_a_recopilando():
+    agente, store, registro, anterior = await _hasta_confirmar(
+        llm_extra=(interpretar("continuar", correo="ana1@example.org"),),
+    )
+    proceso_previo = await _proceso(store)
+    assert proceso_previo.etapa is EtapaInformacion.CONFIRMANDO
+    assert proceso_previo.id_resumen != ""
+    assert proceso_previo.datos.correo != ""
+
+    # Intento de corrección enviando dos correos a la vez
+    r = await agente.responder(mensaje("cambié de correo, puede ser ana1@example.org o ana2@example.org"))
+    assert "correo" in r.texto.lower() and ("cuál" in r.texto.lower() or "cual" in r.texto.lower())
+
+    proceso_actual = await _proceso(store)
+    assert proceso_actual.etapa is EtapaInformacion.RECOPILANDO
+    assert proceso_actual.id_resumen == ""
+    assert proceso_actual.datos.correo == ""
+    assert proceso_actual.registro_incierto == proceso_previo.registro_incierto
+    assert not registro.consultas
