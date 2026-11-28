@@ -874,3 +874,74 @@ async def test_respuesta_a_historia_propia_vacia_sin_disparador_aclara(construir
     assert llm.cantidad == 0
     sesion = await runtime.aplicacion.sesiones.load(evento.conversation_id)
     assert sesion.estado.foco is None
+
+
+async def test_secuencia_respuestas_automaticas_distintas_no_genera_bucle_y_reanuda_con_humano(construir_runtime):
+    payload_base = cargar('instagram_respuesta_historia')
+    entrada_base = payload_base['entry'][0]['messaging'][0]
+
+    # Guion del LLM: solo debe invocarse cuando finalmente llega la consulta humana genuina
+    llm = ScriptLLM(elegir('contacto'))
+    _, runtime, cliente = construir_runtime(llm, entrada_base)
+
+    # Secuencia de mensajes automáticos entrantes con contenido distinto y sin mención/adjunto
+    mensajes_auto = [
+        ('mid-auto-1', '¡Hola! Gracias por escribirnos. En este momento no estamos disponibles.', 1000),
+        ('mid-auto-2', 'Nuestro horario de atención es de lunes a viernes de 9 a 18 hs.', 2000),
+        ('mid-auto-3', 'Dejanos tu mensaje y te responderemos a la brevedad.', 3000),
+    ]
+
+    eventos_auto = []
+    for mid, texto, ts_offset in mensajes_auto:
+        payload = cargar('instagram_respuesta_historia')
+        # Limpiar referencia a historia para que ingrese como mensaje directo de texto ordinario
+        payload['entry'][0]['messaging'][0]['message'].pop('reply_to', None)
+        payload['entry'][0]['messaging'][0]['message']['mid'] = mid
+        payload['entry'][0]['messaging'][0]['message']['text'] = texto
+        payload['entry'][0]['messaging'][0]['timestamp'] = entrada_base['timestamp'] + ts_offset
+        [ev] = normalizar_eventos(payload, runtime.cuentas['instagram'])
+        eventos_auto.append(ev)
+
+    await runtime.store.guardar_eventos(eventos_auto)
+
+    # Procesar la secuencia de respuestas automáticas: no deben generar respuestas salientes
+    for ev in eventos_auto:
+        assert await runtime.consumidor.paso()
+        assert await runtime.store.estado(ev.key) == 'done'
+
+    assert len(cliente.enviados) == 0, 'Las respuestas automáticas entrantes no deben generar mensajes salientes'
+    assert llm.cantidad == 0, 'El LLM no debe ser invocado ante mensajes automáticos de bot'
+
+    # Consulta humana posterior que comprueba reanudación normal del servicio
+    payload_humano = cargar('instagram_respuesta_historia')
+    payload_humano['entry'][0]['messaging'][0]['message'].pop('reply_to', None)
+    payload_humano['entry'][0]['messaging'][0]['message']['mid'] = 'mid-humano-4'
+    payload_humano['entry'][0]['messaging'][0]['message']['text'] = 'Hola, quisiera saber los medios de contacto institucional'
+    payload_humano['entry'][0]['messaging'][0]['timestamp'] = entrada_base['timestamp'] + 4000
+    [ev_humano] = normalizar_eventos(payload_humano, runtime.cuentas['instagram'])
+
+    await runtime.store.guardar_eventos([ev_humano])
+    assert await runtime.consumidor.paso()  # preparación
+    assert await runtime.consumidor.paso()  # entrega
+
+    assert llm.cantidad == 1
+    assert any(CORREO in m.texto for _, m in cliente.enviados if hasattr(m, 'texto'))
+
+
+async def test_consulta_humana_sobre_horario_no_se_suprime_como_respuesta_automatica(construir_runtime):
+    payload = cargar('instagram_respuesta_historia')
+    entrada = payload['entry'][0]['messaging'][0]
+    entrada['message'].pop('reply_to', None)
+    entrada['message']['mid'] = 'mid-horario-humano'
+    entrada['message']['text'] = 'Hola, quisiera saber el horario de atención'
+
+    llm = ScriptLLM(elegir('contacto'))
+    _, runtime, cliente = construir_runtime(llm, entrada)
+    [evento] = normalizar_eventos(payload, runtime.cuentas['instagram'])
+    await runtime.store.guardar_eventos([evento])
+
+    assert await runtime.consumidor.paso()
+    assert await runtime.consumidor.paso()
+
+    assert llm.cantidad == 1
+    assert any(CORREO in m.texto for _, m in cliente.enviados if hasattr(m, 'texto'))
