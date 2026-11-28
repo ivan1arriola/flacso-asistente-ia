@@ -699,3 +699,92 @@ async def test_referencia_graph_con_titulo_contradictorio_no_abre_ni_enfoca_ofer
     assert llm.cantidad == 0
     sesion = await runtime.aplicacion.sesiones.load(evento.conversation_id)
     assert sesion.estado.foco is None
+
+
+@pytest.mark.parametrize('texto', [
+    '👏',
+    '¡Muchas gracias!',
+    'Gracias por la invitación',
+    'Gracias por la información',
+    'Qué lindo el programa',
+    'Qué lindo el programa!',
+    'No quiero saber el precio',
+])
+async def test_mencion_en_historia_sin_pedido_academico_no_responde_ni_abre_consulta(construir_runtime, texto):
+    payload = cargar('instagram_publicacion_compartida')
+    entrada = payload['entry'][0]['messaging'][0]
+    entrada['message']['text'] = texto
+    entrada['message']['attachments'] = [
+        {'type': 'story_mention', 'payload': {'url': 'https://cdn.example.test/recurso'}},
+    ]
+    llm = ScriptLLM()
+    _, runtime, cliente = construir_runtime(llm, entrada)
+    [evento] = normalizar_eventos(payload, runtime.cuentas['instagram'])
+    assert evento.referencia_tipo == 'mencion_historia'
+    await runtime.store.guardar_eventos([evento])
+    assert await runtime.consumidor.paso()
+    assert not await runtime.consumidor.paso()
+    assert not cliente.enviados
+    assert llm.cantidad == 0
+    assert await runtime.store.estado(evento.key) == 'done'
+    sesion = await runtime.aplicacion.sesiones.load(evento.conversation_id)
+    assert sesion.estado.foco is None
+    assert sesion.estado.informacion is None
+
+
+@pytest.mark.parametrize('texto', [
+    '¿Cómo me comunico con FLACSO?',
+    'Quiero saber el horario',
+    'Tienen fechas de inicio',
+    'Me pasan el plan de estudios',
+    'Hay cupos disponibles',
+    'Gracias. ¿Cuándo empiezan?',
+])
+async def test_mencion_en_historia_con_pregunta_explicita_responde(construir_runtime, texto):
+    payload = cargar('instagram_publicacion_compartida')
+    entrada = payload['entry'][0]['messaging'][0]
+    entrada['message']['text'] = texto
+    entrada['message']['attachments'] = [
+        {'type': 'story_mention', 'payload': {'url': 'https://cdn.example.test/recurso'}},
+    ]
+    llm = ScriptLLM(elegir('contacto'))
+    _, runtime, cliente = construir_runtime(llm, entrada)
+    [evento] = normalizar_eventos(payload, runtime.cuentas['instagram'])
+    assert evento.referencia_tipo == 'mencion_historia'
+    await runtime.store.guardar_eventos([evento])
+    assert await runtime.consumidor.paso()
+    assert await runtime.consumidor.paso()
+    assert any(CORREO in m.texto for _, m in cliente.enviados if hasattr(m, 'texto'))
+    assert llm.cantidad == 1
+    [(_, _, turns)] = llm.llamadas
+    assert turns[-2].text == '(mencionó a FLACSO en una historia)'
+    assert turns[-1].text.startswith(texto)
+
+
+async def test_mencion_en_historia_con_disparador_no_responde_sin_solicitud(construir_runtime):
+    payload = cargar('instagram_publicacion_compartida')
+    entrada = payload['entry'][0]['messaging'][0]
+    entrada['message']['text'] = 'Gracias por la información'
+    entrada['message']['attachments'] = [{
+        'type': 'story_mention',
+        'payload': {'id': '18000000000000001', 'url': 'https://cdn.example.test/recurso'},
+    }]
+    llm = ScriptLLM()
+    _, runtime, cliente = construir_runtime(llm, entrada)
+    await runtime.disparadores.guardar(
+        Disparador('historia-global', ('información',), 'ficha_programa', {'programa': SALUD}),
+    )
+    await runtime.disparadores.guardar(
+        Disparador('historia-id', (), 'ficha_programa', {'programa': SALUD}, '18000000000000001'),
+    )
+    [evento] = normalizar_eventos(payload, runtime.cuentas['instagram'])
+    assert evento.referencia_tipo == 'mencion_historia'
+    await runtime.store.guardar_eventos([evento])
+    assert await runtime.consumidor.paso()
+    assert not await runtime.consumidor.paso()
+    assert not cliente.enviados
+    assert llm.cantidad == 0
+    assert await runtime.store.estado(evento.key) == 'done'
+    sesion = await runtime.aplicacion.sesiones.load(evento.conversation_id)
+    assert sesion.estado.foco is None
+    assert sesion.estado.informacion is None
