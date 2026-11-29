@@ -55,8 +55,8 @@ la URL de verificación puede contener el token. No se ejecutó un despliegue p�
 
 ## Configuración
 
-Usar los nombres exactos de `.env.example`. Secretos nuevos con representación enmascarada
-en `Settings`; no se guardan en la cola.
+Configurá los canales desde `/admin/configuracion` o usá los nombres de la tabla si necesitás fijar
+valores en `.env`. Los secretos se enmascaran en `Settings` y quedan fuera de la cola.
 
 | Variable | Uso |
 |---|---|

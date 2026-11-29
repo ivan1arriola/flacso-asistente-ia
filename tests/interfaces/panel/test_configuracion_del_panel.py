@@ -1,5 +1,6 @@
 """Configuración editable: almacén, configuración viva, Zona de riesgo, secciones y permisos por rol."""
 
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
@@ -398,6 +399,8 @@ async def test_pagina_cuando_la_ve_un_editor_no_muestra_la_zona_de_riesgo_y_su_p
     for variable in RIESGO:
         assert f"<code>{variable}</code>" not in pagina
     assert "<code>gemini_model</code>" in pagina
+    assert "Definido · valor oculto" in pagina and "Sin definir" in pagina
+    assert "Configuración base" in pagina
     r = await http.post("/admin/configuracion", data={
         "csrf": csrf, "v__meta_send_enabled": "true", "confirmacion": "CONFIRMAR"})
     assert r.status_code == 403 and config_panel.config.efectivos.meta_send_enabled is False
@@ -411,7 +414,33 @@ async def test_pagina_cuando_hay_secretos_configurados_nunca_los_muestra(config_
     pagina = (await http.get("/admin/configuracion")).text
     for secreto in (TOKEN_CONSULTAS, CLAVE_GEMINI, TOKEN, "verificador-secreto"):
         assert secreto not in pagina
-    assert "configurada" in pagina
+    clave = pagina.split('id="estado-gemini_api_key">')[1].split('</div>', 1)[0]
+    assert "Definido · valor oculto" in clave and "Configuración base" in clave
+    token = pagina.split('id="estado-meta_verify_token">')[1].split('</div>', 1)[0]
+    assert "Definido · valor oculto" in token and "Guardado en el panel" in token
+
+
+async def test_pagina_distingue_valores_vacios_de_opciones_desactivadas(config_panel):
+    http = config_panel.http
+    await _csrf_config(http)
+    pagina = (await http.get("/admin/configuracion")).text
+    for variable in ("gemini_fallback_model", "meta_messenger_access_token"):
+        assert f'id="estado-{variable}"><span class="estado-tag">Sin definir</span>' in pagina
+    assert 'id="estado-meta_send_enabled"><span class="estado-tag estado-activo">Definido</span>' in pagina
+    assert '<option value="false" selected>No</option>' in pagina
+
+
+async def test_la_configuracion_carga_los_campos_bloqueados_con_accion_por_valor(config_panel):
+    http = config_panel.http
+    await _csrf_config(http)
+    pagina = (await http.get("/admin/configuracion")).text
+    for variable in EDITABLES:
+        control = re.search(rf'<(?:input|select) id="cfg-{variable}"[^>]*>', pagina)
+        assert control and " disabled" in control.group()
+        assert f'aria-controls="cfg-{variable}"' in pagina
+    assert 'data-editar-config="Redefinir" aria-controls="cfg-gemini_api_key"' in pagina
+    assert 'data-editar-config="Definir" aria-controls="cfg-gemini_fallback_model"' in pagina
+    assert 'name="borrar__gemini_api_key" value="si" disabled' in pagina
 
 
 async def test_pagina_cuando_se_arma_tiene_la_seccion_servidor_con_su_advertencia(config_panel):
@@ -460,7 +489,7 @@ async def test_pagina_cuando_hay_historial_lo_muestra_sin_valores(config_panel):
     await http.post("/admin/configuracion", data={"csrf": csrf, "v__rate_limit_max_messages": "20"})
     await http.post("/admin/configuracion", data={"csrf": csrf, "restaurar__rate_limit_max_messages": "si"})
     pagina = (await http.get("/admin/configuracion")).text
-    assert "Últimos cambios" in pagina and "volvió al .env" in pagina and "rate_limit_max_messages" in pagina
+    assert "Últimos cambios" in pagina and "restauró el valor base" in pagina and "rate_limit_max_messages" in pagina
 
 
 async def test_pagina_cuando_no_hay_configuracion_viva_es_solo_lectura_y_el_admin_ve_la_zona_de_riesgo(panel):

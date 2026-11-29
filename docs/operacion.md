@@ -32,7 +32,13 @@ Para PostgreSQL local, en `.env`:
 
 ## Configuración
 
-Se lee de `.env` (ver `.env.example`; **nunca se commitea**) o de variables de entorno.
+Para usar la consola, copiá `.env.example` y completá `GEMINI_API_KEY`. Guardá en `.env` solo los
+valores que necesites definir o cambiar respecto de los predeterminados. También podés usar variables
+de entorno. **Nunca commitees `.env`.**
+
+Para editar la configuración desde el panel, usá `DATABASE_URL` con una base persistente. Si todavía
+no hay usuarios activos, configurá `ADMIN_TOKEN` para el primer acceso. Con el panel habilitado podés
+cargar desde ahí los valores de Gemini, Meta y Telegram, además de ajustar límites y retención.
 
 | Variable | Por defecto | Qué hace |
 |---|---|---|
@@ -121,9 +127,12 @@ Los usuarios con rol `admin` pueden ajustar variables operativas directamente de
 - **Registro institucional (`FLACSO_INQUIRIES_TOKEN`):** token para registrar pedidos de información reales que disparan correos en Mautic.
 - **Envíos reales (`META_SEND_ENABLED`):** solo un administrador puede encenderlo, marcando obligatoriamente una casilla de confirmación explícita.
 
+Elegí «Redefinir» o «Definir» para habilitar un campo. «Cancelar» descarta lo escrito en ese campo.
+Los cambios se guardan al pulsar «Aplicar cambios».
+
 **Prioridad y persistencia:**
-1. Los valores guardados desde el panel se persisten en la tabla `configuracion_panel` de PostgreSQL y tienen prioridad sobre el `.env`.
-2. Para revertir cualquier variable a su valor original del `.env`, se tilda «Volver al valor del .env» en el formulario.
+1. Los valores guardados desde el panel se persisten en la tabla `configuracion_panel` de la base y tienen prioridad sobre la configuración base, que reúne las variables del entorno, el `.env` y los valores predeterminados.
+2. Para quitar un valor guardado en el panel, tildá «Usar el valor de la configuración base» en el campo correspondiente.
 3. Se mantiene una bitácora de auditoría en la tabla `configuracion_cambios` visible en pantalla («Últimos cambios»), que registra fecha UTC, usuario responsable, nombre de variable y acción (`cambio` o `restaurar`), sin registrar nunca valores ni secretos.
 4. Las variables de infraestructura crítica (`DATABASE_URL`, `ADMIN_TOKEN`, `ADMIN_SESSION_SECRET`, `ENTORNO`, `WORDPRESS_BASE_URL`, `TIMEZONE`, `INSCRIPCIONES_EMAIL`) se modifican por SSH en el servidor.
 5. Los usuarios con rol `editor` únicamente pueden consultar el estado de la configuración en modo de solo lectura.
@@ -167,6 +176,10 @@ mensaje indica el respaldo: copiarlo sobre `.env` y recrear el servicio a mano. 
 > actividad. `status` muestra el estado del **archivo**, no el de un contenedor ya en ejecución.
 
 ## Arranque en producción y backups
+
+Para un despliegue nuevo con `deploy/compose.production.yml`, definí `ENTORNO=produccion`,
+`POSTGRES_PASSWORD`, `RELEASE_ID`, `DATABASE_URL` y `GEMINI_API_KEY` en el `.env` del servidor.
+Agregá `ADMIN_TOKEN` si necesitás habilitar el primer acceso al panel.
 
 Con `ENTORNO=produccion` el servicio **no arranca** si falta `GEMINI_API_KEY`, si `DATABASE_URL` no es
 PostgreSQL, o si se habilitan envíos reales (`META_SEND_ENABLED=true`) sin `FLACSO_INQUIRIES_TOKEN` o

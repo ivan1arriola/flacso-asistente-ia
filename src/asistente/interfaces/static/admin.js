@@ -23,6 +23,37 @@
     }
   });
 
+  document.addEventListener("click", function (ev) {
+    var boton = ev.target.closest("[data-editar-config]");
+    if (!boton) return;
+
+    var control = document.getElementById(boton.getAttribute("aria-controls"));
+    var opciones = boton.closest(".campo-config").querySelector(".campo-opciones");
+    var editar = control.disabled;
+    control.disabled = !editar;
+    boton.firstElementChild.textContent = editar ? "Cancelar" : boton.dataset.editarConfig;
+
+    if (opciones) {
+      opciones.hidden = !editar;
+      opciones.querySelectorAll("input").forEach(function (casilla) {
+        casilla.disabled = !editar;
+        if (!editar) casilla.checked = casilla.defaultChecked;
+      });
+    }
+
+    if (editar) {
+      control.focus();
+      return;
+    }
+    if (control instanceof HTMLSelectElement) {
+      var opcion = control.querySelector("option[selected]");
+      control.selectedIndex = opcion ? opcion.index : 0;
+    } else {
+      control.value = control.defaultValue;
+    }
+    boton.focus();
+  });
+
   function inicializarPalabras() {
     var form = document.getElementById("form-disparador");
     if (!form) {

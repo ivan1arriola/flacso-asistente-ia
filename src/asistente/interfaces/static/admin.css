@@ -638,6 +638,10 @@ fieldset.panel-config > legend {
   white-space: nowrap;
 }
 
+.panel-config .tabla-responsiva {
+  overflow-wrap: anywhere;
+}
+
 .seccion-cabecera {
   display: flex;
   align-items: center;
@@ -772,11 +776,25 @@ fieldset.panel-config > legend {
   cursor: pointer;
 }
 
-.campo-etiqueta-fila {
+.campo-estado {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.campo-entrada {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
+}
+
+.campo-entrada > button {
+  min-height: 44px;
+  padding-inline: 10px;
+  font-size: 0.82rem;
 }
 
 .etiqueta-nombre {
@@ -792,7 +810,8 @@ fieldset.panel-config > legend {
 
 .campo-config .ayuda-campo code {
   font-size: 0.76rem;
-  color: #64748b;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
@@ -816,10 +835,20 @@ fieldset.panel-config > legend {
   outline: none;
 }
 
+.campo-config .campo-entrada > :disabled {
+  background: var(--surface-alt);
+  opacity: 1;
+  -webkit-text-fill-color: var(--text);
+}
+
 .campo-opciones {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.campo-opciones[hidden] {
+  display: none;
 }
 
 label.casilla {

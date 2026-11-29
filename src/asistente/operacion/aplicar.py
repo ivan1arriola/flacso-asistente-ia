@@ -88,7 +88,7 @@ def _aplicar(ruta_env, pendiente, huella_esperada, entorno, omitir_sonda, conser
         candidato = activo.con_cambios(cambios)
         final = candidato.valores()
         # 2. Mismas reglas que el servicio.
-        validar_con_settings(final)
+        settings = validar_con_settings(final)
     except ErrorConfiguracion as error:
         return Resultado("rechazado", str(error))
 
@@ -96,10 +96,9 @@ def _aplicar(ruta_env, pendiente, huella_esperada, entorno, omitir_sonda, conser
     if not omitir_sonda:
         avisar("Probando Gemini con la configuración nueva…")
         try:
-            clave = final.get("GEMINI_API_KEY", "")
-            nivel = final.get("GEMINI_THINKING_LEVEL", "minimal")
-            for modelo in filter(None, (final.get("GEMINI_MODEL", ""), final.get("GEMINI_FALLBACK_MODEL", ""))):
-                entorno.sonda_gemini(clave, modelo, nivel)
+            clave = settings.gemini_api_key.get_secret_value()
+            for modelo in filter(None, (settings.gemini_model, settings.gemini_fallback_model)):
+                entorno.sonda_gemini(clave, modelo, settings.gemini_thinking_level)
         except ErrorSonda as error:
             return Resultado("rechazado", f"Gemini no aceptó la configuración ({error}). No se cambió nada.")
 
