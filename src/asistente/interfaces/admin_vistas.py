@@ -953,42 +953,79 @@ _SUBTITULOS_CONFIG = {
 }
 
 
+def _valor_config_definido(valor: str, secreto: bool) -> bool:
+    return valor == "configurada" if secreto else bool(valor.strip())
+
+
+def _estado_valor_config(definido: bool, secreto: bool) -> str:
+    if not definido:
+        return '<span class="estado-tag">Sin definir</span>'
+    texto = "Definido · valor oculto" if secreto else "Definido"
+    return f'<span class="estado-tag estado-activo">{texto}</span>'
+
+
+def _origen_config(c: CampoConfig) -> str:
+    return "Guardado en el panel" if c.origen == "panel" else "Configuración base"
+
+
+def _valor_config_lectura(valor: str, secreto: bool) -> str:
+    definido = _valor_config_definido(valor, secreto)
+    if definido and not secreto:
+        return f'<strong>{_esc(valor)}</strong>'
+    return _estado_valor_config(definido, secreto)
+
+
 def _control_config(c: CampoConfig) -> str:
     nombre = f"v__{c.variable}"
     ident = f"cfg-{c.variable}"
+    descripcion = f'aria-describedby="estado-{c.variable}"'
     if c.tipo == "secreto":
-        texto = "configurada: dejá vacío para no cambiarla" if c.valor == "configurada" else "vacía"
-        control = (f'<input id="{ident}" type="password" name="{nombre}" autocomplete="new-password" '
-                   f'placeholder="{_esc(texto)}">')
-        if c.valor == "configurada":
-            control += (f'<label class="casilla"><input type="checkbox" name="borrar__{_esc(c.variable)}" value="si">'
-                        "Borrarla</label>")
-        return control
+        return (
+            f'<input id="{ident}" type="password" name="{nombre}" autocomplete="new-password" '
+            f'{descripcion} disabled>'
+        )
     if c.tipo in ("bool", "opcion"):
         valores = (("true", "Sí"), ("false", "No")) if c.tipo == "bool" else tuple((o, o) for o in c.opciones)
         opciones = "".join(
             f'<option value="{_esc(v)}"{" selected" if v == c.valor else ""}>{_esc(t)}</option>' for v, t in valores
         )
-        return f'<select id="{ident}" name="{nombre}">{opciones}</select>'
+        return f'<select id="{ident}" name="{nombre}" {descripcion} disabled>{opciones}</select>'
     modo = ' inputmode="decimal"' if c.tipo == "numero" else ""
-    return f'<input id="{ident}" type="text" name="{nombre}" value="{_esc(c.valor)}"{modo} autocomplete="off">'
+    return (f'<input id="{ident}" type="text" name="{nombre}" value="{_esc(c.valor)}"{modo} '
+            f'autocomplete="off" {descripcion} disabled>')
 
 
 def _campo_config(c: CampoConfig) -> str:
     etiqueta = _ETIQUETAS_CONFIG.get(c.variable, c.variable)
-    origen = ('<span class="estado-tag estado-activo">fijada en el panel</span>' if c.origen == "panel"
-              else '<span class="estado-tag">del .env</span>')
-    restaurar = (f'<label class="casilla"><input type="checkbox" name="restaurar__{_esc(c.variable)}" value="si">'
-                 "Volver al valor del .env</label>") if c.origen == "panel" else ""
+    variable = _esc(c.variable)
+    secreto = c.tipo == "secreto"
+    definido = _valor_config_definido(c.valor, secreto)
+    accion = "Redefinir" if definido else "Definir"
+    opciones = []
+    if secreto and definido:
+        opciones.append(
+            '<span class="ayuda-campo">Dejá el campo vacío para conservarlo.</span>'
+            f'<label class="casilla"><input type="checkbox" name="borrar__{variable}" value="si" disabled>'
+            "Dejar el valor sin definir</label>"
+        )
+    if c.origen == "panel":
+        opciones.append(
+            f'<label class="casilla"><input type="checkbox" name="restaurar__{variable}" value="si" disabled>'
+            "Usar el valor de la configuración base</label>"
+        )
+    acciones = f'<div class="campo-opciones" hidden>{"".join(opciones)}</div>' if opciones else ""
     return (
         '<div class="campo-config">'
-        f'<label for="cfg-{_esc(c.variable)}">'
-        '<div class="campo-etiqueta-fila">'
+        f'<label for="cfg-{variable}">'
         f'<span class="etiqueta-nombre">{_esc(etiqueta)}</span>'
-        f'{origen}'
-        '</div>'
         f'<span class="ayuda-campo"><code>{_esc(c.variable.upper())}</code></span></label>'
-        f"{_control_config(c)}{restaurar}"
+        f'<div class="campo-estado" id="estado-{variable}">'
+        f'{_estado_valor_config(definido, secreto)}'
+        f' <span>{_origen_config(c)}</span></div>'
+        f'<div class="campo-entrada">{_control_config(c)}'
+        f'<button type="button" class="btn-secundario" data-editar-config="{accion}" aria-controls="cfg-{variable}">'
+        f'<span>{accion}</span><span class="visualmente-oculto"> {_esc(etiqueta)}</span></button></div>'
+        f'{acciones}'
         "</div>"
     )
 
@@ -1021,10 +1058,10 @@ def vista_configuracion(
             '<div class="aviso-info" role="status">'
             f'<span class="alerta-icono">{_svg_info()}</span>'
             '<div class="alerta-contenido">'
-            "Los cambios se aplican al guardar, sin reiniciar el servicio. Antes se valida todo y, si cambia Gemini, "
-            "se lo prueba. Lo que se fija acá tiene prioridad sobre el <code>.env</code> y sobre <code>asistente-config</code>. "
-            "Los secretos nunca se muestran. <strong>Guardar reinicia la recepción de mensajes y comentarios:</strong> "
-            "se espera hasta 30 segundos a que termine lo que se está procesando y, si no termina, ese mensaje queda en revisión."
+            "Los cambios se validan y se aplican sin reiniciar el servicio. Si cambiás Gemini, se prueba la conexión. "
+            "Los valores del panel tienen prioridad sobre la configuración base (variables del servidor y valores predeterminados). "
+            "<strong>Guardar reinicia la recepción de mensajes y comentarios.</strong> "
+            "Los mensajes en curso pasan a revisión si no terminan en 30 segundos."
             '</div>'
             '<button type="button" class="btn-cerrar-alerta" aria-label="Cerrar aviso">&times;</button>'
             '</div>'
@@ -1083,7 +1120,7 @@ def vista_configuracion(
                 extra = (
                     '<div class="campo-config"><label for="cfg-confirmacion"><span class="etiqueta-nombre">Confirmación</span>'
                     '<span class="ayuda-campo">Para cambiar cualquiera de estas opciones escribí <code>CONFIRMAR</code> '
-                    "(también al volver al valor del .env).</span></label>"
+                    "(también al restaurar el valor base).</span></label>"
                     '<input id="cfg-confirmacion" type="text" name="confirmacion" autocomplete="off"></div>'
                 )
             bloques.append(
@@ -1119,8 +1156,8 @@ def vista_configuracion(
         filas = "".join(
             "<tr>"
             f'<td data-label="Variable"><code>{_esc(c.variable)}</code></td>'
-            f'<td data-label="Valor"><strong>{_esc(c.valor)}</strong></td>'
-            f'<td data-label="Origen">{_esc(c.origen)}</td>'
+            f'<td data-label="Valor actual">{_valor_config_lectura(c.valor, c.tipo == "secreto")}</td>'
+            f'<td data-label="Origen">{_origen_config(c)}</td>'
             "</tr>"
             for c in campos
             if sesion.rol == "admin" or c.variable not in RIESGO
@@ -1135,14 +1172,14 @@ def vista_configuracion(
             '</div>'
             '</div>'
             '<table class="tabla-responsiva">'
-            "<thead><tr><th>Variable</th><th>Valor</th><th>Origen</th></tr></thead>"
+            "<thead><tr><th>Variable</th><th>Valor actual</th><th>Origen</th></tr></thead>"
             f"<tbody>{filas}</tbody></table></section>"
         )
 
     filas_fijas = "".join(
         "<tr>"
         f'<td data-label="Variable"><code>{_esc(variable)}</code></td>'
-        f'<td data-label="Valor"><strong>{_esc(valor)}</strong></td>'
+        f'<td data-label="Valor actual">{_valor_config_lectura(valor, nota == "secreto")}</td>'
         f'<td data-label="Nota">{_esc(nota)}</td>'
         "</tr>"
         for variable, valor, nota in fijas
@@ -1156,7 +1193,7 @@ def vista_configuracion(
         f'<p class="seccion-subtitulo">{_esc(_SUBTITULOS_CONFIG["Solo por SSH"])}</p>'
         '</div>'
         '</div>'
-        '<table class="tabla-responsiva"><thead><tr><th>Variable</th><th>Valor</th><th>Nota</th></tr></thead>'
+        '<table class="tabla-responsiva"><thead><tr><th>Variable</th><th>Valor actual</th><th>Nota</th></tr></thead>'
         f"<tbody>{filas_fijas}</tbody></table></section>"
     )
 
@@ -1166,7 +1203,7 @@ def vista_configuracion(
             f'<td data-label="Fecha">{_esc(str(h.get("fecha", ""))[:16])}</td>'
             f'<td data-label="Usuario">{_esc(h.get("usuario", ""))}</td>'
             f'<td data-label="Variable"><code>{_esc(h.get("variable", ""))}</code></td>'
-            f'<td data-label="Acción">{"volvió al .env" if h.get("accion") == "restaurar" else "cambio"}</td>'
+            f'<td data-label="Acción">{"restauró el valor base" if h.get("accion") == "restaurar" else "cambio"}</td>'
             "</tr>"
             for h in historial
         )

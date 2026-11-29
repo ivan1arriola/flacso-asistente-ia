@@ -9,6 +9,10 @@ nombran la variable pero nunca repiten el valor.
 import re
 from dataclasses import dataclass
 
+from pydantic import ValidationError
+
+from asistente.config import Settings
+
 
 class ErrorConfiguracion(ValueError):
     """Un cambio no válido. El mensaje es seguro de mostrar: no incluye valores."""
@@ -68,14 +72,10 @@ def validar_cambios(cambios: dict[str, str]) -> dict[str, str]:
     return {nombre: VARIABLES[nombre].validar(valor) for nombre, valor in cambios.items()}
 
 
-def validar_con_settings(valores: dict[str, str]) -> None:
+def validar_con_settings(valores: dict[str, str]) -> Settings:
     """Comprueba el conjunto final con el mismo `Settings` que usa el servicio."""
-    from pydantic import ValidationError
-
-    from asistente.config import Settings
-
     try:
-        Settings(_env_file=None, **{k.lower(): v for k, v in valores.items() if k in VARIABLES})
+        return Settings(_env_file=None, **{k.lower(): v for k, v in valores.items() if k in VARIABLES})
     except ValidationError as error:
         campos = sorted({str(e["loc"][0]).upper() for e in error.errors() if e["loc"]})
         raise ErrorConfiguracion("La configuración resultante no es válida: " + ", ".join(campos) + ".") from None

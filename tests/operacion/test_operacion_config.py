@@ -380,6 +380,17 @@ def test_si_gemini_rechaza_la_configuracion_no_se_toca_nada(env):
     assert CLAVE_NUEVA not in resultado.mensaje
 
 
+def test_al_cambiar_la_clave_con_un_env_minimo_se_prueba_el_modelo_predeterminado(env, monkeypatch):
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    monkeypatch.delenv("GEMINI_FALLBACK_MODEL", raising=False)
+    env.write_text(f"GEMINI_API_KEY={CLAVE_VIEJA}\n", encoding="utf-8")
+    entorno = EntornoFalso(sonda_falla=404)
+    resultado = aplicar(env, preparar(env, GEMINI_API_KEY=CLAVE_NUEVA), entorno)
+    assert resultado.estado == "rechazado"
+    assert entorno.sondas == [(CLAVE_NUEVA, "gemini-3.5-flash-lite")]
+    assert ArchivoEnv.leer(env).valores()["GEMINI_API_KEY"] == CLAVE_VIEJA
+
+
 def test_se_puede_omitir_la_sonda(env):
     entorno = EntornoFalso(sonda_falla=500)
     resultado = aplicar(env, preparar(env, GEMINI_MODEL="gemini-3.5-flash"), entorno, omitir_sonda=True)
