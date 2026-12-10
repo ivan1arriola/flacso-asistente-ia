@@ -579,3 +579,35 @@ async def test_una_publicacion_de_facebook_se_consulta_con_el_cliente_de_la_pagi
     assert fila["epigrafe"] == "Diplomado DEPPI" and len(e.telegram.mensajes) == 1
     assert e.instagram.por_id == {}  # el cliente de Instagram no se usó para un id de Facebook
     await cerrar(e)
+
+
+# --- Anuncios de Facebook en el barrido diario --------------------------------------------------------
+
+
+async def test_buscar_nuevas_incluye_las_publicaciones_de_anuncios_de_la_pagina(construir):
+    e = construir(instagram=InstagramFalso([publicacion(111, "De Instagram")]))
+    e.servicio.facebook = InstagramFalso([publicacion("100200_555", "Anuncio DEPPI"), publicacion("100200_1", dias=40)])
+    assert await e.servicio.buscar_nuevas() == (2, "")
+    assert (await e.store.obtener("100200_555"))["estado"] != "pendiente"
+    assert (await e.store.obtener("100200_1"))["estado"] == "sin_vinculo"
+
+
+async def test_buscar_nuevas_si_facebook_falla_avisa_lo_de_instagram_y_muestra_el_error(construir):
+    e = construir(instagram=InstagramFalso([publicacion(111, "Uno")]))
+    e.servicio.facebook = InstagramFalso(error="http_403:200")
+    assert await e.servicio.buscar_nuevas() == (1, "")
+    assert e.servicio.ultimo_error == "Facebook (http_403:200)"
+
+
+async def test_buscar_nuevas_si_fallan_las_dos_fuentes_devuelve_el_primer_error(construir):
+    e = construir(instagram=InstagramFalso(error="http_401:190"))
+    e.servicio.facebook = InstagramFalso(error=TimeoutError())
+    assert await e.servicio.buscar_nuevas() == (0, "http_401:190")
+    assert e.servicio.ultimo_error == "Instagram (http_401:190); Facebook (TimeoutError)"
+
+
+async def test_buscar_nuevas_sin_nada_que_avisar_muestra_el_error_de_facebook_una_sola_vez(construir):
+    e = construir(instagram=InstagramFalso([]))
+    e.servicio.facebook = InstagramFalso(error="http_403:200")
+    assert await e.servicio.buscar_nuevas() == (0, "")
+    assert e.servicio.ultimo_error == "Facebook (http_403:200)"
