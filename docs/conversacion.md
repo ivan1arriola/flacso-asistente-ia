@@ -168,6 +168,12 @@ confirmación por inactividad con `RETENTION_EXPIRATION_ENABLED=true`, un «sí�
 resumen antes del envío. Si la persona hace otra pregunta en medio, se atiende normalmente y el
 pedido queda abierto. Antes de enviar, se vuelve a mostrar el resumen y se pide su conformidad.
 
+Tras «¿Qué dato desea corregir?» se ofrecen «Volver al resumen» y «Cancelar pedido»; un «Cancelar» a
+secas en ese paso vuelve al resumen (con una confirmación nueva) y solo la cancelación explícita
+(«No quiero recibir más información») cierra el pedido. Después de registrar, un «Sí, enviar»
+repetido en el turno siguiente se responde con un aviso fijo («ya quedó registrada») sin consultar al
+modelo ni reabrir la captura; el recibo (`registro_reciente`) vale un solo turno y no guarda datos personales.
+
 **Datos personales.** El modelo recibe lo que la persona escribe para poder interpretarlo, pero en
 el historial guardado esos mensajes y las respuestas que los contienen quedan redactados
 (`(datos para el pedido de información)`). No se escriben en los logs (en modo prueba solo se

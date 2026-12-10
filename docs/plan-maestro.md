@@ -469,3 +469,22 @@ bloqueos: []
 requiere_aprobacion: false
 siguiente: F1.1
 ```
+
+```yaml
+paquete: F1.1
+estado: PR abierto
+sha_base: 359575f
+issues: [78, 34, 36]
+regresiones: [R01, R02]
+evidencia:
+  - "Recibo de un turno (EstadoConversacion.registro_reciente, evento ConsultaRegistrada): un «Sí, enviar» o token repetido tras registrar responde TEXTO_YA_REGISTRADA sin IA y sin reabrir la captura."
+  - "En la corrección se ofrecen «Volver al resumen» y «Cancelar pedido»; «Cancelar» a secas vuelve al resumen con una confirmación nueva; la cancelación explícita cierra el pedido."
+comandos_y_resultados:
+  - comando: "pytest -q --cov-fail-under=97 (PostgreSQL 17, BACKUP_TEST_POSTGRES=1, en ubuntu-local)"
+    resultado: "1957 passed, 2 xfailed (R04, R09), cobertura 97,89 %"
+riesgos:
+  - "El recibo solo se consume en un turno ordinario; una apertura por comentario en medio no lo limpia. Efecto: un «sí» posterior recibe el aviso «ya quedó registrada»."
+cambios_de_esquema: "Campo nuevo registro_reciente en la sesión serializada; las sesiones sin la clave se leen con valor vacío."
+rollback: "Revertir el commit; las sesiones guardadas con la clave nueva se siguen leyendo, porque desde_dict ignora claves desconocidas."
+siguiente: "F1.2 (#46, #77, #99, #100) o cortesía y extracción (R04, R09)"
+```

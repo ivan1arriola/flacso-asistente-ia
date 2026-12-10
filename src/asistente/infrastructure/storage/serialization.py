@@ -72,6 +72,8 @@ def a_dict(sesion: Sesion) -> dict[str, Any]:
             "etapa": sesion.estado.etapa.value,
             "foco": _foco_a_dict(sesion.estado.foco),
             "pedido_expirado": sesion.estado.pedido_expirado,
+            "registro_reciente": sesion.estado.registro_reciente,
+            "registro_simulado": sesion.estado.registro_simulado,
             "informacion": (
                 {
                     "etapa": informacion.etapa.value,
@@ -111,6 +113,8 @@ def desde_dict(data: dict[str, Any]) -> Sesion:
         etapa=Etapa(data["estado"]["etapa"]),
         foco=_foco_desde_dict(data["estado"]["foco"]),
         pedido_expirado=bool(data["estado"].get("pedido_expirado", False)),
+        registro_reciente=str(data["estado"].get("registro_reciente", "")),
+        registro_simulado=bool(data["estado"].get("registro_simulado", False)),
         informacion=(
             ProcesoInformacion(
                 EtapaInformacion(informacion["etapa"]),

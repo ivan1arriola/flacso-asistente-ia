@@ -41,3 +41,14 @@ def test_pedido_guardado_bajo_la_clave_anterior_precios_se_recupera():
     data = a_dict(_con_pedido(DatosContacto(nombre="Lucía")))
     data["estado"]["precios"] = data["estado"].pop("informacion")
     assert desde_dict(data).estado.informacion.datos.nombre == "Lucía"
+
+
+def test_registro_reciente_vuelve_igual_y_una_sesion_vieja_sin_la_clave_se_lee():
+    sesion = Sesion(estado=EstadoConversacion(registro_reciente="abc123", registro_simulado=True))
+    datos = a_dict(sesion)
+    assert desde_dict(datos).estado.registro_reciente == "abc123"
+    assert desde_dict(datos).estado.registro_simulado
+    del datos["estado"]["registro_simulado"]
+    assert not desde_dict(datos).estado.registro_simulado
+    del datos["estado"]["registro_reciente"]
+    assert desde_dict(datos).estado.registro_reciente == ""
