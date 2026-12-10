@@ -490,7 +490,8 @@ class ProcesoInformacionFlow:
         opciones = (Opcion("Ver carta", url=carta),) if carta else ()
         # El recibo permite contestar un «Sí, enviar» repetido sin reabrir la captura de datos.
         return self._salida(
-            None, texto, opciones, redactar=True, eventos=(ConsultaRegistrada(proceso.id_resumen),)
+            None, texto, opciones, redactar=True,
+            eventos=(ConsultaRegistrada(proceso.id_resumen, simulada=resultado.estado == "simulada"),),
         )
 
     # --- Interpretación con IA -----------------------------------------------------

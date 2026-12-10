@@ -68,6 +68,7 @@ TEXTO_YA_REGISTRADA = (
     "Su consulta ya quedó registrada; no hace falta confirmarla de nuevo. "
     "Si quiere información de otro programa, indíquenos cuál."
 )
+TEXTO_YA_SIMULADA = "MODO PRUEBA: no se registró ninguna consulta ni se envió ningún correo."
 
 
 def texto_limite_frecuencia(pedido_activo: bool = False) -> str:

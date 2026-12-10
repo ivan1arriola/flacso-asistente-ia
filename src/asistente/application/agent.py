@@ -261,15 +261,17 @@ class Agent:
 
         recibo = sesion.estado.registro_reciente
         if recibo:
-            sesion.estado = replace(sesion.estado, registro_reciente="")
+            simulada = sesion.estado.registro_simulado
+            sesion.estado = replace(sesion.estado, registro_reciente="", registro_simulado=False)
             if sesion.estado.informacion is None and (
                 message.text.strip() == f"{PREFIJO_CONFIRMACION}{recibo}"
                 or _normalizar_frase(text) in _FRASES_REENVIO
             ):
                 # Se vuelve a dejar el recibo para cubrir también un tercer toque.
+                texto_recibo = vistas.TEXTO_YA_SIMULADA if simulada else vistas.TEXTO_YA_REGISTRADA
                 return self._cerrar(
                     sesion, text,
-                    Salida(vistas.TEXTO_YA_REGISTRADA, vistas.MENU_INICIAL, eventos=(ConsultaRegistrada(recibo),)),
+                    Salida(texto_recibo, vistas.MENU_INICIAL, eventos=(ConsultaRegistrada(recibo, simulada),)),
                 )
 
         estado = sesion.estado
