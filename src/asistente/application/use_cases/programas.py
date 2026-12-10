@@ -55,6 +55,13 @@ class BuscarProgramas:
                   and normalizar(c.modalidad) in equivalentes[modalidad]}
         return [p for p in programas if (p.categoria, p.id) in claves]
 
+    async def con_inscripcion_abierta(self, programas: list[ResumenPrograma], hoy: date) -> list[ResumenPrograma]:
+        """Los que tienen una convocatoria publicada, vigente y con la preinscripción abierta."""
+        claves = {(c.categoria, c.programa_id) for c in await self._programas.convocatorias()
+                  if c.publicada and c.preinscripcion_abierta and c.estado not in {'cancelada', 'finalizada'}
+                  and (c.fecha_fin is None or c.fecha_fin >= hoy)}
+        return [p for p in programas if (p.categoria, p.id) in claves]
+
     async def ejecutar(
         self,
         consulta: str,
