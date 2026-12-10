@@ -9,6 +9,7 @@ from helpers import ScriptLLM, armar, con_foco, elegir, interpretar, mensaje, se
 
 from asistente.application.messages import PREFIJO_CONFIRMACION
 from asistente.application.ports import Sesion
+from asistente.application.respuestas import vistas
 from asistente.domain.consulta_informacion import EtapaInformacion
 from asistente.domain.conversacion import EstadoConversacion
 from asistente.domain.programas import Categoria, Foco
@@ -67,7 +68,6 @@ async def test_r01_un_segundo_enviar_no_registra_de_nuevo_ni_reinicia_la_captura
     assert await _proceso(store) is None
 
 
-@pytest.mark.xfail(strict=True, reason="R01/IG-001: tras registrar no queda recibo; si el selector elige pedir_informacion ante el segundo «Sí, enviar», se reabre la captura")
 async def test_r01_si_el_modelo_elige_pedir_informacion_tras_registrar_no_reabre_la_captura():
     """R01 / IG-001 / #78: caso observado en conversaciones reales, el modelo elige pedir_informacion."""
     agente, store, registro, resumen = await _hasta_resumen(elegir("pedir_informacion"), *NO_ENTENDI)
@@ -79,7 +79,6 @@ async def test_r01_si_el_modelo_elige_pedir_informacion_tras_registrar_no_reabre
     assert await _proceso(store) is None
 
 
-@pytest.mark.xfail(strict=True, reason="R02/IG-002: «Cancelar» tras «Corregir un dato» cancela todo el pedido (TEXTO_CANCELADO, proceso None) y se pierden los datos")
 async def test_r02_cancelar_la_correccion_conserva_los_datos_y_el_pedido_abierto():
     """R02 / IG-002 / #34, #36: en revisión, «Corregir un dato» y luego «Cancelar» vuelve al resumen, no cancela todo."""
     agente, store, registro, _ = await _hasta_resumen(interpretar("continuar"), *NO_ENTENDI)
@@ -89,6 +88,42 @@ async def test_r02_cancelar_la_correccion_conserva_los_datos_y_el_pedido_abierto
     assert proceso is not None, f"se canceló todo: {r.texto!r}"
     assert proceso.datos.correo == "ana@example.com"
     assert len(registro.consultas) == 0
+
+
+async def test_r01_un_tercer_enviar_tambien_se_contesta_sin_ia():
+    agente, store, registro, resumen = await _hasta_resumen(elegir("pedir_informacion"), *NO_ENTENDI)
+    await agente.responder(mensaje(resumen.opciones[0].valor))
+    for _ in range(2):
+        r = await agente.responder(mensaje("Sí, enviar"))
+        assert r.texto == vistas.TEXTO_YA_REGISTRADA
+    assert len(registro.consultas) == 1
+
+
+async def test_r01_el_recibo_vale_solo_para_el_turno_siguiente():
+    agente, store, registro, resumen = await _hasta_resumen(*NO_ENTENDI)
+    await agente.responder(mensaje(resumen.opciones[0].valor))
+    assert (await sesion_de(store)).estado.registro_reciente
+    await agente.responder(mensaje("hola"))
+    assert (await sesion_de(store)).estado.registro_reciente == ""
+    r = await agente.responder(mensaje("sí"))
+    assert r.texto != vistas.TEXTO_YA_REGISTRADA
+
+
+async def test_r02_cancelar_explicito_durante_la_correccion_cancela_todo():
+    agente, store, registro, _ = await _hasta_resumen(interpretar("continuar"), *NO_ENTENDI)
+    await agente.responder(mensaje("Quiero corregir un dato"))
+    await agente.responder(mensaje("No quiero recibir más información"))
+    assert await _proceso(store) is None
+
+
+async def test_r02_volver_al_resumen_genera_una_confirmacion_nueva():
+    agente, store, registro, _ = await _hasta_resumen(interpretar("continuar"), *NO_ENTENDI)
+    await agente.responder(mensaje("Quiero corregir un dato"))
+    anterior = (await _proceso(store)).id_resumen
+    r = await agente.responder(mensaje("Volver al resumen sin cambios"))
+    proceso = await _proceso(store)
+    assert proceso.etapa is EtapaInformacion.CONFIRMANDO and proceso.id_resumen != anterior
+    assert r.opciones[0].valor == f"{PREFIJO_CONFIRMACION}{proceso.id_resumen}"
 
 
 async def test_r05_dos_postbacks_iguales_de_elegir_programa_piden_los_datos_una_sola_vez():

@@ -64,6 +64,10 @@ TEXTO_PEDIDO_EXPIRADO = (
     "eliminados. Si desea recibir más información de un programa, indíquenos nuevamente cuál "
     "le interesa."
 )
+TEXTO_YA_REGISTRADA = (
+    "Su consulta ya quedó registrada; no hace falta confirmarla de nuevo. "
+    "Si quiere información de otro programa, indíquenos cuál."
+)
 
 
 def texto_limite_frecuencia(pedido_activo: bool = False) -> str:

@@ -19,7 +19,7 @@ from asistente.application.respuestas import vistas
 from asistente.application.respuestas.base import Catalogo, Contexto, Salida
 from asistente.application.seleccion import es_referencia_opcion, resolver_opcion, resolver_opcion_por_texto
 from asistente.application.selector import Selector
-from asistente.domain.conversacion import EstadoConversacion, ProgramaConsultado, transicion
+from asistente.domain.conversacion import ConsultaRegistrada, EstadoConversacion, ProgramaConsultado, transicion
 
 log = logging.getLogger(__name__)
 PrepararRespuesta = Callable[[Respuesta, Sesion | None], Awaitable[None]]
@@ -35,6 +35,13 @@ _FRASES_CANCELAR = frozenset(
         "cancelar no quiero recibir mas informacion",
         "no quiero recibir mas informacion",
     }
+)
+
+_FRASES_VOLVER_AL_RESUMEN = frozenset({"volver al resumen", "volver al resumen sin cambios"})
+
+# Reenvío de la confirmación justo después de registrar.
+_FRASES_REENVIO = frozenset(
+    {"si", "si enviar", "si confirmo", "si confirmo el envio", "confirmo", "confirmar", "enviar"}
 )
 
 _FRASES_CONFIRMAR_EXPIRADO = frozenset(
@@ -140,7 +147,16 @@ class Agent:
             pedido_activo = sesion.estado.informacion is not None
 
             # Una cancelación explícita de un pedido abierto se resuelve sin gastar cuota ni IA.
-            if pedido_activo and _normalizar_frase(texto_efectivo) in _FRASES_CANCELAR:
+            frase = _normalizar_frase(texto_efectivo)
+            pedido = sesion.estado.informacion
+            # Durante una corrección, «Cancelar» a secas abandona la corrección, no el pedido.
+            volver = (
+                pedido is not None and pedido.en_correccion
+                and (frase in _FRASES_VOLVER_AL_RESUMEN or frase in {"cancelar", "cancelo"})
+            )
+            if volver:
+                respuesta = self._cerrar(sesion, texto_efectivo, self._informacion.volver_al_resumen(pedido))
+            elif pedido_activo and frase in _FRASES_CANCELAR:
                 salida = Salida(TEXTO_CANCELADO, redactar=True, actualiza_proceso=True)
                 respuesta = self._cerrar(sesion, texto_efectivo, salida)
             elif not self._limitador.admitir_mensaje(
@@ -241,6 +257,19 @@ class Agent:
             ):
                 return self._cerrar(
                     sesion, text, Salida(vistas.TEXTO_PEDIDO_EXPIRADO, vistas.MENU_INICIAL)
+                )
+
+        recibo = sesion.estado.registro_reciente
+        if recibo:
+            sesion.estado = replace(sesion.estado, registro_reciente="")
+            if sesion.estado.informacion is None and (
+                message.text.strip() == f"{PREFIJO_CONFIRMACION}{recibo}"
+                or _normalizar_frase(text) in _FRASES_REENVIO
+            ):
+                # Se vuelve a dejar el recibo para cubrir también un tercer toque.
+                return self._cerrar(
+                    sesion, text,
+                    Salida(vistas.TEXTO_YA_REGISTRADA, vistas.MENU_INICIAL, eventos=(ConsultaRegistrada(recibo),)),
                 )
 
         estado = sesion.estado

@@ -37,7 +37,7 @@ from asistente.domain.consulta_informacion import (
     extraer_correos,
     menciona_varias_personas,
 )
-from asistente.domain.conversacion import ProgramaConsultado
+from asistente.domain.conversacion import ConsultaRegistrada, ProgramaConsultado
 from asistente.domain.programas import Categoria, Foco
 
 AVISO_CONSENTIMIENTO = "Al confirmar, acepta recibir información de FLACSO Uruguay sobre este programa."
@@ -47,6 +47,10 @@ _HERRAMIENTA = "actualizar_consulta"
 _OPCIONES_CORREGIR = (
     Opcion("Corregir un dato", "Quiero corregir un dato"),
     Opcion("Cancelar", "Cancelar, no quiero recibir más información"),
+)
+_OPCIONES_CORREGIR_DATO = (
+    Opcion("Volver al resumen", "Volver al resumen sin cambios"),
+    Opcion("Cancelar pedido", "Cancelar, no quiero recibir más información"),
 )
 _FRASES_CONFIRMAR = frozenset({
     "si", "confirmo", "confirmo el envio",
@@ -303,9 +307,14 @@ class ProcesoInformacionFlow:
             return self._salida(
                 replace(proceso, etapa=EtapaInformacion.RECOPILANDO, id_resumen=""),
                 "¿Qué dato desea corregir?",
+                _OPCIONES_CORREGIR_DATO,
                 redactar=True,
             )
         return self._pedir_datos(proceso, rechazados)
+
+    def volver_al_resumen(self, proceso: ProcesoInformacion) -> Salida:
+        """Abandona la corrección sin cambios: muestra un resumen nuevo, con otra confirmación vigente."""
+        return self._pedir_datos(proceso)
 
     # --- Pasos -----------------------------------------------------------------
 
@@ -479,7 +488,10 @@ class ProcesoInformacionFlow:
         if carta:
             texto = f"{texto}\n\nCarta del programa: {carta}"
         opciones = (Opcion("Ver carta", url=carta),) if carta else ()
-        return self._salida(None, texto, opciones, redactar=True)
+        # El recibo permite contestar un «Sí, enviar» repetido sin reabrir la captura de datos.
+        return self._salida(
+            None, texto, opciones, redactar=True, eventos=(ConsultaRegistrada(proceso.id_resumen),)
+        )
 
     # --- Interpretación con IA -----------------------------------------------------
 

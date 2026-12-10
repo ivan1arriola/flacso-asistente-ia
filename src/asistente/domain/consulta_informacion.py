@@ -135,6 +135,16 @@ class ProcesoInformacion:
     # Identifica el resumen vigente. Vacío en sesiones legadas o si se respondió otra consulta.
     id_resumen: str = ""
 
+    @property
+    def en_correccion(self) -> bool:
+        """Se preguntó qué dato corregir: tiene todos los datos y todavía no hay un resumen vigente."""
+        return (
+            self.etapa is EtapaInformacion.RECOPILANDO
+            and self.programa is not None
+            and not self.datos.faltantes()
+            and not self.confirmacion_expirada
+        )
+
 
 @dataclass(frozen=True)
 class ConsultaInformacion:
