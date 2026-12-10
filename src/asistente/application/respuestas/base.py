@@ -1,14 +1,16 @@
 """Catálogo de respuestas: lo que el asistente puede decir.
 
-La IA no redacta. En cada mensaje elige UNA respuesta del catálogo y completa sus
-parámetros con lo que la persona escribió; el código ejecuta la respuesta: consulta el sitio,
-valida, arma el texto y las opciones y actualiza el estado de la conversación.
+En cada mensaje la IA elige UNA respuesta del catálogo y completa sus parámetros con lo que la
+persona escribió; el código ejecuta la respuesta: consulta el sitio, valida, arma el texto
+prehecho y las opciones y actualiza el estado de la conversación. Según su `TipoRespuesta`, la IA
+puede después reemplazar el texto prehecho por uno redactado con los mismos datos.
 """
 
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import date
+from enum import StrEnum
 from typing import Any, ClassVar
 
 from pydantic import BaseModel, ValidationError
@@ -65,12 +67,26 @@ def _limpiar_esquema(esquema: dict[str, Any]) -> None:
                     _limpiar_esquema(subesquema)
 
 
+class TipoRespuesta(StrEnum):
+    """Quién escribe el texto que recibe la persona."""
+
+    # Siempre el código: saludos, límites, contacto y el pedido de datos con su consentimiento.
+    FIJA = "fija"
+    # Una lista para elegir: el contenido son las opciones, que arma el código.
+    SELECCION = "seleccion"
+    # Datos del sitio que responden una pregunta: la IA envía la respuesta prehecha o, si no
+    # alcanza, redacta una nueva con esos datos (que el código verifica antes de enviar).
+    INFORMATIVA = "informativa"
+
+
 class Plantilla(ABC):
     """Una respuesta del catálogo. `Params` es lo que la IA completa; `ejecutar`, lo que hace el código."""
 
     name: ClassVar[str]
     description: ClassVar[str]
     Params: ClassVar[type[BaseModel]]
+    # Cada plantilla declara el suyo; sin declarar, el texto queda en manos del código.
+    respuesta: ClassVar[TipoRespuesta] = TipoRespuesta.FIJA
     # False = solo la dispara el código (p. ej. desde un comentario); el modelo no la ve ni puede elegirla.
     para_ia: ClassVar[bool] = True
 
@@ -109,6 +125,10 @@ class Catalogo:
     def contiene(self, nombre: str) -> bool:
         plantilla = self._plantillas.get(nombre)
         return plantilla is not None and plantilla.para_ia
+
+    def tipo_respuesta(self, nombre: str) -> TipoRespuesta:
+        plantilla = self._plantillas.get(nombre)
+        return plantilla.respuesta if plantilla is not None else TipoRespuesta.FIJA
 
     async def ejecutar(self, nombre: str, args: dict[str, Any], ctx: Contexto) -> Salida:
         plantilla = self._plantillas.get(nombre)

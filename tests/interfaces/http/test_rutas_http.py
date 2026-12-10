@@ -33,12 +33,21 @@ async def test_raiz_cuando_se_pide_redirige_al_panel(panel):
     assert r.status_code == 302 and r.headers["location"] == "/admin"
 
 
-async def test_admin_cuando_hay_sesion_lleva_al_estado(panel):
+async def test_admin_cuando_hay_sesion_lleva_al_chat_de_prueba(panel):
     async with panel.http(panel.app()) as http:
         await entrar(http)
         r = await http.get("/admin")
-        assert r.status_code == 302 and r.headers["location"] == "/admin/estado"
+        assert r.status_code == 302 and r.headers["location"] == "/admin/chat"
         assert (await http.get("/", follow_redirects=True)).status_code == 200
+
+
+async def test_las_paginas_retiradas_del_panel_ya_no_existen(panel):
+    async with panel.http(panel.app()) as http:
+        csrf = await entrar(http)
+        for ruta in ("/admin/palabras", "/admin/estado", "/admin/publicaciones", "/admin/publicaciones/1"):
+            assert (await http.get(ruta)).status_code == 404, ruta
+        assert (await http.post("/admin/palabras/guardar", data={"csrf": csrf})).status_code in (404, 405)
+        assert (await http.get("/admin/chat")).status_code == 200
 
 
 async def test_admin_cuando_no_hay_sesion_termina_en_la_pantalla_de_entrada(panel):

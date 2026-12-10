@@ -19,12 +19,9 @@ ANA = {
     "nombre": "Ana",
     "apellido": "Prueba",
     "correo": "ana@example.com",
-    "pais": "Uruguay",
-    "profesion": "Docente",
-    "nivel_academico": "Título universitario",
 }
 # Frases que delatan que se reinició la captura de datos.
-REINICIO = ("Para enviarle más información", "necesitamos", "Indíquenos")
+REINICIO = ("Para enviarle por correo la carta", "necesitamos", "Indíquenos")
 NO_ENTENDI = (elegir("no_entendi"),) * 4
 
 
@@ -103,11 +100,11 @@ async def test_r01_repetir_un_envio_simulado_no_confirma_un_registro_real():
     agente, store, registro, resumen = await _hasta_resumen(elegir("pedir_informacion"), *NO_ENTENDI)
     registro.estado = "simulada"
     token = resumen.opciones[0].valor
-    assert "no se registró ninguna consulta" in (await agente.responder(mensaje(token))).texto
+    assert "no se registró ningún pedido" in (await agente.responder(mensaje(token))).texto
 
     for texto in (token, "Sí, enviar"):
         respuesta = await agente.responder(mensaje(texto))
-        assert "no se registró ninguna consulta" in respuesta.texto
+        assert "no se registró ningún pedido" in respuesta.texto
     assert len(registro.consultas) == 1
     assert await _proceso(store) is None
 
@@ -152,12 +149,12 @@ async def test_r05_dos_postbacks_iguales_de_elegir_programa_piden_los_datos_una_
     r1 = await agente.responder(mensaje(postback))
     assert "necesitamos estos datos" in r1.texto
     r2 = await agente.responder(mensaje(postback))
-    assert "Para enviarle más información" not in r2.texto, r2.texto
+    assert "Para enviarle por correo la carta" not in r2.texto, r2.texto
     assert (await _proceso(store)).programa.id == 17
     assert len(registro.consultas) == 0
 
 
-@pytest.mark.xfail(strict=True, reason="R09/IG-010: «gracias» con interpretación «continuar» devuelve el pedido genérico «Todavía necesitamos: correo electrónico, país de residencia, profesión (opcional), nivel académico.»")
+@pytest.mark.xfail(strict=True, reason="R09/IG-010: «gracias» con interpretación «continuar» devuelve el pedido genérico «Todavía necesitamos: correo electrónico.»")
 async def test_r09_un_gracias_mientras_se_recopilan_datos_no_se_trata_como_dato_ni_los_pierde():
     """R09 / IG-010: «gracias» en plena captura no repite el pedido genérico y conserva lo cargado."""
     llm = ScriptLLM(
@@ -187,22 +184,4 @@ async def test_r22_un_si_sin_revision_o_un_token_viejo_no_registran(caso):
         agente, store, registro, _ = await _hasta_resumen(interpretar("continuar"), *NO_ENTENDI)
     texto = "sí" if caso == "si_sin_revision" else viejo
     await agente.responder(mensaje(texto))
-    assert len(registro.consultas) == 0
-
-
-@pytest.mark.xfail(strict=True, reason="R04/IG-005: un nivel inválido descarta toda la extracción (ValidationError); solo sobrevive el correo por regex y se vuelve a pedir nombre, apellido, país, profesión y nivel")
-async def test_r04_un_campo_invalido_no_descarta_los_validos_y_solo_se_vuelve_a_pedir_ese():
-    """R04 / IG-005 / #31: nombre y correo válidos más un nivel inválido: se conservan y se pide solo el nivel."""
-    llm = ScriptLLM(
-        elegir("pedir_informacion"),
-        interpretar("continuar", **{**ANA, "nivel_academico": "Doctorado en Marte"}),
-        *NO_ENTENDI,
-    )
-    agente, store, registro = armar(llm)
-    await con_foco(store, FOCO)
-    await agente.responder(mensaje("precio?"))
-    r = await agente.responder(mensaje("Soy Ana Prueba, ana@example.com, de Uruguay, docente, doctorado en Marte"))
-    datos = (await _proceso(store)).datos
-    assert (datos.nombre, datos.correo) == ("Ana", "ana@example.com"), r.texto
-    assert datos.faltantes() == ["nivel_academico"], r.texto
     assert len(registro.consultas) == 0

@@ -337,7 +337,6 @@ def test_el_catalogo_expone_una_funcion_por_respuesta_con_sus_parametros():
     pedir = specs["pedir_informacion"].parameters
     assert "title" not in pedir
     assert set(pedir["properties"]) == {
-        "programa", "tipo", "nombre", "apellido", "correo", "pais", "profesion", "nivel_academico",
+        "programa", "tipo", "nombre", "apellido", "correo",
     }
     assert all("title" not in campo and "default" not in campo for campo in pedir["properties"].values())
-    assert "Título universitario" in pedir["properties"]["nivel_academico"]["enum"]

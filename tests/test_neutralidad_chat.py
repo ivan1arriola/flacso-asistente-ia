@@ -23,7 +23,6 @@ from asistente.domain.consulta_informacion import (
     ConsultaInformacion,
     DatosContacto,
     EtapaInformacion,
-    NivelAcademico,
     ProcesoInformacion,
     enlace_de_carta,
 )
@@ -38,9 +37,7 @@ OFERTA_ABIERTA = Foco(
     Categoria.OFERTA, 17, "Maestría en Género", "https://flacso.edu.uy/formacion/maestrias/genero/", True
 )
 CARTA = "https://flacso.edu.uy/formacion/maestrias/genero/carta"
-DATOS_OK = DatosContacto(
-    "Lucía", "Pérez", "lucia@example.org", "Chile", "Psicóloga", NivelAcademico.UNIVERSITARIO
-)
+DATOS_OK = DatosContacto("Lucía", "Pérez", "lucia@example.org")
 
 
 def _msg(texto, conversacion="conv-opaca-1", usuario="persona-9"):
@@ -121,7 +118,7 @@ def test_solo_las_ofertas_abiertas_tienen_carta():
 def test_atribuir_respuesta_solo_toca_los_botones_de_carta():
     otro = "https://flacso.edu.uy/evento/1/"
     respuesta = Respuesta(
-        f"Carta del programa: {CARTA}\nEvento: {otro}",
+        f"Carta del posgrado: {CARTA}\nEvento: {otro}",
         (Opcion("Ver carta", url=CARTA), Opcion("Ver evento", url=otro), Opcion("Sí", "sí")),
     )
     atribuida = atribuir_respuesta(respuesta, "instagram")

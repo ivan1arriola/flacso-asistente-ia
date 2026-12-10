@@ -13,6 +13,7 @@ from asistente.application.guardrails import Limits
 from asistente.application.llm_respaldo import LLMConRespaldo
 from asistente.application.ports import LLMClient, SessionStore
 from asistente.application.proceso_informacion import ProcesoInformacionFlow
+from asistente.application.redactor import Redactor
 from asistente.application.respuestas.base import Catalogo
 from asistente.application.respuestas.informacion import PlantillaPedirInformacion
 from asistente.application.respuestas.institucional import (
@@ -294,6 +295,7 @@ def build_application(
         limits=build_limits(settings),
         hoy=lambda: datetime.now(ZoneInfo(settings.timezone)).date(),
         correo=settings.inscripciones_email,
+        redactor=Redactor(llm) if settings.ia_redacta_respuestas else None,
     )
     return Aplicacion(
         agent=agent,

@@ -50,7 +50,7 @@ def _abrir(panel, **ajustes):
 async def _entrar(http, usuario="admin", clave=CLAVE_ADMIN):
     assert (await http.post("/admin/entrar", data={"usuario": usuario, "clave": clave})).status_code == 303
     pagina = await http.get("/admin/chat")
-    csrf = csrf_de((await http.get("/admin/palabras")).text)
+    csrf = csrf_de((await http.get("/admin/chat")).text)
     encontrada = re.search(r'data-conversacion="([^"]+)"', pagina.text)
     return csrf, encontrada.group(1) if encontrada else "a1b2c3d4e5f6", pagina
 

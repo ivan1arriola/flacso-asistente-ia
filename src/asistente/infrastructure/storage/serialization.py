@@ -10,9 +10,9 @@ from asistente.application.llm import Message, ToolCall, ToolResult
 from asistente.application.ports import Sesion
 from asistente.application.respuesta import Opcion
 from asistente.domain.consulta_informacion import (
+    CAMPOS,
     DatosContacto,
     EtapaInformacion,
-    NivelAcademico,
     ProcesoInformacion,
 )
 from asistente.domain.conversacion import EstadoConversacion, Etapa
@@ -46,14 +46,12 @@ def _foco_desde_dict(data: dict[str, Any] | None) -> Foco | None:
 
 
 def _datos_a_dict(datos: DatosContacto) -> dict[str, Any]:
-    d = asdict(datos)
-    d["nivel_academico"] = datos.nivel_academico.value if datos.nivel_academico else ""
-    return d
+    return asdict(datos)
 
 
 def _datos_desde_dict(d: dict[str, Any]) -> DatosContacto:
-    nivel = d.get("nivel_academico") or None
-    return DatosContacto(**{**d, "nivel_academico": NivelAcademico(nivel) if nivel else None})
+    # Las sesiones anteriores guardaban también país, profesión y nivel académico: se descartan.
+    return DatosContacto(**{c: d.get(c, "") for c in CAMPOS})
 
 
 def a_dict(sesion: Sesion) -> dict[str, Any]:

@@ -5,7 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from asistente.application.respuestas import vistas
-from asistente.application.respuestas.base import Contexto, Plantilla, Salida
+from asistente.application.respuestas.base import Contexto, Plantilla, Salida, TipoRespuesta
 
 _TEXTOS = {
     "saludo": "Hola. ¿En qué podemos ayudarle?",
@@ -16,6 +16,7 @@ _TEXTOS = {
 
 class PlantillaSaludo(Plantilla):
     name = "saludo"
+    respuesta = TipoRespuesta.FIJA
     description = "Saludo, agradecimiento o despedida, sin ninguna consulta."
 
     class Params(BaseModel):
@@ -28,6 +29,7 @@ class PlantillaSaludo(Plantilla):
 
 class PlantillaFueraDeAlcance(Plantilla):
     name = "fuera_de_alcance"
+    respuesta = TipoRespuesta.FIJA
     description = (
         "Nada del resto corresponde: otro tema que no es de FLACSO Uruguay, o un pedido que "
         "el asistente no puede atender."

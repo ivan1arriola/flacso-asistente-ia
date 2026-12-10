@@ -153,7 +153,6 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
         publicaciones = Publicaciones(
             PublicacionStore(settings.database_url), telegram_publicaciones, clientes['instagram'],
             catalogo_publicaciones, WordPressEventosRepository(app.api, zona), zona=zona,
-            base_url=settings.public_base_url,
         )
     resolutor_anuncios = None
     if settings.meta_ads_access_token.get_secret_value() and 'messenger' in cuentas:

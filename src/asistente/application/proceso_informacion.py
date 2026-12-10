@@ -26,11 +26,8 @@ from asistente.application.use_cases.programas import ObtenerPrograma, ResolverP
 from asistente.domain.consulta_informacion import (
     CAMPOS,
     ETIQUETAS,
-    NIVELES,
-    OPCIONALES,
     DatosContacto,
     EtapaInformacion,
-    NivelAcademico,
     ProcesoInformacion,
     aplicar,
     enlace_de_carta,
@@ -58,30 +55,20 @@ _FRASES_CONFIRMAR = frozenset({
     "si, confirmo el envio", "si confirmo el envio",
 })
 _REFERENCIA_CONFIRMACION = re.compile(r"[a-záéíóúüñ0-9]+(?: [a-záéíóúüñ0-9]+)*\.?")
-_CORTO_NIVEL = {
-    NivelAcademico.UNIVERSITARIO: "Universitario",
-    NivelAcademico.TERCIARIO: "Terciario",
-    NivelAcademico.EN_CURSO: "Estudiante",
-    NivelAcademico.SIN_FORMACION_TERCIARIA: "Sin terciaria",
-}
 _OPCIONES_PROGRAMA = (
     *vistas.MENU_INICIAL[:2],
     Opcion("Cancelar", "Cancelar, no quiero recibir más información"),
 )
-_OPCIONES_NIVEL = tuple(Opcion(n.value, n.value, corto=_CORTO_NIVEL[n]) for n in NivelAcademico)
 
 # Cómo debe ser cada dato, para cuando no se pudo validar.
 _PISTAS = {
     "nombre": "debe tener entre 2 y 50 caracteres",
     "apellido": "debe tener entre 2 y 50 caracteres",
     "correo": "debe tener un formato válido, por ejemplo nombre@dominio.com",
-    "pais": "indique el país de residencia",
-    "profesion": "debe tener entre 2 y 100 caracteres",
-    "nivel_academico": "elija una de las opciones",
 }
 
 TEXTO_ELEGIR_PROGRAMA = (
-    "¿De qué programa desea recibir más información (fechas, precios, etc.)? "
+    "¿De qué posgrado desea recibir la carta, con fechas y precios? "
     "Indíquenos el nombre o el tema."
 )
 TEXTO_ELEGIR_PROGRAMA_DE_NUEVO = (
@@ -95,8 +82,8 @@ TEXTO_CORREO_AMBIGUO = (
     "¿Cuál de los correos corresponde a la persona interesada? Envíe solo ese correo."
 )
 TEXTO_VARIAS_PERSONAS = (
-    "Cada consulta se registra por separado para una sola persona. "
-    "Indique los datos de una persona interesada por vez (nombre, apellido, correo, país y nivel académico) "
+    "Cada pedido de más información se registra por separado para una sola persona. "
+    "Indique los datos de una persona interesada por vez (nombre, apellido y correo electrónico) "
     "y, una vez confirmada, podemos registrar la siguiente."
 )
 
@@ -108,14 +95,6 @@ class _Interpretacion(BaseModel):
     nombre: str = ""
     apellido: str = ""
     correo: str = ""
-    pais: str = Field(
-        default="",
-        description="País de residencia: solo el país. Si nombró una ciudad, el país al que pertenece "
-        "(Montevideo → Uruguay). Vacío si no lo dijo.",
-    )
-    profesion: str = ""
-    # Solo estas opciones (las del formulario web); vacío si no lo dijo.
-    nivel_academico: Literal["", *NIVELES] = ""
 
 
 def _opciones_confirmar(id_resumen: str) -> tuple[Opcion, ...]:
@@ -123,7 +102,8 @@ def _opciones_confirmar(id_resumen: str) -> tuple[Opcion, ...]:
 
 
 def _lista(campos: list[str]) -> str:
-    return ", ".join(ETIQUETAS[c] + (" (opcional)" if c in OPCIONALES else "") for c in campos)
+    nombres = [ETIQUETAS[c] for c in campos]
+    return " y ".join(nombres) if len(nombres) < 3 else f"{', '.join(nombres[:-1])} y {nombres[-1]}"
 
 
 class ProcesoInformacionFlow:
@@ -276,9 +256,7 @@ class ProcesoInformacionFlow:
 
         datos, rechazados = aplicar(proceso.datos, nuevos)
         if rechazados:
-            datos = replace(
-                datos, **{c: None if c == "nivel_academico" else "" for c in rechazados}
-            )
+            datos = replace(datos, **dict.fromkeys(rechazados, ""))
         sin_cambios = datos == proceso.datos and not rechazados
         proceso = replace(proceso, datos=datos)
 
@@ -392,7 +370,6 @@ class ProcesoInformacionFlow:
         if not faltantes and not rechazados:
             proceso = replace(
                 proceso,
-                datos=proceso.datos.con_profesion_por_defecto(),
                 confirmacion_expirada=False,
                 id_resumen=uuid4().hex,
             )
@@ -414,7 +391,7 @@ class ProcesoInformacionFlow:
                 redactar=True,
             )
 
-        pedidos = proceso.datos.sin_pedir()
+        pedidos = faltantes
         partes = []
         if expirada and not intro:
             partes.append("La confirmación anterior venció por inactividad.")
@@ -423,27 +400,21 @@ class ProcesoInformacionFlow:
             partes.append(f"No pudimos validar: {detalle}.")
         if intro:
             partes.append(
-                f"Para enviarle más información de «{programa.nombre}» por correo "
-                f"(fechas, precios, etc.) necesitamos estos datos: {_lista(pedidos)}."
+                f"Para enviarle por correo la carta de «{programa.nombre}», con fechas y precios, "
+                f"necesitamos estos datos: {_lista(pedidos)}."
             )
-        elif faltantes == ["nivel_academico"]:
-            partes.append("¿Cuál es su nivel académico?")
-            if "profesion" in pedidos:
-                partes.append("Si quiere, indíquenos también su profesión.")
         else:
             partes.append(f"Todavía necesitamos: {_lista(pedidos)}.")
-        if len(pedidos) > 1 and (intro or faltantes != ["nivel_academico"]):
+        if len(pedidos) > 1:
             partes.append("Puede enviarlos todos juntos en un mismo mensaje.")
-        opciones = _OPCIONES_NIVEL if faltantes == ["nivel_academico"] else ()
         return self._salida(
             replace(proceso, etapa=EtapaInformacion.RECOPILANDO, confirmacion_expirada=False, id_resumen=""),
             " ".join(partes),
-            opciones,
             redactar=True,
         )
 
     async def _enviar(self, proceso: ProcesoInformacion, conversacion_id: str, usuario: str) -> Salida:
-        """Registra la consulta y responde con un texto fijo sobre el correo y la carta."""
+        """Registra el pedido de más información y responde con un texto fijo sobre el correo y la carta."""
         resultado = await self._registrar.ejecutar(proceso, conversacion_id, usuario)
         nombre = proceso.programa.nombre if proceso.programa else ""
         correo = proceso.datos.correo
@@ -453,20 +424,20 @@ class ProcesoInformacionFlow:
         match resultado.estado:
             case "registrada":
                 texto = (
-                    f"Su consulta por «{nombre}» quedó registrada. Le enviaremos más información "
-                    f"(fechas, precios, etc.) por correo a {correo}. Si no la recibe, revise la "
+                    f"Su pedido de más información sobre «{nombre}» quedó registrado. Le enviaremos "
+                    f"la carta del posgrado, con fechas y precios, por correo a {correo}. Si no la recibe, revise la "
                     f"carpeta de spam o escriba a {contacto}."
                 )
             case "duplicada":
                 texto = (
-                    f"Ya teníamos registrada su consulta por «{nombre}», por lo que no se "
-                    f"duplicó. La información se envía (o ya se envió) a {correo}; revise "
+                    f"Ya teníamos registrado su pedido de más información sobre «{nombre}», por lo que no se "
+                    f"duplicó. La carta del posgrado se envía (o ya se envió) a {correo}; revise "
                     f"también la carpeta de spam. Si no la recibe, escriba a {contacto}."
                 )
             case "simulada":
                 texto = (
-                    "MODO PRUEBA: no se registró ninguna consulta ni se envió ningún correo. "
-                    f"En producción se enviaría más información de «{nombre}» a {correo}."
+                    "MODO PRUEBA: no se registró ningún pedido ni se envió ningún correo. "
+                    f"En producción se enviaría la carta de «{nombre}» a {correo}."
                 )
             case "rechazada":
                 return self._salida(
@@ -479,14 +450,14 @@ class ProcesoInformacionFlow:
             case _:
                 return self._salida(
                     replace(proceso, registro_incierto=True, confirmacion_expirada=False),
-                    "No pudimos confirmar el registro de su consulta en este momento. Si no "
+                    "No pudimos confirmar el registro de su pedido en este momento. Si no "
                     "recibe el correo en unos minutos, puede confirmar nuevamente o escribir "
                     f"a {contacto}.",
                     _opciones_confirmar(proceso.id_resumen),
                     redactar=True,
                 )
         if carta:
-            texto = f"{texto}\n\nCarta del programa: {carta}"
+            texto = f"{texto}\n\nCarta del posgrado: {carta}"
         opciones = (Opcion("Ver carta", url=carta),) if carta else ()
         # El recibo permite contestar un «Sí, enviar» repetido sin reabrir la captura de datos.
         return self._salida(
@@ -503,12 +474,12 @@ class ProcesoInformacionFlow:
         elif proceso.etapa is EtapaInformacion.RECOPILANDO and not faltantes:
             contexto = "Se le preguntó qué dato quiere corregir."
         elif proceso.etapa is EtapaInformacion.RECOPILANDO:
-            contexto = f"Se le pidieron estos datos: {_lista(proceso.datos.sin_pedir())}."
+            contexto = f"Se le pidieron estos datos: {_lista(faltantes)}."
         else:
             contexto = "Se le preguntó de qué programa quiere recibir más información."
         system = (
             "Interpretás la respuesta de una persona que está pidiendo recibir por correo "
-            f"más información (fechas, precios, etc.) de un programa de FLACSO Uruguay. {contexto}\n"
+            f"más información (la carta del posgrado) de un programa de FLACSO Uruguay. {contexto}\n"
             "Elegí `accion`:\n"
             "- continuar: aporta datos, elige un programa o responde algo relacionado.\n"
             "- cancelar: ya no quiere recibir más información.\n"
@@ -516,9 +487,6 @@ class ProcesoInformacionFlow:
             "- otra_consulta: pregunta algo distinto, sin relación con este pedido.\n"
             "Completá solo lo que la persona escribió, tal cual; dejá vacío lo que no dijo. "
             "`programa` y `tipo` solo si nombra o elige un programa o un tipo. "
-            "`nivel_academico` solo puede ser una de las opciones de la función. La profesión es "
-            "opcional: si la persona no quiere informarla, dejala vacía. Si se le pidió el nivel y "
-            "responde un oficio o profesión (docente, psicóloga), va en `profesion`, no en `nivel_academico`. "
             "Si dice «no» o «no está bien» sin cancelar, es `continuar` sin datos. "
             "Llamá a la función; no respondas con texto."
         )

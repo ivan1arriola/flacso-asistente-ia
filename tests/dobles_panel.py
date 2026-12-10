@@ -47,8 +47,8 @@ class Panel:
         for cliente in self.clientes:
             await cliente.aclose()
         for app in self.apps:
-            for nombre in ("admin_usuarios", "admin_disparadores", "admin_eventos", "admin_comentarios",
-                           "admin_moderacion", "admin_vinculos"):
+            for nombre in ("admin_usuarios", "admin_eventos", "admin_comentarios",
+                           "admin_moderacion"):
                 if (recurso := getattr(app.state, nombre, None)) is not None:
                     await recurso.close()
 
@@ -73,7 +73,7 @@ async def entrar(http, usuario: str = "admin", clave: str = CLAVE_ADMIN) -> str:
     """Inicia sesión y devuelve el token CSRF de una pantalla con formularios."""
     r = await http.post("/admin/entrar", data={"usuario": usuario, "clave": clave})
     assert r.status_code == 303
-    return csrf_de((await http.get("/admin/palabras")).text)
+    return csrf_de((await http.get("/admin/chat")).text)
 
 
 async def sin_hacer():

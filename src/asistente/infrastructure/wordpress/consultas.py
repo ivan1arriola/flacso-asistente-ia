@@ -35,9 +35,6 @@ class WordPressRegistroConsultas:
             "firstName": datos.nombre,
             "lastName": datos.apellido,
             "email": datos.correo,
-            "country": datos.pais,
-            "profession": datos.profesion,
-            "educationLevel": datos.nivel_academico.value if datos.nivel_academico else "",
             "message": consulta.mensaje,
         }
         if (anuncio := obtener_anuncio()):

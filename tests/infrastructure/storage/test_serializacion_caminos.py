@@ -4,7 +4,6 @@ from asistente.application.ports import Sesion
 from asistente.domain.consulta_informacion import (
     DatosContacto,
     EtapaInformacion,
-    NivelAcademico,
     ProcesoInformacion,
 )
 from asistente.domain.conversacion import EstadoConversacion, Etapa, Foco
@@ -20,14 +19,17 @@ def _con_pedido(datos: DatosContacto) -> Sesion:
     return Sesion(estado=EstadoConversacion(Etapa.EN_PROGRAMA, informacion=pedido))
 
 
-def test_pedido_de_informacion_con_nivel_academico_vuelve_igual():
-    sesion = _con_pedido(DatosContacto("Lucía", "Pérez", "l@x.org", "Chile", "Psicóloga", NivelAcademico.TERCIARIO))
+def test_pedido_de_informacion_vuelve_igual():
+    sesion = _con_pedido(DatosContacto("Lucía", "Pérez", "l@x.org"))
     assert desde_dict(a_dict(sesion)).estado.informacion == sesion.estado.informacion
 
 
-def test_pedido_de_informacion_sin_nivel_academico_vuelve_con_nivel_vacio():
-    sesion = _con_pedido(DatosContacto(nombre="Lucía"))
-    assert desde_dict(a_dict(sesion)).estado.informacion.datos.nivel_academico is None
+def test_pedido_guardado_con_pais_profesion_y_nivel_los_descarta():
+    data = a_dict(_con_pedido(DatosContacto("Lucía", "Pérez", "l@x.org")))
+    data["estado"]["informacion"]["datos"].update(
+        pais="Chile", profesion="Psicóloga", nivel_academico="Título universitario"
+    )
+    assert desde_dict(data).estado.informacion.datos == DatosContacto("Lucía", "Pérez", "l@x.org")
 
 
 def test_foco_de_formato_anterior_sin_url_ni_inscripcion_usa_valores_por_defecto():

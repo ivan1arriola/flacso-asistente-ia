@@ -32,9 +32,6 @@ DATOS = {
     "nombre": "Lucía",
     "apellido": "Pérez",
     "correo": "Lucia@Example.org",
-    "pais": "chile",
-    "profesion": "Psicóloga",
-    "nivel_academico": "Título universitario",
 }
 
 
@@ -43,13 +40,27 @@ def elegir(respuesta: str, /, **args) -> dict:
     return {"respuesta": respuesta, "args": args}
 
 
+def redactar(texto: str) -> dict:
+    """Lo que la IA devolvería al redactar la respuesta con los datos del catálogo."""
+    return {"redaccion": texto}
+
+
+def prehecha() -> dict:
+    """La IA decide que la respuesta prehecha alcanza."""
+    return {"redaccion": None}
+
+
+def es_redaccion(tools: list[ToolSpec]) -> bool:
+    return any(t.name == "usar_prehecha" for t in tools)
+
+
 def interpretar(accion: str = "continuar", **campos) -> dict:
     """Lo que la interpretación devolvería dentro del proceso de pedir más información."""
     return {"interpretacion": {"accion": accion, **campos}}
 
 
 class ScriptLLM:
-    """Atiende las dos llamadas a la IA que existen: elegir una respuesta e interpretar un dato."""
+    """Atiende las llamadas a la IA: elegir una respuesta, interpretar un dato y redactar."""
 
     def __init__(self, *guion: dict) -> None:
         self._guion = iter(guion)
@@ -69,6 +80,14 @@ class ScriptLLM:
         obligar_herramienta: bool = False,
     ) -> LLMReply:
         paso = next(self._guion)
+        if isinstance(paso, BaseException):
+            raise paso
+        if es_redaccion(tools):
+            assert "redaccion" in paso, f"se esperaba una redacción y llegó {paso}"
+            self.llamadas.append(("redactar", system_prompt, list(history)))
+            if paso["redaccion"] is None:
+                return LLMReply(tool_calls=(ToolCall("usar_prehecha", {}),))
+            return LLMReply(tool_calls=(ToolCall("responder", {"texto": paso["redaccion"]}),))
         if forzar_herramienta == "actualizar_consulta":
             assert "interpretacion" in paso, f"se esperaba una elección y llegó {paso}"
             self.llamadas.append(("interpretar", system_prompt, list(history)))
@@ -211,6 +230,7 @@ def armar(
     store: SessionStore | None = None,
     limits: Limits | None = None,
     reloj=None,
+    redactor=None,
 ):
     """El asistente completo con repositorios simulados. Devuelve (agente, almacén, registro)."""
     registro = registro or RegistroFalso()
@@ -234,6 +254,7 @@ def armar(
         limits=limits or Limits(),
         hoy=lambda: HOY,
         correo=correo,
+        redactor=redactor,
         **kwargs,
     )
     return agente, store, registro

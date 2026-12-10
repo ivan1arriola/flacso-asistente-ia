@@ -52,10 +52,10 @@ async def test_los_botones_https_se_envian_como_enlaces_y_el_resto_como_callback
         return httpx.Response(200, json={"ok": True, "result": {"message_id": 5}})
 
     telegram = TelegramClient(TOKEN, CHAT, httpx.AsyncClient(transport=httpx.MockTransport(manejador)))
-    await telegram.enviar_con_botones("hola", [[("✅ Confirmar", "p:c:1"), ("✏️ Editar", "https://ia.flacso.edu.uy/admin/publicaciones/1")]])
+    await telegram.enviar_con_botones("hola", [[("✅ Confirmar", "p:c:1"), ("✏️ Editar", "https://ia.flacso.edu.uy/editar/1")]])
     assert pedidos[0]["reply_markup"]["inline_keyboard"] == [[
         {"text": "✅ Confirmar", "callback_data": "p:c:1"},
-        {"text": "✏️ Editar", "url": "https://ia.flacso.edu.uy/admin/publicaciones/1"},
+        {"text": "✏️ Editar", "url": "https://ia.flacso.edu.uy/editar/1"},
     ]]
 
 

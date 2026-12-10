@@ -53,23 +53,6 @@ async def test_cancelar_desde_las_opciones_de_elegir_programa_cierra_el_pedido()
     assert (await store.load("consola:u1")).estado.informacion is None
 
 
-async def test_nivel_pendiente_con_profesion_respondida_se_guarda_como_profesion():
-    agente, store, _ = armar(ScriptLLM(interpretar("continuar", profesion="Docente")))
-    datos, _ = aplicar(DatosContacto(), {k: v for k, v in DATOS.items() if k not in ("nivel_academico", "profesion")})
-    await _con_proceso(store, ProcesoInformacion(EtapaInformacion.RECOPILANDO, datos, FOCO), FOCO)
-    r = await agente.responder(mensaje("Docente"))
-    assert (await store.load("consola:u1")).estado.informacion.datos.profesion == "Docente"
-    assert r.texto == "¿Cuál es su nivel académico?"
-
-
-async def test_solo_falta_el_nivel_y_no_dieron_profesion_la_pregunta_no_ofrece_enviar_todo_junto():
-    agente, store, _ = armar(ScriptLLM(interpretar("continuar")))
-    datos, _ = aplicar(DatosContacto(), {k: v for k, v in DATOS.items() if k not in ("nivel_academico", "profesion")})
-    await _con_proceso(store, ProcesoInformacion(EtapaInformacion.RECOPILANDO, datos, FOCO), FOCO)
-    r = await agente.responder(mensaje("no sé"))
-    assert r.texto == "¿Cuál es su nivel académico? Si quiere, indíquenos también su profesión."
-
-
 async def test_eligiendo_programa_con_nombre_exacto_lo_identifica_y_conserva_el_id_del_pedido():
     repo = RepoProgramas([resumen(17, "Maestría en Género", "maestria")], ofertas=[oferta(17, "Maestría en Género")])
     agente, store, _ = armar(ScriptLLM(interpretar("continuar", programa="Maestría en Género")), repo)

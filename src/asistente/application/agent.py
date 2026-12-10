@@ -1,4 +1,5 @@
 import logging
+import re
 import time
 import unicodedata
 from collections.abc import Awaitable, Callable
@@ -14,12 +15,15 @@ from asistente.application.locks import KeyedLock
 from asistente.application.messages import IncomingMessage, PREFIJO_CONFIRMACION
 from asistente.application.ports import Sesion, SessionStore
 from asistente.application.proceso_informacion import TEXTO_CANCELADO, ProcesoInformacionFlow
+from asistente.application.redactor import Redactor
 from asistente.application.respuesta import Opcion, Respuesta
 from asistente.application.respuestas import vistas
-from asistente.application.respuestas.base import Catalogo, Contexto, Salida
+from asistente.application.respuestas.base import Catalogo, Contexto, Salida, TipoRespuesta
 from asistente.application.seleccion import es_referencia_opcion, resolver_opcion, resolver_opcion_por_texto
 from asistente.application.selector import Selector
-from asistente.domain.conversacion import ConsultaRegistrada, EstadoConversacion, ProgramaConsultado, transicion
+from asistente.domain.conversacion import (
+    BusquedaRealizada, ConsultaRegistrada, EstadoConversacion, ProgramaConsultado, transicion,
+)
 
 log = logging.getLogger(__name__)
 PrepararRespuesta = Callable[[Respuesta, Sesion | None], Awaitable[None]]
@@ -36,6 +40,9 @@ _FRASES_CANCELAR = frozenset(
         "no quiero recibir mas informacion",
     }
 )
+
+# Una vista con opciones numeradas no se redacta: «2» depende del orden del texto.
+_LISTA_NUMERADA = re.compile(r"^\s*\d+[.)]\s", re.MULTILINE)
 
 _FRASES_VOLVER_AL_RESUMEN = frozenset({"volver al resumen", "volver al resumen sin cambios"})
 
@@ -100,8 +107,10 @@ class Agent:
         reloj: Callable[[], float] = time.monotonic,
         limitador: LimitadorFrecuencia | None = None,
         correo: str = "",
+        redactor: Redactor | None = None,
     ) -> None:
         self._correo = correo
+        self._redactor = redactor
         self._store = store
         self._catalogo = catalogo
         self._selector = selector
@@ -325,6 +334,7 @@ class Agent:
                 return self._cerrar(sesion, text, salida)
             # Era otra consulta: se atiende normalmente y el proceso sigue abierto.
 
+        consulto_ia = False
         if directa is not None:
             nombre, args = directa
         elif _consulta_general_proximos(text):
@@ -343,6 +353,7 @@ class Agent:
             historial.append(Message(role="user", text=text))
             elegida = await self._selector.elegir(historial, ctx.estado, ctx.hoy)
             nombre, args = elegida or ("no_entendi", {})
+            consulto_ia = elegida is not None
             if nombre == "no_entendi" and referencia_sin_resolver and not pedido_expirado:
                 # Vino de un anuncio o publicación sin programa identificado (p. ej. «¿Costos?»): no es un error
                 # de la persona, así que se le pregunta qué quiere consultar en lugar de «No pudimos entender».
@@ -357,8 +368,26 @@ class Agent:
         log.info("Respuesta elegida: %s", nombre)
 
         salida = await self._catalogo.ejecutar(nombre, args, ctx)
+        if consulto_ia and self._catalogo.tipo_respuesta(nombre) is TipoRespuesta.INFORMATIVA:
+            salida = await self._redactar(text, salida, ctx.hoy, nombre)
         sesion.estado = ctx.estado
         return self._cerrar(sesion, text, salida)
+
+    async def _redactar(self, pregunta: str, salida: Salida, hoy: date, fuente: str) -> Salida:
+        """La IA redacta la vista como respuesta a la pregunta; si no se puede, queda la vista."""
+        if (
+            self._redactor is None or salida.redactar or salida.actualiza_proceso
+            or _LISTA_NUMERADA.search(salida.texto)
+            # Una consulta informativa que terminó en una lista para elegir es una selección.
+            or any(isinstance(e, BusquedaRealizada) for e in salida.eventos)
+            or not self._limitador.admitir_llamada_ia()
+        ):
+            return salida
+        botones = tuple(o.titulo for o in salida.opciones)
+        texto = await self._redactor.redactar(pregunta, salida.texto, hoy, fuente, botones)
+        if texto is None:
+            return salida
+        return replace(salida, texto=texto)
 
     @staticmethod
     def _invalidar_resumen(estado: EstadoConversacion) -> EstadoConversacion:

@@ -6,7 +6,7 @@ Revisión del panel web (bloque C del plan): qué se encontró, qué se arregló
 
 | Hallazgo | Arreglo |
 |---|---|
-| `/` devolvía un JSON | `/` redirige (302) a `/admin`, y `GET /admin` redirige a `/admin/estado`, que sin sesión lleva a la pantalla de entrada. Con el panel inactivo (sin usuarios ni token, o sin base persistente) `/admin` responde 404. |
+| `/` devolvía un JSON | `/` redirige (302) a `/admin`, y `GET /admin` redirige a `/admin/chat`, que sin sesión lleva a la pantalla de entrada. Con el panel inactivo (sin usuarios ni token, o sin base persistente) `/admin` responde 404. |
 | Cada guardado de la configuración reinicia la recepción | Se mantiene, pero con drenado ordenado: `ConsumidorMeta.close()` y `ConsumidorComentarios.close()` esperan hasta 10 s a que termine el paso en curso; si no termina se cancela y, al arrancar la integración nueva, ese mensaje o comentario queda en `review`. El formulario avisa antes. |
 | Opciones peligrosas mezcladas con el resto | Sección «Zona de riesgo» con `meta_send_enabled`, `retention_purge_enabled`, `retention_expiration_enabled` y `flacso_inquiries_token`. Cualquier cambio efectivo (incluido «volver al valor del .env») exige escribir `CONFIRMAR`; se valida en el backend (`ConfiguracionViva.aplicar`, comparando el valor efectivo nuevo con el anterior). El rol editor no la ve. `flacso_inquiries_token` pasó a `SecretStr`. |
 | `public_base_url` estaba en Telegram | Nueva sección «Servidor» con `public_base_url` y `meta_verify_token`, con la advertencia de que deben coincidir con la app de Meta y con el webhook de Telegram. |

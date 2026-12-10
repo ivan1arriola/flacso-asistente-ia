@@ -27,7 +27,6 @@ from asistente.application.retencion import PoliticaRetencion, PurgarSesionesVen
 from asistente.domain.consulta_informacion import (
     DatosContacto,
     EtapaInformacion,
-    NivelAcademico,
     ProcesoInformacion,
 )
 from asistente.domain.conversacion import EstadoConversacion, Etapa
@@ -83,18 +82,18 @@ async def test_fragmentos_normales_y_pedido_activo_permiten_confirmar_corregir_y
     )
     llm = ScriptLLM(
         elegir("pedir_informacion", programa="Maestría en Género"),
-        interpretar("continuar", nombre="Lucía", apellido="Pérez"),
-        interpretar("continuar", correo="lucia@example.org", pais="Uruguay"),
+        interpretar("continuar", nombre="Lucía"),
+        interpretar("continuar", apellido="Pérez"),
         # El cuarto turno usa el margen_pedido_activo (3 base + 1 margen = 4):
-        interpretar("continuar", nivel_academico="Título universitario"),
+        interpretar("continuar", correo="lucia@example.org"),
         interpretar("confirmar"),
     )
     agente, store, registro = armar(llm, repo, limits=limits, reloj=lambda: reloj[0])
 
     await agente.responder(mensaje("quiero info de la maestría en género"))
-    await agente.responder(mensaje("Lucía Pérez"))
-    await agente.responder(mensaje("lucia@example.org, Uruguay"))
-    resumen_msg = await agente.responder(mensaje("Título universitario"))
+    await agente.responder(mensaje("Lucía"))
+    await agente.responder(mensaje("Pérez"))
+    resumen_msg = await agente.responder(mensaje("lucia@example.org"))
     assert resumen_msg.texto.startswith("Por favor, verifique sus datos:")
 
     # Si supera incluso el margen del pedido activo antes de confirmar, no pierde el pedido ni las opciones.
@@ -107,7 +106,7 @@ async def test_fragmentos_normales_y_pedido_activo_permiten_confirmar_corregir_y
     # Y al avanzar el reloj puede confirmar con el mismo id_proceso.
     reloj[0] += 61.0
     final = await agente.responder(mensaje("sí"))
-    assert "quedó registrada" in final.texto
+    assert "quedó registrado" in final.texto
     assert len(registro.consultas) == 1
 
 
@@ -161,9 +160,6 @@ def _sesion_en_confirmacion(incierto: bool = False, id_proceso: str = "proc-fijo
         nombre="Lucía",
         apellido="Pérez",
         correo="lucia@example.org",
-        pais="Chile",
-        profesion="Psicóloga",
-        nivel_academico=NivelAcademico.UNIVERSITARIO,
     )
     proceso = ProcesoInformacion(
         etapa=EtapaInformacion.CONFIRMANDO,
@@ -247,7 +243,7 @@ async def test_confirmacion_vencida_entre_2h_y_24h_exige_revisar_el_resumen_de_n
     # Recién al confirmar sobre el resumen actualizado se registra.
     r2 = await agente.responder(mensaje("sí, enviar"))
     assert len(registro.consultas) == 1
-    assert "quedó registrada" in r2.texto
+    assert "quedó registrado" in r2.texto
 
 
 async def test_pedido_con_resultado_incierto_preserva_identidad_para_conciliar_y_no_se_purga_antes_de_tiempo(

@@ -86,7 +86,7 @@ def test_coincide_alias_segun_si_el_resto_de_la_consulta_pertenece_al_programa(c
 
 
 def _proceso(programa=FOCO, datos=None):
-    datos = datos or DatosContacto("Lucía", "Pérez", "l@example.org", "Chile", "Psicóloga", "Título universitario")
+    datos = datos or DatosContacto("Lucía", "Pérez", "l@example.org")
     return ProcesoInformacion(EtapaInformacion.CONFIRMANDO, datos, programa, id_proceso="p1")
 
 
@@ -131,14 +131,25 @@ async def test_registrar_cuando_el_registro_lanza_devuelve_no_disponible():
 
 def test_pregunta_frecuente_cuando_la_pregunta_trae_un_importe_solo_ofrece_pedir_informacion():
     salida = vistas.pregunta_frecuente(PreguntaFrecuente(1, "¿Cuesta $ 5000 la matrícula?", "Sí."), [])
-    assert salida.texto == "Puede pedir información sobre los aranceles por correo."
+    assert salida.texto == (
+        "Los precios figuran en la carta del posgrado, que le enviamos por correo al pedir información.\n\n"
+        + vistas.TEXTO_FORMAS_DE_PAGO
+    )
     assert salida.opciones == (vistas.PEDIR_INFORMACION,)
 
 
 def test_pregunta_frecuente_cuando_toda_la_respuesta_es_un_importe_solo_ofrece_pedir_informacion():
     salida = vistas.pregunta_frecuente(PreguntaFrecuente(1, "¿Qué cuesta?", "Matrícula: $ 5000"), [])
-    assert salida.texto == "Puede pedir información sobre los aranceles por correo."
+    assert salida.texto == (
+        "Los precios figuran en la carta del posgrado, que le enviamos por correo al pedir información.\n\n"
+        + vistas.TEXTO_FORMAS_DE_PAGO
+    )
     assert salida.opciones == (vistas.PEDIR_INFORMACION,)
+
+
+def test_pregunta_frecuente_que_menciona_el_pago_agrega_el_enlace_de_formas_de_pago():
+    salida = vistas.pregunta_frecuente(PreguntaFrecuente(1, "¿Se puede pagar en cuotas?", "Consulte con secretaría."), [])
+    assert salida.texto.endswith("\n\n" + vistas.TEXTO_FORMAS_DE_PAGO)
 
 
 def test_opciones_de_ficha_sin_url_de_programa_ofrece_solo_pedir_informacion():
@@ -150,3 +161,14 @@ def test_opciones_de_ficha_sin_url_de_programa_ofrece_solo_pedir_informacion():
 def test_texto_limite_de_frecuencia_cambia_si_hay_un_pedido_activo():
     assert vistas.texto_limite_frecuencia(False) == vistas.TEXTO_LIMITE_FRECUENCIA
     assert vistas.texto_limite_frecuencia(True) == vistas.TEXTO_LIMITE_FRECUENCIA_PEDIDO_ACTIVO
+
+
+def test_sin_pregunta_frecuente_sobre_pagos_ofrece_las_formas_de_pago_y_la_moneda():
+    salida = vistas.sin_pregunta_frecuente("inscripciones@flacso.edu.uy", "¿puedo pagar en cuotas?")
+    assert salida.texto.startswith(vistas.TEXTO_FORMAS_DE_PAGO)
+    assert "pesos uruguayos" in salida.texto and "dólares estadounidenses" in salida.texto
+    assert salida.opciones == (vistas.PEDIR_INFORMACION,)
+
+
+def test_el_texto_de_monedas_no_cuenta_como_un_arancel():
+    assert not vistas.contiene_arancel(vistas.TEXTO_FORMAS_DE_PAGO)

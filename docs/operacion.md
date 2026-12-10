@@ -45,6 +45,7 @@ cargar desde ahí los valores de Gemini, Meta y Telegram, además de ajustar lí
 | `GEMINI_API_KEY` | — | Clave de Google AI. Obligatoria. |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Modelo principal. |
 | `GEMINI_THINKING_LEVEL` | `minimal` | Razonamiento: `minimal`, `low`, `medium` o `high`. Más bajo = menos latencia y costo. Un valor inválido hace fallar el arranque. |
+| `IA_REDACTA_RESPUESTAS` | `false` | En las respuestas informativas (fichas, preguntas frecuentes, convenios, eventos), la IA elige la respuesta prehecha o redacta una nueva con sus datos (una llamada más por turno). Si el texto no pasa la verificación, se envía la prehecha. Editable en el panel. |
 | `GEMINI_FALLBACK_MODEL` | vacío | Modelo de respaldo, con cuota propia, si el principal da 429, 5xx o timeout. Vacío = sin respaldo. |
 | `DATABASE_URL` | vacío | Vacío = sesiones en memoria (se pierden al reiniciar). En producción, PostgreSQL. |
 | `WORDPRESS_BASE_URL` | `https://flacso.edu.uy` | Sitio del que se leen los datos. |
@@ -207,17 +208,13 @@ por `;`, y el privado las lista numeradas («Responda con el número»); una cat
 `proximas_convocatorias` con el tipo. Quien vuelve a comentar la misma publicación no recibe otro privado, y los correos o
 teléfonos que la gente escribe en el comentario se enmascaran antes de guardarse.
 
-**Elegir la publicación sin pegar IDs:** en el formulario de palabras clave, el buscador de «Publicación» consulta a Instagram
-(`GET /{cuenta}/media`, las 150 más recientes, con caché de 5 minutos) y se busca por epígrafe o por el código del enlace. También se
-puede pegar el enlace (`instagram.com/p/…`) o el código: el panel lo traduce al ID numérico que usa Meta en los webhooks. Hace falta
-el token de acceso de Instagram con el permiso `instagram_business_basic`. Si Meta rechaza un campo se reintenta con menos; los
-campos y la paginación de esa lectura **no se verificaron contra la referencia de Meta** (no se pudo leer): probar con la cuenta real.
+**Publicación de cada regla:** el panel ya no administra palabras clave; se indica el ID de la publicación con `--publicacion` en `asistente-palabras` (ver más abajo).
 
-**Panel web** en `https://ia.flacso.edu.uy/admin/palabras`. Requiere base persistente. Si `ADMIN_TOKEN`
+**Panel web** en `https://ia.flacso.edu.uy/admin` (abre en «Probar chat»). Requiere base persistente. Si `ADMIN_TOKEN`
 está vacío y no hay usuarios activos, responde 404. Para el primer acceso con la cuenta `admin`,
 se puede configurar `ADMIN_TOKEN` (mínimo 32 caracteres, `openssl rand -hex 32`). El panel pide
 cambiar esa clave inicial. La sesión usa una cookie firmada de 8 h, HttpOnly, Secure y SameSite
-estricta, con protección CSRF. El panel permite gestionar palabras clave y probar comentarios sin enviar nada.
+estricta, con protección CSRF. El panel permite probar el chat, atender la moderación y ajustar la configuración; las palabras clave se gestionan solo con la CLI `asistente-palabras`.
 
 Para conservar las sesiones del panel entre reinicios, configurá `ADMIN_SESSION_SECRET` en el `.env`
 con un valor independiente de `ADMIN_TOKEN`, generado con `openssl rand -hex 32`. Si lo dejás
@@ -229,7 +226,7 @@ tu cuenta. Al reiniciar la clave de otra cuenta o desactivarla, sus sesiones que
 incluso si se la reactiva con la misma clave.
 
 Activar: `META_COMENTARIOS_ENABLED=true` (requiere Instagram habilitado y suscribir el campo `comments` en Meta).
-Con `META_SEND_ENABLED=false` todo es ensayo. Palabras clave por SSH (alternativa al panel):
+Con `META_SEND_ENABLED=false` todo es ensayo. Palabras clave por SSH (única vía; el panel ya no las gestiona):
 
 ```sh
 asistente-palabras agregar genero --palabras "género,genero e infancias" --respuesta ficha_programa --param programa="Maestría en Género"

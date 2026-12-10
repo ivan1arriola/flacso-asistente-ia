@@ -145,7 +145,10 @@ def test_ficha_reconocimiento_de_oferta_reconocida_por_el_mec():
 )
 def test_ficha_reconocimiento_de_seminario_indica_a_que_se_acredita(maestria, doctorado, destino):
     s = replace(seminario(5, "Seminario Z"), acredita_maestria=maestria, acredita_doctorado=doctorado)
-    assert ficha(_ficha(s), "reconocimiento", "") == f"Seminario Z\n\nPuede acreditarse a {destino}."
+    assert ficha(_ficha(s), "reconocimiento", "") == (
+        f"Seminario Z\n\nSegún sus datos, puede acreditarse a {destino}. "
+        "Que se reconozca depende de la maestría o el doctorado de destino."
+    )
 
 
 def test_ficha_reconocimiento_de_seminario_que_no_acredita_deriva_al_correo():

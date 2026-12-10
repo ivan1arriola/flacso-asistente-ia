@@ -133,7 +133,7 @@ async def test_lo_que_se_le_pide_a_gemini_segun_el_modo():
 
     class _Modelos:
         async def generate_content(self, *, model, contents, config):
-            assert config.max_output_tokens == 256
+            assert config.max_output_tokens == 1024
             vistos.append(config.tool_config)
             return types.GenerateContentResponse(candidates=[])
 

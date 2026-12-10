@@ -33,7 +33,7 @@ ESCRIBIR_INSCRIPCIONES = Opcion(
 
 MENU_INICIAL = (
     Opcion("Ver posgrados", "Quiero ver los posgrados disponibles", plantilla="buscar_programas"),
-    Opcion("Qué abre pronto", "¿Qué posgrados y seminarios abren pronto?", plantilla="proximas_convocatorias"),
+    Opcion("Qué abre pronto", "¿Qué posgrados abren pronto?", plantilla="proximas_convocatorias"),
     Opcion("Eventos", "¿Qué eventos hay?", plantilla="eventos"),
     PEDIR_INFORMACION,
 )
@@ -43,7 +43,7 @@ TEXTO_NO_ENTENDI = (
 )
 TEXTO_VOLVER_AL_MENU = "Elija una opción del menú para continuar."
 TEXTO_FUERA_DE_ALCANCE = (
-    "Solo podemos ayudarle con consultas sobre FLACSO Uruguay: posgrados y seminarios, eventos, "
+    "Solo podemos ayudarle con consultas sobre FLACSO Uruguay: posgrados, eventos, "
     "convenios y preguntas frecuentes. ¿Sobre qué le gustaría consultar?"
 )
 TEXTO_SIN_FUENTE = (
@@ -56,19 +56,19 @@ TEXTO_LIMITE_FRECUENCIA = (
     "Recibimos muchos mensajes seguidos. Por favor, aguarde unos segundos e intente nuevamente."
 )
 TEXTO_LIMITE_FRECUENCIA_PEDIDO_ACTIVO = (
-    "Recibimos muchos mensajes seguidos. Su solicitud de información sigue guardada; "
+    "Recibimos muchos mensajes seguidos. Su pedido de más información sigue guardado; "
     "por favor, aguarde unos segundos para confirmar, corregir o cancelar."
 )
 TEXTO_PEDIDO_EXPIRADO = (
-    "Su solicitud de información anterior venció por inactividad y los datos temporales fueron "
+    "Su pedido de más información anterior venció por inactividad y los datos temporales fueron "
     "eliminados. Si desea recibir más información de un programa, indíquenos nuevamente cuál "
     "le interesa."
 )
 TEXTO_YA_REGISTRADA = (
-    "Su consulta ya quedó registrada; no hace falta confirmarla de nuevo. "
+    "Su pedido de más información ya quedó registrado; no hace falta confirmarlo de nuevo. "
     "Si quiere información de otro programa, indíquenos cuál."
 )
-TEXTO_YA_SIMULADA = "MODO PRUEBA: no se registró ninguna consulta ni se envió ningún correo."
+TEXTO_YA_SIMULADA = "MODO PRUEBA: no se registró ningún pedido ni se envió ningún correo."
 
 
 def texto_limite_frecuencia(pedido_activo: bool = False) -> str:
@@ -210,7 +210,13 @@ def salida_de_resolucion(res: Resolucion, consulta: str, correo: str, *, aspecto
     return sin_coincidencias(consulta, res.parciales, correo)
 
 
-def sin_pregunta_frecuente(correo: str) -> Salida:
+def sin_pregunta_frecuente(correo: str, consulta: str = "") -> Salida:
+    if _MENCIONA_PAGO.search(consulta):
+        return Salida(
+            f"{TEXTO_FORMAS_DE_PAGO}\n\nPara otras consultas, {escribir_a(correo)}.",
+            (PEDIR_INFORMACION,),
+            (DerivacionOfrecida(),),
+        )
     return Salida(
         "No encontramos una respuesta a esa consulta en las preguntas frecuentes. "
         f"Para consultar al equipo, {escribir_a(correo)}.",
@@ -219,7 +225,17 @@ def sin_pregunta_frecuente(correo: str) -> Salida:
     )
 
 
-_TEXTO_ARANCELES = "Puede pedir información sobre los aranceles por correo."
+# Los precios solo están en la carta del posgrado, que se recibe al pedir información.
+_TEXTO_ARANCELES = (
+    "Los precios figuran en la carta del posgrado, que le enviamos por correo al pedir información."
+)
+URL_FORMAS_DE_PAGO = "https://flacso.edu.uy/formas-de-pago/"
+TEXTO_MONEDAS = (
+    "En Uruguay se abona en pesos uruguayos y desde el exterior solo en dólares estadounidenses; "
+    "no se aceptan otras monedas."
+)
+TEXTO_FORMAS_DE_PAGO = f"{TEXTO_MONEDAS} Las formas de pago se explican en {URL_FORMAS_DE_PAGO}"
+_MENCIONA_PAGO = re.compile(r"\b(?:pagos?|pagar|cuotas?|financiaci[oó]n)\b", re.IGNORECASE)
 _MONEDA_O_ARANCEL = re.compile(
     r"\$|\b(?:usd|uyu|pesos?|d[oó]lar(?:es)?|arancel(?:es)?|matr[ií]culas?|cuotas?|precios?|costos?|importes?)\b",
     re.IGNORECASE,
@@ -281,12 +297,12 @@ def _parrafo_con_arancel(lineas: list[str]) -> bool:
     return bool(_MONEDA_O_ARANCEL.search(texto)) and _tiene_importe(texto)
 
 
-def _contiene_arancel(texto: str) -> bool:
+def contiene_arancel(texto: str) -> bool:
     return any(_parrafo_con_arancel(parrafo) for parrafo in _parrafos(texto))
 
 
 def _contenido_publicado(texto: str) -> str:
-    if not _contiene_arancel(texto):
+    if not contiene_arancel(texto):
         return texto
     bloques_limpios: list[str] = []
     for parrafo in _parrafos(texto):
@@ -304,17 +320,19 @@ def _contenido_publicado(texto: str) -> str:
 
 
 def pregunta_frecuente(mejor: PreguntaFrecuente, otras: list[PreguntaFrecuente]) -> Salida:
-    if _contiene_arancel(mejor.pregunta):
-        return Salida(_TEXTO_ARANCELES, (PEDIR_INFORMACION,))
-    censurada = _contiene_arancel(mejor.respuesta)
+    if contiene_arancel(mejor.pregunta):
+        return Salida(f"{_TEXTO_ARANCELES}\n\n{TEXTO_FORMAS_DE_PAGO}", (PEDIR_INFORMACION,))
+    censurada = contiene_arancel(mejor.respuesta)
     respuesta = _contenido_publicado(mejor.respuesta)
     if censurada and respuesta == _TEXTO_ARANCELES:
-        return Salida(_TEXTO_ARANCELES, (PEDIR_INFORMACION,))
+        return Salida(f"{_TEXTO_ARANCELES}\n\n{TEXTO_FORMAS_DE_PAGO}", (PEDIR_INFORMACION,))
     contenido = f"{mejor.pregunta}\n\n{respuesta}"
+    if _MENCIONA_PAGO.search(contenido):
+        contenido = f"{contenido}\n\n{TEXTO_FORMAS_DE_PAGO}"
     opciones_otras = tuple(
         Opcion(p.pregunta, p.pregunta, detalle="Pregunta frecuente",
                plantilla="preguntas_frecuentes", parametros={"consulta": p.pregunta})
-        for p in otras if not _contiene_arancel(p.pregunta)
+        for p in otras if not contiene_arancel(p.pregunta)
     )
     opciones = (PEDIR_INFORMACION, *opciones_otras) if censurada else opciones_otras
     return Salida(
@@ -416,7 +434,10 @@ def ficha(f: FichaPrograma, aspecto: str, correo_general: str) -> str:
             return f"{encabezado}\n\nEs una propuesta reconocida por el MEC."
         if isinstance(p, Seminario) and (p.acredita_maestria or p.acredita_doctorado):
             destinos = [d for d, ok in (("una maestría", p.acredita_maestria), ("un doctorado", p.acredita_doctorado)) if ok]
-            return f"{encabezado}\n\nPuede acreditarse a {' o '.join(destinos)}."
+            return (
+                f"{encabezado}\n\nSegún sus datos, puede acreditarse a {' o '.join(destinos)}. "
+                "Que se reconozca depende de la maestría o el doctorado de destino."
+            )
         return _sin_dato(f, "el reconocimiento", correo)
 
     # general
@@ -439,7 +460,7 @@ def opciones_de_ficha(f: FichaPrograma) -> tuple[Opcion, ...]:
     c = f.convocatoria
     opciones = []
     if f.programa.url:
-        opciones.append(Opcion("Ver programa", url=f.programa.url))
+        opciones.append(Opcion("Ver web del posgrado", url=f.programa.url))
     if c is not None and c.preinscripcion_abierta and c.preinscripcion_url:
         opciones.append(Opcion("Preinscribirme", url=c.preinscripcion_url))
     opciones.append(
