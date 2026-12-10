@@ -10,7 +10,7 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
 from asistente.application.formato import enmascarar_datos_personales
-from asistente.infrastructure.meta.models import EventoMeta
+from asistente.infrastructure.meta.models import AnuncioMeta, EventoMeta
 
 _metadata = MetaData()
 _CAMPOS_REFERENCIA = (
@@ -37,6 +37,16 @@ inbox = Table(
     Column('status', String(20), nullable=False, index=True),
     Column('codigo', String(64), nullable=False, default=''),
     *(Column(campo, Text, nullable=False, server_default='') for campo in _CAMPOS_REFERENCIA),
+)
+_RETENCION_ANUNCIO = timedelta(days=30)
+anuncios = Table(
+    'meta_anuncio', _metadata,
+    Column('conversacion', String(512), primary_key=True),
+    Column('ad_id', String(64), nullable=False),
+    Column('anuncio', Text, nullable=False, server_default=''),
+    Column('conjunto', Text, nullable=False, server_default=''),
+    Column('campana', Text, nullable=False, server_default=''),
+    Column('visto', DateTime(timezone=True), nullable=False),
 )
 outbox = Table(
     'meta_outbox', _metadata,
@@ -161,6 +171,31 @@ class MetaEventStore:
                     ).values(mensaje={}))
                     await self._limpiar_revisiones(conn, datetime.now(UTC))
                 self._ready = True
+
+    async def guardar_anuncio(self, conversacion: str, anuncio: AnuncioMeta, ahora: datetime | None = None) -> None:
+        """Recuerda el último anuncio de la conversación (sin texto de la persona) para atribuir su consulta."""
+        await self.inicializar()
+        ahora = ahora or datetime.now(UTC)
+        valores = dict(ad_id=anuncio.ad_id, anuncio=anuncio.anuncio, conjunto=anuncio.conjunto,
+                       campana=anuncio.campana, visto=ahora)
+        async with self._lock, self._engine.begin() as conn:
+            await conn.execute(anuncios.delete().where(anuncios.c.visto < ahora - _RETENCION_ANUNCIO))
+            actualizado = await conn.execute(
+                anuncios.update().where(anuncios.c.conversacion == conversacion).values(**valores))
+            if not actualizado.rowcount:
+                await conn.execute(anuncios.insert().values(conversacion=conversacion, **valores))
+
+    async def anuncio_de(self, conversacion: str, ahora: datetime | None = None) -> AnuncioMeta | None:
+        await self.inicializar()
+        ahora = ahora or datetime.now(UTC)
+        async with self._lock, self._engine.connect() as conn:
+            fila = (await conn.execute(select(anuncios).where(
+                anuncios.c.conversacion == conversacion,
+                anuncios.c.visto >= ahora - _RETENCION_ANUNCIO,
+            ))).mappings().first()
+        if fila is None:
+            return None
+        return AnuncioMeta(fila['ad_id'], fila['anuncio'], fila['conjunto'], fila['campana'])
 
     async def _limpiar_revisiones(self, conn: AsyncConnection, ahora: datetime) -> None:
         if self._retencion_revision is not None:
