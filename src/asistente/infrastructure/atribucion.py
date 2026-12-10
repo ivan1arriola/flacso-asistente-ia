@@ -26,3 +26,20 @@ def contexto_origen(origen: str) -> Iterator[None]:
         yield
     finally:
         _origen.reset(token)
+
+
+# Anuncio de pago de la conversación (dato opcional de Meta): lo declara el adaptador y lo lee el registro.
+_anuncio: ContextVar[dict[str, str] | None] = ContextVar("anuncio_conversacion", default=None)
+
+
+def obtener_anuncio() -> dict[str, str] | None:
+    return _anuncio.get()
+
+
+@contextmanager
+def contexto_anuncio(anuncio: dict[str, str] | None) -> Iterator[None]:
+    token = _anuncio.set(anuncio)
+    try:
+        yield
+    finally:
+        _anuncio.reset(token)
