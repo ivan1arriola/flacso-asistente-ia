@@ -1,4 +1,5 @@
 import logging
+import re
 import time
 import unicodedata
 from collections.abc import Awaitable, Callable
@@ -14,6 +15,7 @@ from asistente.application.locks import KeyedLock
 from asistente.application.messages import IncomingMessage, PREFIJO_CONFIRMACION
 from asistente.application.ports import Sesion, SessionStore
 from asistente.application.proceso_informacion import TEXTO_CANCELADO, ProcesoInformacionFlow
+from asistente.application.redactor import Redactor
 from asistente.application.respuesta import Opcion, Respuesta
 from asistente.application.respuestas import vistas
 from asistente.application.respuestas.base import Catalogo, Contexto, Salida
@@ -36,6 +38,11 @@ _FRASES_CANCELAR = frozenset(
         "no quiero recibir mas informacion",
     }
 )
+
+# Consultas cuya vista la IA puede redactar como respuesta a la pregunta (DC-01, INC-1).
+_REDACTABLES = frozenset({"ficha_programa", "preguntas_frecuentes", "convenios"})
+# Una vista con opciones numeradas no se redacta: «2» depende del orden del texto.
+_LISTA_NUMERADA = re.compile(r"^\s*\d+[.)]\s", re.MULTILINE)
 
 _FRASES_VOLVER_AL_RESUMEN = frozenset({"volver al resumen", "volver al resumen sin cambios"})
 
@@ -100,8 +107,10 @@ class Agent:
         reloj: Callable[[], float] = time.monotonic,
         limitador: LimitadorFrecuencia | None = None,
         correo: str = "",
+        redactor: Redactor | None = None,
     ) -> None:
         self._correo = correo
+        self._redactor = redactor
         self._store = store
         self._catalogo = catalogo
         self._selector = selector
@@ -323,6 +332,7 @@ class Agent:
                 return self._cerrar(sesion, text, salida)
             # Era otra consulta: se atiende normalmente y el proceso sigue abierto.
 
+        consulto_ia = False
         if directa is not None:
             nombre, args = directa
         elif _consulta_general_proximos(text):
@@ -341,6 +351,7 @@ class Agent:
             historial.append(Message(role="user", text=text))
             elegida = await self._selector.elegir(historial, ctx.estado, ctx.hoy)
             nombre, args = elegida or ("no_entendi", {})
+            consulto_ia = elegida is not None
             if pedido_expirado and nombre == "no_entendi":
                 return self._cerrar(
                     sesion, text, Salida(vistas.TEXTO_PEDIDO_EXPIRADO, vistas.MENU_INICIAL)
@@ -348,8 +359,22 @@ class Agent:
         log.info("Respuesta elegida: %s", nombre)
 
         salida = await self._catalogo.ejecutar(nombre, args, ctx)
+        if consulto_ia and nombre in _REDACTABLES:
+            salida = await self._redactar(text, salida, ctx.hoy)
         sesion.estado = ctx.estado
         return self._cerrar(sesion, text, salida)
+
+    async def _redactar(self, pregunta: str, salida: Salida, hoy: date) -> Salida:
+        """La IA redacta la vista como respuesta a la pregunta; si no se puede, queda la vista."""
+        if (
+            self._redactor is None or salida.redactar or salida.actualiza_proceso
+            or _LISTA_NUMERADA.search(salida.texto) or not self._limitador.admitir_llamada_ia()
+        ):
+            return salida
+        texto = await self._redactor.redactar(pregunta, salida.texto, hoy)
+        if texto is None:
+            return salida
+        return replace(salida, texto=texto)
 
     @staticmethod
     def _invalidar_resumen(estado: EstadoConversacion) -> EstadoConversacion:

@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     # Modelo de respaldo (otra cuota) para cuando el principal no está disponible. Vacío = sin respaldo.
     gemini_fallback_model: str = ""
     gemini_thinking_level: Literal["minimal", "low", "medium", "high"] = "minimal"
+    # La IA redacta la respuesta de fichas, preguntas frecuentes y convenios con los datos del catálogo,
+    # con verificación determinista; si falla, se envía la vista del catálogo.
+    ia_redacta_respuestas: bool = False
 
     # Vacío = sesiones en memoria (se pierden al reiniciar). Producción:
     # postgresql+asyncpg://usuario:clave@host:5432/asistente
@@ -166,6 +169,7 @@ EDITABLES: dict[str, Editable] = {
     "gemini_model": Editable(_GEMINI, "texto"),
     "gemini_fallback_model": Editable(_GEMINI, "texto"),
     "gemini_thinking_level": Editable(_GEMINI, "opcion", ("minimal", "low", "medium", "high")),
+    "ia_redacta_respuestas": Editable(_GEMINI, "bool"),
     "meta_graph_api_version": Editable(_META, "texto"),
     "meta_verify_token": Editable(_SERVIDOR, "secreto"),
     "meta_instagram_enabled": Editable(_INSTAGRAM, "bool"),

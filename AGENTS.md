@@ -87,14 +87,22 @@ correcta.
 
 La regla central es:
 
-**La IA interpreta, selecciona y completa parámetros; el código valida, ejecuta y construye la respuesta.**
+**La IA consulta el conocimiento institucional y las funciones deterministas mediante herramientas y
+redacta la respuesta; el código valida, ejecuta, verifica lo redactado y aplica los controles
+obligatorios.** (ADR-0001 de `docs/evolucion/` en la rama de diseño.)
 
-- El catálogo de respuestas es cerrado. No permitas que Gemini invente una plantilla, ejecute código
-  arbitrario, elija una URL libre o invoque directamente una operación externa.
+- Las herramientas son las del catálogo. No permitas que Gemini invente una herramienta, ejecute
+  código arbitrario o invoque directamente una operación externa: las acciones con efectos las
+  autoriza y ejecuta el código.
 - Validá los parámetros de las herramientas con los modelos y validadores existentes (Pydantic y
   reglas de dominio).
-- Los textos institucionales y las opciones de respuesta deben salir del código y de datos reales,
-  no de una redacción libre del modelo.
+- La IA redacta solo con datos que devolvieron las herramientas. Todo texto redactado pasa por
+  `application/verificacion.py` (enlaces, correos y cifras presentes en los datos, sin montos, largo).
+  Si no pasa, se envía la vista determinista del catálogo. Esa verificación no detecta paráfrasis
+  incorrectas ni omisiones: cambiar el prompt de redacción exige revisar casos reales.
+- La redacción está detrás de `IA_REDACTA_RESPUESTAS` (apagada por defecto) y se limita a las
+  consultas de `_REDACTABLES` en `agent.py`. Las opciones, los textos del pedido de información y
+  el consentimiento siguen saliendo del código.
 - Los saludos y otros casos deterministas deben seguir evitando llamadas innecesarias a Gemini.
 - Mantené los tipos neutrales de `application/llm.py`. Los metadatos exclusivos de un proveedor
   deben permanecer encapsulados en su adaptador.

@@ -91,3 +91,12 @@ async def test_aenter_cuando_start_falla_cierra_y_propaga():
     await app.close()
     with pytest.raises(RuntimeError, match="cerrada"):
         await app.__aenter__()
+
+
+@pytest.mark.parametrize("encendido", [False, True])
+async def test_el_interruptor_conecta_la_redaccion_de_la_ia(encendido):
+    app = build_application(_settings(ia_redacta_respuestas=encendido), llm=ScriptLLM())
+    try:
+        assert (app.agent._redactor is not None) is encendido
+    finally:
+        await app.close()

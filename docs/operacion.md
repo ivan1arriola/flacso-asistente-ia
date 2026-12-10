@@ -45,6 +45,7 @@ cargar desde ahí los valores de Gemini, Meta y Telegram, además de ajustar lí
 | `GEMINI_API_KEY` | — | Clave de Google AI. Obligatoria. |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Modelo principal. |
 | `GEMINI_THINKING_LEVEL` | `minimal` | Razonamiento: `minimal`, `low`, `medium` o `high`. Más bajo = menos latencia y costo. Un valor inválido hace fallar el arranque. |
+| `IA_REDACTA_RESPUESTAS` | `false` | La IA redacta la respuesta de fichas, preguntas frecuentes y convenios con los datos del catálogo (una llamada más por turno). Si el texto no pasa la verificación, se envía la vista del catálogo. Editable en el panel. |
 | `GEMINI_FALLBACK_MODEL` | vacío | Modelo de respaldo, con cuota propia, si el principal da 429, 5xx o timeout. Vacío = sin respaldo. |
 | `DATABASE_URL` | vacío | Vacío = sesiones en memoria (se pierden al reiniciar). En producción, PostgreSQL. |
 | `WORDPRESS_BASE_URL` | `https://flacso.edu.uy` | Sitio del que se leen los datos. |

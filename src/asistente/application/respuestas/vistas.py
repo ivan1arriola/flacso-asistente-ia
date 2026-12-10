@@ -280,12 +280,12 @@ def _parrafo_con_arancel(lineas: list[str]) -> bool:
     return bool(_MONEDA_O_ARANCEL.search(texto)) and _tiene_importe(texto)
 
 
-def _contiene_arancel(texto: str) -> bool:
+def contiene_arancel(texto: str) -> bool:
     return any(_parrafo_con_arancel(parrafo) for parrafo in _parrafos(texto))
 
 
 def _contenido_publicado(texto: str) -> str:
-    if not _contiene_arancel(texto):
+    if not contiene_arancel(texto):
         return texto
     bloques_limpios: list[str] = []
     for parrafo in _parrafos(texto):
@@ -303,9 +303,9 @@ def _contenido_publicado(texto: str) -> str:
 
 
 def pregunta_frecuente(mejor: PreguntaFrecuente, otras: list[PreguntaFrecuente]) -> Salida:
-    if _contiene_arancel(mejor.pregunta):
+    if contiene_arancel(mejor.pregunta):
         return Salida(_TEXTO_ARANCELES, (PEDIR_INFORMACION,))
-    censurada = _contiene_arancel(mejor.respuesta)
+    censurada = contiene_arancel(mejor.respuesta)
     respuesta = _contenido_publicado(mejor.respuesta)
     if censurada and respuesta == _TEXTO_ARANCELES:
         return Salida(_TEXTO_ARANCELES, (PEDIR_INFORMACION,))
@@ -313,7 +313,7 @@ def pregunta_frecuente(mejor: PreguntaFrecuente, otras: list[PreguntaFrecuente])
     opciones_otras = tuple(
         Opcion(p.pregunta, p.pregunta, detalle="Pregunta frecuente",
                plantilla="preguntas_frecuentes", parametros={"consulta": p.pregunta})
-        for p in otras if not _contiene_arancel(p.pregunta)
+        for p in otras if not contiene_arancel(p.pregunta)
     )
     opciones = (PEDIR_INFORMACION, *opciones_otras) if censurada else opciones_otras
     return Salida(

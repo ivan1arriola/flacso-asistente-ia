@@ -107,7 +107,8 @@ class GeminiClient:
         ]
         config = types.GenerateContentConfig(
             system_instruction=system_prompt,
-            max_output_tokens=256,
+            # Alcanza para la respuesta redactada (hasta ~1000 caracteres) más el razonamiento.
+            max_output_tokens=1024,
             tools=[types.Tool(function_declarations=declarations)] if declarations else None,
             tool_config=(
                 types.ToolConfig(

@@ -462,6 +462,7 @@ _ETIQUETAS_CONFIG = {
     "gemini_model": "Modelo principal",
     "gemini_fallback_model": "Modelo de respaldo (vacío = sin respaldo)",
     "gemini_thinking_level": "Nivel de razonamiento",
+    "ia_redacta_respuestas": "La IA redacta las respuestas (fichas, preguntas frecuentes, convenios)",
     "meta_graph_api_version": "Versión de Graph (vN.N)",
     "meta_verify_token": "Token de verificación del webhook",
     "meta_instagram_account_id": "ID de la cuenta de Instagram",
