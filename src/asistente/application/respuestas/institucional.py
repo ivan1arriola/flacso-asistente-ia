@@ -115,7 +115,7 @@ class PlantillaPreguntasFrecuentes(Plantilla):
         if not encontradas:
             foco = ctx.estado.foco
             if foco is None:
-                return vistas.sin_pregunta_frecuente(self._correo)
+                return vistas.sin_pregunta_frecuente(self._correo, params.consulta)
             claves = palabras_clave(params.consulta)
             aspecto = next((a for a, palabras in self._ASPECTOS.items() if claves & palabras), "general")
             return await self._ficha.por_id(foco.categoria, foco.id, aspecto)

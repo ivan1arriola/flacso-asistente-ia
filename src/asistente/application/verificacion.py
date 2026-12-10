@@ -8,7 +8,7 @@ mide con evaluaciones, no acá.
 import re
 from datetime import date
 
-from asistente.application.respuestas.vistas import contiene_arancel
+from asistente.application.respuestas.vistas import URL_FORMAS_DE_PAGO, contiene_arancel
 
 LARGO_MAXIMO = 1000
 
@@ -29,7 +29,8 @@ def motivo_rechazo(texto: str, datos: str, hoy: date) -> str | None:
         return "largo"
     if contiene_arancel(texto):  # la misma regla que filtra los montos en las vistas
         return "monto"
-    if any(_sin_puntuacion_final(url) not in datos for url in _URL.findall(texto)):
+    # La página de formas de pago es fija: el prompt la da para cualquier pregunta sobre pagos.
+    if any(_sin_puntuacion_final(url) not in f"{datos} {URL_FORMAS_DE_PAGO}" for url in _URL.findall(texto)):
         return "enlace"
     datos_min = datos.lower()
     if any(_sin_puntuacion_final(c).lower() not in datos_min for c in _CORREO.findall(texto)):

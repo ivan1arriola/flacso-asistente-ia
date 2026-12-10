@@ -5,7 +5,7 @@ import json
 import httpx
 import pytest
 
-from asistente.domain.consulta_informacion import ConsultaInformacion, DatosContacto, NivelAcademico
+from asistente.domain.consulta_informacion import ConsultaInformacion, DatosContacto
 from asistente.domain.programas import Categoria, Foco
 from asistente.infrastructure.atribucion import contexto_origen
 from asistente.infrastructure.wordpress.consultas import (
@@ -17,7 +17,7 @@ TOKEN = "t" * 40
 
 
 def _consulta(categoria=Categoria.OFERTA) -> ConsultaInformacion:
-    datos = DatosContacto("Lucía", "Pérez", "l@e.org", "Chile", "Psicóloga", NivelAcademico.UNIVERSITARIO)
+    datos = DatosContacto("Lucía", "Pérez", "l@e.org")
     return ConsultaInformacion("metabot-" + "a" * 64, "conv-opaca", Foco(categoria, 17, "Maestría"), datos, "msg")
 
 
@@ -40,8 +40,7 @@ async def test_registrar_cuando_es_una_oferta_envia_el_payload_del_puente_con_el
     assert request.headers["authorization"] == f"Bearer {TOKEN}"
     cuerpo = json.loads(request.content)
     assert cuerpo["academic"] == {"kind": "offer", "id": 17} and cuerpo["channel"] == "instagram"
-    assert cuerpo["country"] == "Chile" and cuerpo["profession"] == "Psicóloga"
-    assert cuerpo["educationLevel"] == "Título universitario"  # el texto exacto que valida el plugin
+    assert {"country", "profession", "educationLevel"}.isdisjoint(cuerpo)  # la API del plugin los acepta ausentes
     assert cuerpo["marketingConsentGranted"] is True  # el resumen de una oferta muestra el aviso
 
 

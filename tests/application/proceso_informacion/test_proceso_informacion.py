@@ -26,9 +26,6 @@ from asistente.application.guardrails import Limits
 from asistente.application.ports import Sesion
 from asistente.application.respuestas import vistas
 from asistente.domain.consulta_informacion import (
-    NIVELES,
-    NO_RESPONDE,
-    NivelAcademico,
     DatosContacto,
     EtapaInformacion,
     ProcesoInformacion,
@@ -46,14 +43,12 @@ OFERTA_ABIERTA = Foco(
 
 PEDIR_DATOS = (
     "Para enviarle más información de «Maestría en Género» por correo (fechas, precios, etc.) "
-    "necesitamos estos datos: nombre, apellido, correo electrónico, país de residencia, "
-    "profesión (opcional), nivel académico. "
+    "necesitamos estos datos: nombre, apellido y correo electrónico. "
     "Puede enviarlos todos juntos en un mismo mensaje."
 )
 RESUMEN = (
     "Por favor, verifique sus datos:\n- Nombre: Lucía\n- Apellido: Pérez\n"
-    "- Correo electrónico: lucia@example.org\n- País de residencia: Chile\n- Profesión: Psicóloga\n"
-    "- Nivel académico: Título universitario\n\n"
+    "- Correo electrónico: lucia@example.org\n\n"
     "¿Confirma el envío de más información de «Maestría en Género» a lucia@example.org?\n"
     "Al confirmar, acepta recibir información de FLACSO Uruguay sobre este programa."
 )
@@ -184,7 +179,7 @@ async def test_confirmar_registra_una_vez_con_los_datos_normalizados():
     assert await agente.reply(mensaje("sí")) == REGISTRADA
     (consulta,) = registro.consultas
     assert consulta.programa == FOCO and consulta.conversacion_id == "consola:u1"
-    assert (consulta.datos.correo, consulta.datos.pais) == ("lucia@example.org", "Chile")
+    assert consulta.datos.correo == "lucia@example.org"
     assert consulta.event_id.startswith("metabot-") and len(consulta.event_id) == 72
     assert await _proceso(store) is None
 
@@ -280,17 +275,6 @@ async def test_un_dato_invalido_se_vuelve_a_pedir_explicando_como_debe_ser():
     assert (await _proceso(store)).datos.faltantes() == ["correo"]
 
 
-async def test_si_solo_falta_el_nivel_se_ofrecen_los_cuatro():
-    sin_nivel = {k: v for k, v in DATOS.items() if k != "nivel_academico"}
-    llm = ScriptLLM(elegir("pedir_informacion"), interpretar("continuar", **sin_nivel))
-    agente, store, _ = armar(llm)
-    await con_foco(store, FOCO)
-    await agente.responder(mensaje("precio?"))
-    r = await agente.responder(mensaje("mis datos"))
-    assert r.texto == "¿Cuál es su nivel académico?"
-    assert len(r.opciones) == 4 and r.opciones[0].valor == "Título universitario"
-
-
 async def test_confirmar_antes_de_tener_los_datos_no_registra():
     llm = ScriptLLM(elegir("pedir_informacion"), interpretar("confirmar"))
     agente, store, registro = armar(llm)
@@ -301,10 +285,9 @@ async def test_confirmar_antes_de_tener_los_datos_no_registra():
     assert (await _proceso(store)).etapa is EtapaInformacion.RECOPILANDO
 
 
-@pytest.mark.parametrize("entrada,solo_nivel", [("5", True), ("+59899123456", False), ("12345678", False)])
-async def test_un_numero_sin_opcion_en_el_pedido_se_interpreta_en_el_flujo(entrada, solo_nivel):
-    datos = {k: v for k, v in DATOS.items() if k != "nivel_academico"} if solo_nivel else {}
-    llm = ScriptLLM(elegir("pedir_informacion", **datos), interpretar("continuar"))
+@pytest.mark.parametrize("entrada", ["5", "+59899123456", "12345678"])
+async def test_un_numero_sin_opcion_en_el_pedido_se_interpreta_en_el_flujo(entrada):
+    llm = ScriptLLM(elegir("pedir_informacion"), interpretar("continuar"))
     agente, store, registro = armar(llm)
     await con_foco(store, FOCO)
     inicial = await agente.responder(mensaje("precio"))
@@ -487,11 +470,11 @@ def test_la_carta_conserva_los_parametros_que_ya_tenia_la_url():
 
 def test_validaciones_del_formulario():
     datos, rechazados = aplicar(
-        DatosContacto(), {**DATOS, "nombre": "A", "nivel_academico": "Doctorado inventado", "pais": " españa "}
+        DatosContacto(), {**DATOS, "nombre": "A", "apellido": "x"}
     )
-    assert set(rechazados) == {"nombre", "nivel_academico"}
-    assert datos.pais == "españa" and datos.correo == "lucia@example.org"
-    assert datos.faltantes() == ["nombre", "nivel_academico"]
+    assert set(rechazados) == {"nombre", "apellido"}
+    assert datos.correo == "lucia@example.org"
+    assert datos.faltantes() == ["nombre", "apellido"]
 
 
 def test_el_proceso_con_la_consulta_pendiente_se_guarda_y_se_lee():
@@ -518,114 +501,21 @@ def test_las_sesiones_guardadas_en_formatos_anteriores_se_siguen_leyendo():
     assert leida.foco == Foco(Categoria.OFERTA, 1, "X") and leida.informacion.consulta == ""
 
 
-# --- La profesión es opcional ------------------------------------------------------------------------------
-
-SIN_PROFESION = {k: v for k, v in DATOS.items() if k != "profesion"}
+# --- El formulario pide solo nombre, apellido y correo ------------------------------------------------------
 
 
-async def test_sin_profesion_igual_se_llega_al_resumen_y_se_anota_no_responde():
-    llm = ScriptLLM(elegir("pedir_informacion"), interpretar("continuar", **SIN_PROFESION))
-    agente, store, _ = armar(llm)
-    await con_foco(store, FOCO)
-    await agente.responder(mensaje("precio?"))
-    r = await agente.responder(mensaje("mis datos, prefiero no decir mi profesión"))
-    assert "- Profesión: No responde" in r.texto
-    assert (await _proceso(store)).etapa is EtapaInformacion.CONFIRMANDO
-    assert (await _proceso(store)).datos.profesion == NO_RESPONDE
-
-
-async def test_se_registra_la_profesion_como_no_responde():
-    llm = ScriptLLM(
-        elegir("pedir_informacion"), interpretar("continuar", **SIN_PROFESION)
-    )
-    agente, store, registro = armar(llm)
-    await con_foco(store, FOCO)
-    for texto in ("precio?", "mis datos", "sí"):
-        await agente.responder(mensaje(texto))
-    (consulta,) = registro.consultas
-    assert consulta.datos.profesion == "No responde"
-
-
-async def test_se_puede_dar_la_profesion_despues_en_el_resumen():
-    llm = ScriptLLM(
-        elegir("pedir_informacion"),
-        interpretar("continuar", **SIN_PROFESION),
-        interpretar("continuar", profesion="Psicóloga"),
-    )
-    agente, store, _ = armar(llm)
-    await con_foco(store, FOCO)
-    for texto in ("precio?", "mis datos"):
-        await agente.responder(mensaje(texto))
-    r = await agente.responder(mensaje("mi profesión es psicóloga"))
-    assert "- Profesión: Psicóloga" in r.texto and "No responde" not in r.texto
-
-
-async def test_si_falta_algo_obligatorio_se_pide_la_profesion_marcada_como_opcional():
+async def test_si_falta_algo_se_piden_solo_los_datos_que_faltan_unidos_con_y():
     llm = ScriptLLM(elegir("pedir_informacion"), interpretar("continuar", nombre="Lucía"))
     agente, store, _ = armar(llm)
     await con_foco(store, FOCO)
     await agente.responder(mensaje("precio?"))
     r = await agente.responder(mensaje("Lucía"))
-    assert r.texto == (
-        "Todavía necesitamos: apellido, correo electrónico, país de residencia, profesión (opcional), "
-        "nivel académico. Puede enviarlos todos juntos en un mismo mensaje."
-    )
+    assert r.texto == "Todavía necesitamos: apellido y correo electrónico. Puede enviarlos todos juntos en un mismo mensaje."
 
 
-def test_la_profesion_no_es_obligatoria_pero_lo_demas_si():
-    datos, _ = aplicar(DatosContacto(), SIN_PROFESION)
-    assert datos.faltantes() == []
-    assert aplicar(DatosContacto(), {"nombre": "Lucía"})[0].faltantes() == [
-        "apellido", "correo", "pais", "nivel_academico",
-    ]
-
-
-# --- El nivel académico es un enum ------------------------------------------------------------------------------
-
-
-def test_el_nivel_academico_es_un_enum_con_los_textos_del_formulario_web():
-    assert [n.value for n in NivelAcademico] == [
-        "Título universitario",
-        "Título terciario no universitario",
-        "Estudiante en curso (aún no egresado/a)",
-        "Sin formación terciaria",
-    ]
-    assert NIVELES == tuple(n.value for n in NivelAcademico)
-
-
-def test_el_nivel_se_guarda_como_miembro_del_enum_y_solo_acepta_las_opciones():
-    datos, rechazados = aplicar(DatosContacto(), {"nivel_academico": "título universitario"})
-    assert datos.nivel_academico is NivelAcademico.UNIVERSITARIO and not rechazados
-    datos, rechazados = aplicar(DatosContacto(), {"nivel_academico": "Doctorado"})
-    assert datos.nivel_academico is None and rechazados == ["nivel_academico"]
-
-
-def test_a_la_ia_se_le_ofrece_el_nivel_como_lista_cerrada():
-    from asistente.application.proceso_informacion import _Interpretacion
-
-    propiedad = _Interpretacion.model_json_schema()["properties"]["nivel_academico"]
-    assert propiedad["enum"] == ["", *NIVELES]
-    with pytest.raises(Exception):
-        _Interpretacion(accion="continuar", nivel_academico="Doctorado")
-
-
-async def test_el_registro_recibe_el_texto_del_nivel():
-    llm = ScriptLLM(elegir("pedir_informacion"), interpretar("continuar", **DATOS))
-    agente, store, registro = armar(llm)
-    await con_foco(store, FOCO)
-    for texto in ("precio?", "mis datos", "sí"):
-        await agente.responder(mensaje(texto))
-    assert registro.consultas[0].datos.nivel_academico is NivelAcademico.UNIVERSITARIO
-
-
-def test_el_nivel_sobrevive_al_guardado_y_se_leen_las_sesiones_con_texto_anterior():
-    datos = DatosContacto(nombre="Lucía", nivel_academico=NivelAcademico.TERCIARIO)
-    estado = EstadoConversacion(informacion=ProcesoInformacion(EtapaInformacion.RECOPILANDO, datos, FOCO))
-    guardado = json.loads(json.dumps(a_dict(Sesion(estado=estado))))
-    assert guardado["estado"]["informacion"]["datos"]["nivel_academico"] == "Título terciario no universitario"
-    assert desde_dict(guardado).estado == estado
-    guardado["estado"]["informacion"]["datos"]["nivel_academico"] = ""  # aún sin elegir
-    assert desde_dict(guardado).estado.informacion.datos.nivel_academico is None
+def test_solo_nombre_apellido_y_correo_son_datos_del_contacto():
+    assert aplicar(DatosContacto(), DATOS)[0].faltantes() == []
+    assert aplicar(DatosContacto(), {"nombre": "Lucía"})[0].faltantes() == ["apellido", "correo"]
 
 
 # --- F01: un «sí» suelto no envía datos que la persona quería corregir ----------------------------------
@@ -716,14 +606,13 @@ def _repo_genero():
 
 async def test_los_datos_del_primer_mensaje_no_se_vuelven_a_pedir():
     llm = ScriptLLM(
-        elegir("pedir_informacion", programa="Maestría en Género", nombre="Ana", apellido="Pérez",
-               correo="ana@mail.com", pais="Uruguay")
+        elegir("pedir_informacion", programa="Maestría en Género", correo="ana@mail.com")
     )
     agente, store, _ = armar(llm, _repo_genero())
-    r = await agente.responder(mensaje("info de la maestría en género, soy Ana Pérez, ana@mail.com, Uruguay"))
+    r = await agente.responder(mensaje("info de la maestría en género, mi correo es ana@mail.com"))
     assert r.texto == (
         "Para enviarle más información de «Maestría en Género» por correo (fechas, precios, etc.) "
-        "necesitamos estos datos: profesión (opcional), nivel académico. "
+        "necesitamos estos datos: nombre y apellido. "
         "Puede enviarlos todos juntos en un mismo mensaje."
     )
     assert (await _proceso(store)).datos.correo == "ana@mail.com"
@@ -748,7 +637,7 @@ async def test_un_dato_invalido_del_primer_mensaje_se_pide_de_nuevo():
 async def test_los_datos_del_primer_mensaje_no_quedan_en_el_historial():
     llm = ScriptLLM(elegir("pedir_informacion", programa="Maestría en Género", nombre="Ana", correo="ana@mail.com"))
     agente, store, _ = armar(llm, _repo_genero())
-    await agente.responder(mensaje("info maestría género, soy Ana, ana@mail.com"))
+    await agente.responder(mensaje("info maestría género, mi correo es ana@mail.com"))
     assert "ana@mail.com" not in " ".join(m.text for m in (await sesion_de(store)).history)
 
 
@@ -772,17 +661,6 @@ def test_el_simulador_no_acumula_consultas_sin_limite():
         asyncio.run(simulador.registrar(consulta))
     assert len(simulador.simuladas) == 50
 
-
-
-@pytest.mark.parametrize("escrito,esperado", [
-    ("Montevideo", "Uruguay"), (" montevideo ", "Uruguay"), ("Punta del Este", "Uruguay"),
-    ("Montevideo, Uruguay", "Uruguay"), ("Buenos Aires, Argentina", "Argentina"), ("Bogotá", "Colombia"),
-    ("Asunción", "Paraguay"), ("São Paulo", "Brasil"), ("chile", "Chile"), ("Perú", "Perú"),
-    ("España", "España"), ("Madrid", "Madrid"), ("La Paz", "La Paz"),  # fuera de la lista o ambiguo: queda como lo escribió
-])
-def test_una_ciudad_en_el_pais_se_traduce_a_su_pais(escrito, esperado):
-    datos, rechazados = aplicar(DatosContacto(), {**DATOS, "pais": escrito})
-    assert not rechazados and datos.pais == esperado
 
 
 async def test_correos_ambiguos_en_un_turno_preguntan_cual_corresponde_y_no_guardan_destinatario():
@@ -837,8 +715,6 @@ async def test_dos_titulares_con_correos_distintos_no_se_mezclan_en_un_contacto(
             nombre="Ana",
             apellido="Gómez",
             correo="bruno.silva@example.org",
-            pais="Uruguay",
-            nivel_academico="Título universitario",
         ),
     )
     agente, store, registro = armar(llm)
@@ -883,8 +759,6 @@ async def test_dos_titulares_en_primer_mensaje_y_registro_por_separado():
             nombre="Ana",
             apellido="Gómez",
             correo="ana.gomez@example.org",
-            pais="Uruguay",
-            nivel_academico="Título universitario",
         ),
         elegir(
             "pedir_informacion",
@@ -892,8 +766,6 @@ async def test_dos_titulares_en_primer_mensaje_y_registro_por_separado():
             nombre="Bruno",
             apellido="Silva",
             correo="bruno.silva@example.org",
-            pais="Uruguay",
-            nivel_academico="Título universitario",
         ),
     )
     agente, store, registro = armar(llm, _repo_genero())

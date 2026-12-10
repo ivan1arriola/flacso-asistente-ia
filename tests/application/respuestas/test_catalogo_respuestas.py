@@ -129,8 +129,8 @@ async def test_una_fecha_de_inicio_que_no_es_hoy_se_conserva_en_el_texto():
 
 async def test_si_hay_varios_tipos_en_el_periodo_los_lista():
     r, _ = await _responder(elegir("proximas_convocatorias", desde="2026-11-01", hasta="2026-12-31"), _repo_fechas())
-    assert r.texto.startswith("Propuestas que comienzan entre el 01/11/2026 y el 31/12/2026.")
-    assert [o.titulo for o in r.opciones] == ["Seminario A", "Seminario B", "Maestría C"]
+    assert r.texto.startswith("Maestrías que comienzan entre el 01/11/2026 y el 31/12/2026.")
+    assert [o.titulo for o in r.opciones] == ["Maestría C", "Seminarios (2)"]
 
 
 async def test_sin_nada_en_el_periodo_lo_dice():
@@ -164,7 +164,7 @@ async def test_la_ficha_general_resume_el_programa_y_ofrece_enlaces_y_pedir_info
         "Cohorte III, inicio el 07/04/2027\n\nLa preinscripción está abierta."
     )
     assert [(o.titulo, o.es_enlace) for o in r.opciones] == [
-        ("Ver programa", True), ("Preinscribirme", True), ("Pedir información", False),
+        ("Ver web del posgrado", True), ("Preinscribirme", True), ("Pedir información", False),
     ]
     sesion = await store.load("consola:u1")
     assert sesion.estado.foco.nombre == "Maestría en Género" and sesion.estado.etapa is Etapa.EN_PROGRAMA
@@ -172,7 +172,7 @@ async def test_la_ficha_general_resume_el_programa_y_ofrece_enlaces_y_pedir_info
 
 async def test_sin_preinscripcion_abierta_no_hay_boton_de_preinscribirse():
     r, _ = await _responder(elegir("ficha_programa", programa="Maestría en Género"), _repo_ficha(abierta=False))
-    assert [o.titulo for o in r.opciones] == ["Ver programa", "Pedir información"]
+    assert [o.titulo for o in r.opciones] == ["Ver web del posgrado", "Pedir información"]
     assert "La preinscripción está cerrada." in r.texto
 
 
@@ -201,7 +201,10 @@ async def test_la_ficha_de_un_seminario():
         seminarios=[seminario(5, "Seminario de Ecofeminismo", acredita_maestria=True)],
     )
     r, _ = await _responder(elegir("ficha_programa", programa="Ecofeminismo", aspecto="reconocimiento"), repo)
-    assert r.texto == "Seminario de Ecofeminismo\n\nPuede acreditarse a una maestría."
+    assert r.texto == (
+        "Seminario de Ecofeminismo\n\nSegún sus datos, puede acreditarse a una maestría. "
+        "Que se reconozca depende de la maestría o el doctorado de destino."
+    )
 
 
 async def test_si_el_nombre_es_ambiguo_no_elige_por_aproximacion():
@@ -238,7 +241,7 @@ def catalogo_auditoria():
 async def test_costos_de_infancias_permite_elegir_el_diploma_si_la_persona_dice_diplomado(catalogo_auditoria):
     agente, store, registro = armar(ScriptLLM(elegir(
         "pedir_informacion", programa="diplomado en políticas públicas para las infancias",
-        tipo="diplomado", pais="Ecuador",
+        tipo="diplomado",
     )), catalogo_auditoria)
     r = await agente.responder(mensaje(
         "El diplomado en políticas públicas para las infancias. ¿Es gratuito? ¿Cuál es el costo? Soy de Ecuador"
@@ -248,7 +251,6 @@ async def test_costos_de_infancias_permite_elegir_el_diploma_si_la_persona_dice_
     r = await agente.responder(mensaje("1"))
     assert r.texto.startswith("Para enviarle más información de «Diploma en Infancias, Derechos y Políticas públicas»")
     pedido = (await store.load("consola:u1")).estado.informacion
-    assert pedido.datos.pais == "Ecuador"
     assert not registro.consultas
 
 
@@ -520,7 +522,7 @@ async def test_la_ficha_dice_cohorte_en_romano():
     r, _ = await _responder(elegir("ficha_programa", programa="Maestría en Género"), repo)
     assert "Cohorte VI, inicio el 07/04/2027" in r.texto and "Cohorte 6" not in r.texto
 
-async def test_proximas_incluye_recientes_y_mezcla_tipos_sin_preguntar():
+async def test_proximas_lista_las_ofertas_y_deja_los_seminarios_detras_de_un_boton():
     repo = RepoProgramas(
         [resumen(1, 'Seminario reciente', 'seminario'), resumen(2, 'Maestría próxima', 'maestria'),
          resumen(3, 'Seminario antiguo', 'seminario')],
@@ -529,19 +531,30 @@ async def test_proximas_incluye_recientes_y_mezcla_tipos_sin_preguntar():
                        convocatoria(Categoria.SEMINARIO, 3, date(2026, 10, 24))])
     r, _ = await _responder(elegir('proximas_convocatorias'), repo)
     assert r.texto.startswith('Próximos comienzos.')
-    assert [o.titulo for o in r.opciones] == ['Seminario reciente', 'Maestría próxima']
-    assert 'Comenzó' in r.opciones[0].detalle
-    assert 'Empieza' in r.opciones[1].detalle
+    assert [o.titulo for o in r.opciones] == ['Maestría próxima', 'Seminarios (1)']
+    assert 'Empieza' in r.opciones[0].detalle
+    ver = r.opciones[1]
+    assert (ver.corto, ver.plantilla) == ('Seminarios', 'proximas_convocatorias')
+    assert ver.parametros == {'desde': '', 'hasta': '', 'tipo': 'seminario'}
     assert 'tipo de propuesta' not in r.texto
+
+
+async def test_proximas_con_solo_seminarios_los_lista_normalmente():
+    repo = RepoProgramas(
+        [resumen(1, 'Seminario reciente', 'seminario')],
+        convocatorias=[convocatoria(Categoria.SEMINARIO, 1, date(2026, 10, 25))])
+    r, _ = await _responder(elegir('proximas_convocatorias'), repo)
+    assert [o.titulo for o in r.opciones] == ['Seminario reciente']
+    assert 'Comenzó' in r.opciones[0].detalle
 
 
 async def test_si_modelo_busca_tipos_ante_pregunta_general_de_que_abre_pronto():
     agente, _, _ = armar(ScriptLLM(elegir('buscar_programas')), _repo_fechas())
-    r = await agente.responder(mensaje('¿Qué posgrados y seminarios abren pronto?'))
+    r = await agente.responder(mensaje('¿Qué posgrados abren pronto?'))
     assert 'tipo de propuesta' not in r.texto
-    assert [o.titulo for o in r.opciones] == ['Seminario A', 'Seminario B', 'Maestría C']
+    assert [o.titulo for o in r.opciones] == ['Maestría C', 'Seminarios (2)']
 
 async def test_pregunta_habre_pronto_sin_llamada_al_modelo():
     agente, _, _ = armar(ScriptLLM(), _repo_fechas())
     r = await agente.responder(mensaje('que habre pronto?'))
-    assert [o.titulo for o in r.opciones] == ['Seminario A', 'Seminario B', 'Maestría C']
+    assert [o.titulo for o in r.opciones] == ['Maestría C', 'Seminarios (2)']

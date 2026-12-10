@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from asistente.application.respuesta import Opcion
 from asistente.application.respuestas import vistas
 from asistente.application.respuestas.base import Contexto, Plantilla, Salida, TipoRespuesta
 from asistente.application.respuestas.parametros import Tipo, a_tipo
@@ -105,6 +106,15 @@ class PlantillaProximasConvocatorias(Plantilla):
         reciente = hasta is None and (desde is None or desde == ctx.hoy)
         limite_inferior = ctx.hoy - timedelta(days=7) if reciente else desde
         encontradas = await self._buscar.ejecutar(limite_inferior, hasta, None, a_tipo(params.tipo))
+        # Los seminarios son muchos: no se mezclan con las ofertas; quedan detrás de un botón.
+        seminarios = [x for x in encontradas if x[0].categoria is Categoria.SEMINARIO]
+        ver_seminarios: tuple[Opcion, ...] = ()
+        if seminarios and len(seminarios) < len(encontradas):
+            encontradas = [x for x in encontradas if x[0].categoria is not Categoria.SEMINARIO]
+            ver_seminarios = (Opcion(
+                f"Seminarios ({len(seminarios)})", "¿Qué seminarios abren pronto?", corto="Seminarios",
+                plantilla=self.name, parametros={"desde": params.desde, "hasta": params.hasta, "tipo": "seminario"},
+            ),)
         conteo = _conteo([p for p, _ in encontradas])
 
         # «Desde hoy» es solo el límite de la búsqueda: escribir la fecha suena a que empiezan hoy.
@@ -129,7 +139,7 @@ class PlantillaProximasConvocatorias(Plantilla):
                          else f"Empieza el {vistas.fecha(c.fecha_inicio)}"),
             )
             for p, c in encontradas[: vistas.MAX_LISTA]
-        )
+        ) + ver_seminarios
         encabezado = ("Próximos comienzos"
                       if reciente
                       else f"{vistas.plural(tipo).capitalize() if tipo else 'Propuestas'} que comienzan {periodo}")
@@ -192,6 +202,8 @@ class PlantillaFichaPrograma(Plantilla):
         "requisitos, modalidad, fechas, inscripción, duración, reconocimiento, o un resumen. "
         "Usar esta ficha, en lugar de preguntas_frecuentes, para dudas de un programa mencionado o en foco. "
         "Si pregunta si puede cursarlo por sus estudios previos, usar aspecto=requisitos. "
+        "Si pregunta si un seminario le sirve o se acredita para una maestría o un doctorado, "
+        "usar el seminario como programa y aspecto=reconocimiento. "
         "Dejar programa vacío si solo menciona su formación (por ejemplo, archivística); "
         "usar el programa en foco o pedir que identifique el programa."
     )

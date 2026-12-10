@@ -23,7 +23,6 @@ from asistente.domain.consulta_informacion import (
     ConsultaInformacion,
     DatosContacto,
     EtapaInformacion,
-    NivelAcademico,
     ProcesoInformacion,
     enlace_de_carta,
 )
@@ -38,9 +37,7 @@ OFERTA_ABIERTA = Foco(
     Categoria.OFERTA, 17, "Maestría en Género", "https://flacso.edu.uy/formacion/maestrias/genero/", True
 )
 CARTA = "https://flacso.edu.uy/formacion/maestrias/genero/carta"
-DATOS_OK = DatosContacto(
-    "Lucía", "Pérez", "lucia@example.org", "Chile", "Psicóloga", NivelAcademico.UNIVERSITARIO
-)
+DATOS_OK = DatosContacto("Lucía", "Pérez", "lucia@example.org")
 
 
 def _msg(texto, conversacion="conv-opaca-1", usuario="persona-9"):

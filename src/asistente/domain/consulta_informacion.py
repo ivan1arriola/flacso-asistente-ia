@@ -1,6 +1,7 @@
-"""Proceso «pedir más información»: recopila los datos del formulario web de «Más información».
+"""Proceso «pedir más información»: recopila nombre, apellido y correo.
 
-Los campos y sus límites son los del formulario del plugin (`flacso-consultas.php`).
+Son menos campos que el formulario web (pedir todos traía problemas en el chat); los límites son los
+del formulario del plugin (`flacso-consultas.php`), cuya API acepta el resto vacío.
 El dominio solo valida y lleva la cuenta de lo que falta; no habla con ningún sistema.
 """
 
@@ -15,62 +16,12 @@ from uuid import uuid4
 
 from asistente.domain.programas import Categoria, Foco
 
-# Mismas opciones que el formulario web (el valor «Otro» se reemplaza por el país real).
-PAISES = (
-    "Uruguay", "Argentina", "Bolivia", "Brasil", "Chile", "Colombia", "Costa Rica", "Cuba",
-    "Ecuador", "El Salvador", "Guatemala", "Haití", "Honduras", "México", "Nicaragua",
-    "Panamá", "Paraguay", "Perú", "República Dominicana", "Venezuela",
-)
-
-
-# La gente contesta con su ciudad («Montevideo»): se traduce al país. Solo nombres que no son ambiguos
-# entre países de la lista (por eso no figuran «La Paz» ni «San José»).
-CIUDADES = {
-    "Uruguay": (
-        "montevideo", "canelones", "maldonado", "punta del este", "salto", "paysandu", "rivera", "colonia",
-        "colonia del sacramento", "tacuarembo", "rocha", "melo", "artigas", "durazno", "florida", "minas",
-        "mercedes", "fray bentos", "treinta y tres", "trinidad", "dolores", "las piedras", "pando",
-        "ciudad de la costa", "san carlos", "young", "carmelo", "nueva helvecia",
-    ),
-    "Argentina": ("buenos aires", "caba", "cordoba", "rosario", "mendoza", "la plata", "tucuman",
-                  "mar del plata", "salta", "santa fe", "neuquen", "bariloche", "ushuaia"),
-    "Chile": ("santiago", "santiago de chile", "valparaiso", "vina del mar", "concepcion", "temuco"),
-    "Perú": ("lima", "cusco", "arequipa", "trujillo"),
-    "Colombia": ("bogota", "medellin", "cali", "barranquilla", "cartagena"),
-    "Ecuador": ("quito", "guayaquil", "cuenca"),
-    "Paraguay": ("asuncion", "ciudad del este", "encarnacion"),
-    "Venezuela": ("caracas", "maracaibo", "valencia", "barquisimeto"),
-    "Brasil": ("sao paulo", "rio de janeiro", "brasilia", "porto alegre", "curitiba"),
-    "México": ("ciudad de mexico", "cdmx", "guadalajara", "monterrey", "puebla"),
-    "Bolivia": ("santa cruz de la sierra", "cochabamba", "sucre", "el alto"),
-}
-
-
-class NivelAcademico(StrEnum):
-    """Mismas opciones (y mismo texto) que el campo «Nivel académico» del formulario web."""
-
-    UNIVERSITARIO = "Título universitario"
-    TERCIARIO = "Título terciario no universitario"
-    EN_CURSO = "Estudiante en curso (aún no egresado/a)"
-    SIN_FORMACION_TERCIARIA = "Sin formación terciaria"
-
-
-NIVELES = tuple(n.value for n in NivelAcademico)
-
-# La profesión no es obligatoria: si la persona no la informa, se anota esto.
-NO_RESPONDE = "No responde"
-
 ETIQUETAS = {
     "nombre": "nombre",
     "apellido": "apellido",
     "correo": "correo electrónico",
-    "pais": "país de residencia",
-    "profesion": "profesión",
-    "nivel_academico": "nivel académico",
 }
 CAMPOS = tuple(ETIQUETAS)
-OPCIONALES = frozenset({"profesion"})
-REQUERIDOS = tuple(c for c in CAMPOS if c not in OPCIONALES)
 
 _CORREO = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s.]+$")
 
@@ -99,24 +50,10 @@ class DatosContacto:
     nombre: str = ""
     apellido: str = ""
     correo: str = ""
-    pais: str = ""
-    profesion: str = ""
-    nivel_academico: NivelAcademico | None = None
 
     def faltantes(self) -> list[str]:
-        """Los datos obligatorios que todavía no están (la profesión no cuenta)."""
-        return [campo for campo in REQUERIDOS if not getattr(self, campo)]
-
-    def sin_pedir(self) -> list[str]:
-        """Lo que hay que pedir: lo obligatorio que falta y la profesión si aún no se dio."""
-        return [
-            c for c in CAMPOS
-            if (c in OPCIONALES and not getattr(self, c)) or c in self.faltantes()
-        ]
-
-    def con_profesion_por_defecto(self) -> "DatosContacto":
-        """Quien no informa su profesión queda como «No responde»."""
-        return self if self.profesion else replace(self, profesion=NO_RESPONDE)
+        """Los datos que todavía no están."""
+        return [campo for campo in CAMPOS if not getattr(self, campo)]
 
 
 @dataclass(frozen=True)
@@ -223,36 +160,10 @@ def menciona_varias_personas(texto: str, nuevos: dict[str, str] | None = None) -
     return bool(_PATRON_VARIOS_NOMBRES.search(texto))
 
 
-def _pais(valor: str) -> str | None:
-    limpio = _texto(valor, 2, 100)
-    if limpio is None:
-        return None
-    # «Montevideo, Uruguay»: vale lo último; «Montevideo» solo: se traduce a su país.
-    for candidato in (limpio, limpio.rsplit(",", 1)[-1].strip()):
-        buscado = _sin_acentos(candidato)
-        for conocido in PAISES:
-            if _sin_acentos(conocido) == buscado:
-                return conocido
-        for pais, ciudades in CIUDADES.items():
-            if buscado in ciudades:
-                return pais
-    return limpio
-
-
-def _nivel(valor: str) -> NivelAcademico | None:
-    for nivel in NivelAcademico:
-        if _sin_acentos(nivel.value) == _sin_acentos(valor.strip()):
-            return nivel
-    return None
-
-
 _VALIDADORES = {
     "nombre": lambda v: _texto(v, 2, 50),
     "apellido": lambda v: _texto(v, 2, 50),
     "correo": _correo,
-    "pais": _pais,
-    "profesion": lambda v: _texto(v, 2, 100),
-    "nivel_academico": _nivel,
 }
 
 

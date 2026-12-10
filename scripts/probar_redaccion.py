@@ -29,6 +29,11 @@ CONVERSACIONES = [
     ["¿Cómo obtengo el certificado de un curso?"],
     ["¿Hay becas?"],
     ["¿Los planes de pago son flexibles?"],
+    ["¿Puedo pagar en cuotas?"],
+    ["¿Puedo pagar en euros desde España?"],
+    ["¿Dónde veo el plan de estudios de la Maestría en Género?"],
+    ["¿El seminario Cambio Climático y Género me sirve para la Maestría en Género?"],
+    ["¿Qué abre pronto?"],
     ["¿Qué eventos hay?"],
     ["¿Hay algún evento gratuito sobre género?"],
     ["¿Qué plataforma usan para las clases virtuales?"],
@@ -79,6 +84,8 @@ async def main() -> None:
                 print(f"\n=== {n} > {texto}")
                 r = await app.agent.responder(IncomingMessage(f"prueba:{n}", "prueba", texto))
                 print(f"  [enviado] {r.texto}")
+                if r.opciones:
+                    print(f"  [botones] {' | '.join(o.titulo for o in r.opciones)}")
     finally:
         await app.close()
 

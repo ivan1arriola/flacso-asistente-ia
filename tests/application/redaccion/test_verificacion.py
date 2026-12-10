@@ -19,6 +19,7 @@ DATOS = (
         "Escriba a Inscripciones@flacso.edu.uy y le responden.",
         "Hoy, 01/11/2026, la inscripción sigue abierta.",
         "Puede pedir información sobre los aranceles por correo.",
+        "Las formas de pago se explican en https://flacso.edu.uy/formas-de-pago/",  # fija, aunque no esté en los datos
     ],
 )
 def test_acepta_lo_que_sale_de_los_datos(texto):

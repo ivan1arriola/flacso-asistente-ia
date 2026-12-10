@@ -32,9 +32,6 @@ DATOS = {
     "nombre": "Lucía",
     "apellido": "Pérez",
     "correo": "Lucia@Example.org",
-    "pais": "chile",
-    "profesion": "Psicóloga",
-    "nivel_academico": "Título universitario",
 }
 
 

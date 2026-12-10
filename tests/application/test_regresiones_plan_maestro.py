@@ -19,9 +19,6 @@ ANA = {
     "nombre": "Ana",
     "apellido": "Prueba",
     "correo": "ana@example.com",
-    "pais": "Uruguay",
-    "profesion": "Docente",
-    "nivel_academico": "Título universitario",
 }
 # Frases que delatan que se reinició la captura de datos.
 REINICIO = ("Para enviarle más información", "necesitamos", "Indíquenos")
@@ -144,7 +141,7 @@ async def test_r05_dos_postbacks_iguales_de_elegir_programa_piden_los_datos_una_
     assert len(registro.consultas) == 0
 
 
-@pytest.mark.xfail(strict=True, reason="R09/IG-010: «gracias» con interpretación «continuar» devuelve el pedido genérico «Todavía necesitamos: correo electrónico, país de residencia, profesión (opcional), nivel académico.»")
+@pytest.mark.xfail(strict=True, reason="R09/IG-010: «gracias» con interpretación «continuar» devuelve el pedido genérico «Todavía necesitamos: correo electrónico.»")
 async def test_r09_un_gracias_mientras_se_recopilan_datos_no_se_trata_como_dato_ni_los_pierde():
     """R09 / IG-010: «gracias» en plena captura no repite el pedido genérico y conserva lo cargado."""
     llm = ScriptLLM(
@@ -174,22 +171,4 @@ async def test_r22_un_si_sin_revision_o_un_token_viejo_no_registran(caso):
         agente, store, registro, _ = await _hasta_resumen(interpretar("continuar"), *NO_ENTENDI)
     texto = "sí" if caso == "si_sin_revision" else viejo
     await agente.responder(mensaje(texto))
-    assert len(registro.consultas) == 0
-
-
-@pytest.mark.xfail(strict=True, reason="R04/IG-005: un nivel inválido descarta toda la extracción (ValidationError); solo sobrevive el correo por regex y se vuelve a pedir nombre, apellido, país, profesión y nivel")
-async def test_r04_un_campo_invalido_no_descarta_los_validos_y_solo_se_vuelve_a_pedir_ese():
-    """R04 / IG-005 / #31: nombre y correo válidos más un nivel inválido: se conservan y se pide solo el nivel."""
-    llm = ScriptLLM(
-        elegir("pedir_informacion"),
-        interpretar("continuar", **{**ANA, "nivel_academico": "Doctorado en Marte"}),
-        *NO_ENTENDI,
-    )
-    agente, store, registro = armar(llm)
-    await con_foco(store, FOCO)
-    await agente.responder(mensaje("precio?"))
-    r = await agente.responder(mensaje("Soy Ana Prueba, ana@example.com, de Uruguay, docente, doctorado en Marte"))
-    datos = (await _proceso(store)).datos
-    assert (datos.nombre, datos.correo) == ("Ana", "ana@example.com"), r.texto
-    assert datos.faltantes() == ["nivel_academico"], r.texto
     assert len(registro.consultas) == 0
