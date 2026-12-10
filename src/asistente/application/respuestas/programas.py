@@ -1,5 +1,6 @@
 """Respuestas sobre posgrados y seminarios: buscar, qué empieza cuándo y la ficha."""
 
+from dataclasses import replace
 from datetime import date, timedelta
 from typing import Literal
 
@@ -45,6 +46,9 @@ class PlantillaBuscarProgramas(Plantilla):
         modalidad: Literal['cualquiera', 'virtual', 'presencial'] = Field(
             default='cualquiera', description='Modalidad pedida; no es un tema de búsqueda.'
         )
+        solo_cerradas: bool = Field(
+            default=False, description="Solo si pide ver los seminarios con la inscripción cerrada.",
+        )
 
     def __init__(self, buscar: BuscarProgramas, correo: str) -> None:
         self._buscar = buscar
@@ -75,10 +79,51 @@ class PlantillaBuscarProgramas(Plantilla):
                 conteo, bool(consulta.strip()), self.name,
                 {"consulta": consulta, "modalidad": params.modalidad},
             )
+        if all(p.categoria is Categoria.SEMINARIO for p in encontrados):
+            if (separados := await self._seminarios(encontrados, params, consulta, ctx)) is not None:
+                return separados
         intro = vistas.intro_de_lista(encontrados, consulta)
         if params.modalidad != "cualquiera":
             intro = vistas.intro_de_modalidad(params.modalidad)
         return vistas.lista_de_programas(encontrados, intro)
+
+    async def _seminarios(self, seminarios: list[ResumenPrograma], params: Params, consulta: str,
+                          ctx: Contexto) -> Salida | None:
+        """Los seminarios son muchos y casi todos cerrados: primero los abiertos, los cerrados detrás de un botón.
+
+        None = mostrar la lista tal cual (todos abiertos, o no se pudo saber cuáles lo están)."""
+        try:
+            abiertos = await self._buscar.con_inscripcion_abierta(seminarios, ctx.hoy)
+        except Exception:
+            return None
+        cerrados = [p for p in seminarios if p not in abiertos]
+        if not cerrados:
+            return None
+        sobre = f" sobre «{consulta.strip()}»" if consulta.strip() else ""
+        if params.solo_cerradas:
+            n = len(cerrados)
+            return vistas.lista_de_programas(cerrados, (
+                f"{'Este seminario' if n == 1 else f'Estos {n} seminarios'}{sobre} "
+                f"{'tiene' if n == 1 else 'tienen'} la inscripción cerrada por ahora. "
+                "Elija una opción para ver su información:"
+            ))
+        ver_cerrados = Opcion(
+            f"Con inscripción cerrada ({len(cerrados)})", "Quiero ver los seminarios con inscripción cerrada",
+            corto="Inscripción cerrada", plantilla=self.name,
+            parametros={"consulta": consulta, "tipo": "seminario", "modalidad": params.modalidad, "solo_cerradas": True},
+        )
+        if not abiertos:
+            return Salida(
+                f"Por ahora ningún seminario{sobre} tiene la inscripción abierta. "
+                "Puede ver los que tienen la inscripción cerrada:",
+                (ver_cerrados,), (BusquedaRealizada(0),),
+            )
+        n = len(abiertos)
+        salida = vistas.lista_de_programas(abiertos, (
+            f"{'Este seminario' if n == 1 else f'Estos {n} seminarios'}{sobre} "
+            f"{'tiene' if n == 1 else 'tienen'} la inscripción abierta. Elija una opción para ver su información:"
+        ))
+        return replace(salida, opciones=(*salida.opciones, ver_cerrados))
 
 
 class PlantillaProximasConvocatorias(Plantilla):

@@ -34,6 +34,13 @@ CLIMA = [
 ]
 
 
+def _con_inscripcion_abierta(catalogo):
+    """Todos los seminarios del catálogo con una convocatoria abierta: la lista no los separa."""
+    return RepoProgramas(catalogo, convocatorias=[
+        convocatoria(Categoria.SEMINARIO, p.id, date(2026, 11, 4)) for p in catalogo if p.tipo == "seminario"
+    ])
+
+
 async def _responder(llm_paso, programas=None, **repos):
     agente, store, registro = armar(ScriptLLM(llm_paso), programas, **repos)
     return await agente.responder(mensaje("consulta")), store
@@ -59,7 +66,8 @@ async def test_sin_consulta_ni_tipo_pregunta_que_tipo_busca():
 
 
 async def test_con_el_tipo_elegido_lista_solo_ese_tipo_con_el_tipo_como_detalle():
-    r, _ = await _responder(elegir("buscar_programas", consulta="cambio climatico", tipo="seminario"), RepoProgramas(CLIMA))
+    r, _ = await _responder(elegir("buscar_programas", consulta="cambio climatico", tipo="seminario"),
+                            _con_inscripcion_abierta(CLIMA))
     assert r.texto == "Encontramos 2 seminarios sobre «cambio climatico». Elija una opción para ver su información:"
     assert [o.detalle for o in r.opciones] == ["Seminario", "Seminario"]
     assert all(not o.es_enlace for o in r.opciones)  # los enlaces llegan con la ficha
@@ -67,7 +75,7 @@ async def test_con_el_tipo_elegido_lista_solo_ese_tipo_con_el_tipo_como_detalle(
 
 
 async def test_las_opciones_traen_el_titulo_completo_para_que_tocar_una_la_identifique():
-    r, _ = await _responder(elegir("buscar_programas", consulta="poder"), RepoProgramas(CLIMA))
+    r, _ = await _responder(elegir("buscar_programas", consulta="poder"), _con_inscripcion_abierta(CLIMA))
     (opcion,) = r.opciones
     assert opcion.texto_al_elegir == "Quiero ver la información de «Género y poder»"
 
@@ -80,9 +88,68 @@ async def test_sin_coincidencias_ofrece_inscripciones():
 
 async def test_mas_de_diez_resultados_muestra_diez_y_lo_aclara():
     catalogo = [resumen(i, f"Seminario {i}", "seminario") for i in range(1, 16)]
-    r, _ = await _responder(elegir("buscar_programas", tipo="seminario"), RepoProgramas(catalogo))
+    r, _ = await _responder(elegir("buscar_programas", tipo="seminario"), _con_inscripcion_abierta(catalogo))
     assert len(r.opciones) == 10
     assert "Mostramos los primeros 10." in r.texto
+
+
+# Los seminarios son muchos y casi todos cerrados: primero los abiertos, los cerrados detrás de un botón.
+
+SEMINARIOS = [resumen(i, f"Seminario {i}", "seminario") for i in range(1, 16)]
+
+
+def _uno_abierto():
+    return RepoProgramas(SEMINARIOS, convocatorias=[
+        convocatoria(Categoria.SEMINARIO, 3, date(2026, 11, 4)),
+        convocatoria(Categoria.SEMINARIO, 4, date(2026, 11, 4), abierta=False),
+        convocatoria(Categoria.SEMINARIO, 5, date(2026, 11, 4), estado="cancelada"),
+    ])
+
+
+async def test_la_lista_de_seminarios_muestra_solo_los_abiertos_y_un_boton_para_los_cerrados():
+    r, _ = await _responder(elegir("buscar_programas", tipo="seminario"), _uno_abierto())
+    assert r.texto == "Este seminario tiene la inscripción abierta. Elija una opción para ver su información:"
+    assert [o.titulo for o in r.opciones] == ["Seminario 3", "Con inscripción cerrada (14)"]
+    boton = r.opciones[-1]
+    assert (boton.plantilla, boton.parametros["solo_cerradas"], boton.parametros["tipo"]) == (
+        "buscar_programas", True, "seminario")
+
+
+async def test_el_boton_de_cerrados_lista_los_que_tienen_la_inscripcion_cerrada():
+    r, _ = await _responder(elegir("buscar_programas", tipo="seminario", solo_cerradas=True), _uno_abierto())
+    assert r.texto == ("Estos 14 seminarios tienen la inscripción cerrada por ahora. "
+                       "Elija una opción para ver su información: Mostramos los primeros 10.")
+    assert "Seminario 3" not in [o.titulo for o in r.opciones] and len(r.opciones) == 10
+
+
+async def test_si_ningun_seminario_esta_abierto_lo_dice_y_ofrece_ver_los_cerrados():
+    r, _ = await _responder(elegir("buscar_programas", consulta="seminario 1", tipo="seminario"), RepoProgramas(SEMINARIOS))
+    assert r.texto.startswith("Por ahora ningún seminario sobre «seminario 1» tiene la inscripción abierta.")
+    assert [o.corto for o in r.opciones] == ["Inscripción cerrada"]
+
+
+async def test_varios_seminarios_abiertos_se_listan_en_plural():
+    repo = RepoProgramas(SEMINARIOS[:3], convocatorias=[
+        convocatoria(Categoria.SEMINARIO, 1, date(2026, 11, 4)), convocatoria(Categoria.SEMINARIO, 2, date(2026, 11, 4)),
+    ])
+    r, _ = await _responder(elegir("buscar_programas", tipo="seminario"), repo)
+    assert r.texto.startswith("Estos 2 seminarios tienen la inscripción abierta.")
+    assert [o.titulo for o in r.opciones] == ["Seminario 1", "Seminario 2", "Con inscripción cerrada (1)"]
+
+
+async def test_un_solo_seminario_cerrado_se_lista_en_singular():
+    repo = RepoProgramas(SEMINARIOS[:2], convocatorias=[convocatoria(Categoria.SEMINARIO, 1, date(2026, 11, 4))])
+    r, _ = await _responder(elegir("buscar_programas", tipo="seminario", solo_cerradas=True), repo)
+    assert r.texto.startswith("Este seminario tiene la inscripción cerrada por ahora.")
+
+
+async def test_si_no_se_pueden_leer_las_convocatorias_lista_todos_los_seminarios():
+    class SinConvocatorias(RepoProgramas):
+        async def convocatorias(self):
+            raise RuntimeError("sitio caído")
+
+    r, _ = await _responder(elegir("buscar_programas", tipo="seminario"), SinConvocatorias(SEMINARIOS[:2]))
+    assert r.texto.startswith("Encontramos 2 seminarios")
 
 
 # --- proximas_convocatorias ----------------------------------------------------------------------
