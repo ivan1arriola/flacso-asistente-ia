@@ -61,8 +61,6 @@ class InstagramFalso:
             raise self.error
         return ([], self.error) if self.error else (list(self.publicaciones), "")
 
-    listar_anuncios = listar_publicaciones  # el cliente de la Página lista las publicaciones de anuncios
-
     async def obtener_publicacion(self, identificador, *, por_codigo=False):
         return self.por_id.get(identificador)
 

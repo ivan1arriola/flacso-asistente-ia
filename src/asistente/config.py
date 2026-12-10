@@ -89,6 +89,8 @@ class Settings(BaseSettings):
     meta_messenger_app_secret: SecretStr = SecretStr('')
     # Token con ads_read (solo lectura) para resolver el anuncio de origen de un chat. Opcional.
     meta_ads_access_token: SecretStr = SecretStr('')
+    # Cuenta publicitaria («act_123» o «123») cuyos anuncios entran al barrido diario de publicaciones. Opcional.
+    meta_ads_account_id: str = ''
     meta_max_body_bytes: int = Field(default=1048576, gt=0)
     meta_max_pending_events: int = Field(default=1000, gt=0)
     meta_processing_timeout_seconds: float = Field(default=180, gt=0)
@@ -104,6 +106,14 @@ class Settings(BaseSettings):
         if valor.strip() and any(not re.fullmatch(r"[1-9][0-9]*", usuario.strip()) for usuario in valor.split(",")):
             raise ValueError("Indicá IDs positivos de usuarios de Telegram, separados por coma.")
         return valor
+
+    @field_validator("meta_ads_account_id")
+    @classmethod
+    def validar_cuenta_publicitaria(cls, valor: str) -> str:
+        valor = valor.strip()
+        if valor and not re.fullmatch(r"(act_)?[0-9]+", valor):
+            raise ValueError("Indicá el ID de la cuenta publicitaria, por ejemplo act_123456789.")
+        return valor if not valor or valor.startswith("act_") else f"act_{valor}"
 
     @property
     def operadores_telegram(self) -> frozenset[str]:
@@ -188,6 +198,7 @@ EDITABLES: dict[str, Editable] = {
     "meta_messenger_access_token": Editable(_FACEBOOK, "secreto"),
     "meta_messenger_app_secret": Editable(_FACEBOOK, "secreto"),
     "meta_ads_access_token": Editable(_META, "secreto"),
+    "meta_ads_account_id": Editable(_META, "texto"),
     "telegram_bot_token": Editable(_TELEGRAM, "secreto"),
     "telegram_chat_id": Editable(_TELEGRAM, "texto"),
     "telegram_usuarios_autorizados": Editable(_TELEGRAM, "texto"),

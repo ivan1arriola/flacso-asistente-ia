@@ -307,10 +307,12 @@ en foco (p. ej. su modalidad) en lugar de la ficha general. Un pedido genérico 
 - **Sin verificar con una Página real:** que los comentarios de anuncios lleguen por `feed` en esta cuenta y que `from.id` coincida
   con quien escribe después por Messenger. Probarlo con una cuenta de ensayo (`META_SEND_ENABLED=false`) antes de enviar.
 
-**Barrido diario de publicaciones** (`META_PUBLICACIONES_ENABLED`): además de las publicaciones de Instagram, lista las
-publicaciones de anuncios de la Página (`GET /{page-id}/ads_posts`) y pregunta por Telegram a qué programa corresponden. Meta
-exige para eso `pages_manage_ads` y `ads_management` en el token de la Página (y que quien lo genera pueda anunciar en ella).
-Sin esos permisos el barrido de Instagram sigue igual y el panel muestra «Facebook (http_403:200)».
+**Barrido diario de publicaciones** (`META_PUBLICACIONES_ENABLED`): además de las publicaciones de Instagram, con
+`META_ADS_ACCESS_TOKEN` (solo `ads_read`) y `META_ADS_ACCOUNT_ID` (`act_…`) lista los anuncios **activos** de esa cuenta
+publicitaria (`GET /{act_id}/ads`, campo `creative{effective_object_story_id}`) y pregunta por Telegram a qué programa
+corresponde cada publicación. A los anuncios activos no se les aplica el corte de 30 días. El texto y el enlace se piden
+después con el token de la Página. Si falla, el barrido de Instagram sigue igual y el panel muestra «Anuncios (código)».
+Se eligió `ads_read` en lugar de `/{page-id}/ads_posts`, que exige `ads_management` (permite modificar campañas).
 
 ## Modo prueba
 

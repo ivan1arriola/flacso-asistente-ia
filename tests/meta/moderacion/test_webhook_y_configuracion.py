@@ -157,3 +157,16 @@ async def test_ultimo_recibido_devuelve_none_sin_comentarios_y_la_fecha_mas_reci
         assert ultimo.tzinfo is not None and datetime.now(UTC) - ultimo < timedelta(hours=2)
     finally:
         await store.close()
+
+
+@pytest.mark.parametrize(("valor", "esperado"), [("act_123", "act_123"), (" 123 ", "act_123"), ("", "")])
+def test_la_cuenta_publicitaria_se_normaliza_con_act(valor, esperado):
+    assert _config(meta_ads_account_id=valor).meta_ads_account_id == esperado
+
+
+@pytest.mark.parametrize("valor", ["act_", "act_12a", "https://business.facebook.com"])
+def test_una_cuenta_publicitaria_invalida_se_rechaza(valor):
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="cuenta publicitaria"):
+        _config(meta_ads_account_id=valor)

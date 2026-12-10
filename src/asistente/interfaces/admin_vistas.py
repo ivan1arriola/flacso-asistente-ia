@@ -464,6 +464,8 @@ _ETIQUETAS_CONFIG = {
     "gemini_thinking_level": "Nivel de razonamiento",
     "ia_redacta_respuestas": "La IA elige o redacta las respuestas informativas (fichas, preguntas frecuentes, convenios, eventos)",
     "meta_graph_api_version": "Versión de Graph (vN.N)",
+    "meta_ads_access_token": "Token de anuncios (ads_read, solo lectura)",
+    "meta_ads_account_id": "Cuenta publicitaria (act_…) para el barrido de anuncios",
     "meta_verify_token": "Token de verificación del webhook",
     "meta_instagram_account_id": "ID de la cuenta de Instagram",
     "meta_instagram_access_token": "Token de acceso de Instagram",

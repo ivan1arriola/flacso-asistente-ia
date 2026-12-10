@@ -198,26 +198,9 @@ class MetaClient:
         self, paginas: int = 3, por_pagina: int = 50
     ) -> tuple[list[PublicacionMeta], str]:
         """Las publicaciones más recientes de la cuenta. Devuelve (lista, código de error o vacío)."""
-        return await self._listar(self._CAMPOS_PUBLICACION, "media", paginas, por_pagina)
-
-    # Publicaciones de anuncios de la Página (incluidas las que no aparecen en el muro).
-    _CAMPOS_ANUNCIO = (
-        ("id", "message", "permalink_url", "created_time"),
-        ("id", "permalink_url"),
-    )
-
-    async def listar_anuncios(
-        self, paginas: int = 3, por_pagina: int = 50
-    ) -> tuple[list[PublicacionMeta], str]:
-        """Las publicaciones de anuncios de la Página (`ads_posts`; Meta exige pages_manage_ads y ads_management)."""
-        return await self._listar(self._CAMPOS_ANUNCIO, "ads_posts", paginas, por_pagina)
-
-    async def _listar(
-        self, opciones: tuple[tuple[str, ...], ...], arista: str, paginas: int, por_pagina: int
-    ) -> tuple[list[PublicacionMeta], str]:
         codigo = ""
-        for campos in opciones:
-            lista, codigo = await self._publicaciones(campos, paginas, por_pagina, arista)
+        for campos in self._CAMPOS_PUBLICACION:
+            lista, codigo = await self._publicaciones(campos, paginas, por_pagina)
             if lista is not None:
                 return lista, ""
             if not codigo.startswith("http_400"):
@@ -225,9 +208,9 @@ class MetaClient:
         return [], codigo
 
     async def _publicaciones(
-        self, campos: tuple[str, ...], paginas: int, por_pagina: int, arista: str = "media"
+        self, campos: tuple[str, ...], paginas: int, por_pagina: int
     ) -> tuple[list[PublicacionMeta] | None, str]:
-        url = f"{self._base()}/{self.cuenta.account_id}/{arista}"
+        url = f"{self._base()}/{self.cuenta.account_id}/media"
         headers = {"Authorization": f"Bearer {self.cuenta.access_token}"}
         encontradas: list[PublicacionMeta] = []
         despues = ""
@@ -257,10 +240,9 @@ class MetaClient:
                 for item in datos.get("data") or []:
                     if isinstance(item, dict) and str(item.get("id") or "").strip():
                         encontradas.append(PublicacionMeta(
-                            id=str(item["id"]), titulo=str(item.get("caption") or item.get("message") or ""),
-                            permalink=str(item.get("permalink") or item.get("permalink_url") or ""),
-                            tipo=str(item.get("media_type") or ""),
-                            fecha=str(item.get("timestamp") or item.get("created_time") or ""),
+                            id=str(item["id"]), titulo=str(item.get("caption") or ""),
+                            permalink=str(item.get("permalink") or ""), tipo=str(item.get("media_type") or ""),
+                            fecha=str(item.get("timestamp") or ""),
                         ))
                 paginacion = datos.get("paging") or {}
                 despues = str((paginacion.get("cursors") or {}).get("after") or "")
