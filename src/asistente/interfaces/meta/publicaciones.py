@@ -88,7 +88,7 @@ class Publicaciones:
     ahora: Callable[[], datetime] = lambda: datetime.now(UTC)
     dormir: Callable[[float], Awaitable] = asyncio.sleep
     ultimo_error: str = ""  # el último fallo de Graph o Telegram, para mostrarlo en el panel
-    facebook: object | None = None  # MetaClient de la Página: obtener_publicacion de ids «página_publicación»
+    facebook: object | None = None  # MetaClient de la Página: listar_anuncios y obtener_publicacion de ids «página_publicación»
     _en_curso: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
     _tareas: set = field(default_factory=set, init=False)
     _diaria: asyncio.Task | None = field(default=None, init=False)
@@ -134,22 +134,35 @@ class Publicaciones:
     async def buscar_nuevas(self) -> tuple[int, str]:
         """(avisos enviados, error). Las viejas o sin fecha pasan a «sin vínculo» sin preguntar."""
         async with self._en_curso:
-            try:
-                lista, error = await self.instagram.listar_publicaciones()
-            except Exception as exc:
-                lista, error = [], type(exc).__name__
-            self.ultimo_error = f"Instagram ({error})" if error else ""
-            if error:
-                return 0, error
+            fuentes = [("Instagram", self.instagram.listar_publicaciones)]
+            if self.facebook is not None:
+                fuentes.append(("Facebook", self.facebook.listar_anuncios))
+            errores: list[tuple[str, str]] = []
             corte = self.ahora() - ANTIGUEDAD
-            for p in lista:
-                if not es_media_id(p.id):
+            for nombre, listar in fuentes:
+                try:
+                    lista, error = await listar()
+                except Exception as exc:
+                    lista, error = [], type(exc).__name__
+                if error:
+                    errores.append((nombre, error))
                     continue
-                fecha = _fecha(p.fecha)
-                viejo = fecha is None or fecha < corte
-                await self.store.insertar(p.id, p.permalink, " ".join(p.titulo.split()), fecha,
-                                          "sin_vinculo" if viejo else "pendiente")
-            return await self._avisar_pendientes(), ""
+                for p in lista:
+                    if not es_media_id(p.id):
+                        continue
+                    fecha = _fecha(p.fecha)
+                    viejo = fecha is None or fecha < corte
+                    await self.store.insertar(p.id, p.permalink, " ".join(p.titulo.split()), fecha,
+                                              "sin_vinculo" if viejo else "pendiente")
+            de_fuentes = "; ".join(f"{n} ({e})" for n, e in errores)
+            self.ultimo_error = de_fuentes
+            # Si una fuente falla, lo que trajo la otra se avisa igual; solo sin ninguna se devuelve el error.
+            if len(errores) == len(fuentes):
+                return 0, errores[0][1]
+            enviados = await self._avisar_pendientes()
+            # Un aviso que salió bien limpia `ultimo_error`; el fallo de una fuente tiene que seguir a la vista.
+            self.ultimo_error = "; ".join(dict.fromkeys(e for e in (de_fuentes, self.ultimo_error) if e))
+            return enviados, ""
 
     async def _avisar_pendientes(self) -> int:
         # Las más recientes primero; el resto queda pendiente para la próxima corrida.

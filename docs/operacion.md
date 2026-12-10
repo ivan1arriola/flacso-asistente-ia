@@ -307,6 +307,11 @@ en foco (p. ej. su modalidad) en lugar de la ficha general. Un pedido genérico 
 - **Sin verificar con una Página real:** que los comentarios de anuncios lleguen por `feed` en esta cuenta y que `from.id` coincida
   con quien escribe después por Messenger. Probarlo con una cuenta de ensayo (`META_SEND_ENABLED=false`) antes de enviar.
 
+**Barrido diario de publicaciones** (`META_PUBLICACIONES_ENABLED`): además de las publicaciones de Instagram, lista las
+publicaciones de anuncios de la Página (`GET /{page-id}/ads_posts`) y pregunta por Telegram a qué programa corresponden. Meta
+exige para eso `pages_manage_ads` y `ads_management` en el token de la Página (y que quien lo genera pueda anunciar en ella).
+Sin esos permisos el barrido de Instagram sigue igual y el panel muestra «Facebook (http_403:200)».
+
 ## Modo prueba
 
 Sin `FLACSO_INQUIRIES_TOKEN`, el proceso de pedir más información **no registra ninguna consulta ni
