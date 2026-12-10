@@ -7,7 +7,7 @@ import httpx
 
 from asistente.domain.consulta_informacion import ConsultaInformacion, ResultadoRegistro
 from asistente.domain.programas import Categoria
-from asistente.infrastructure.atribucion import obtener_origen
+from asistente.infrastructure.atribucion import obtener_anuncio, obtener_origen
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +40,9 @@ class WordPressRegistroConsultas:
             "educationLevel": datos.nivel_academico.value if datos.nivel_academico else "",
             "message": consulta.mensaje,
         }
+        if (anuncio := obtener_anuncio()):
+            # Anuncio de pago de origen (ids y nombres). El puente lo ignora hasta que lo soporte.
+            payload["adAttribution"] = anuncio
         if consulta.programa.categoria is Categoria.OFERTA:
             # El resumen de confirmación de una oferta muestra el aviso de comunicaciones (AVISO_CONSENTIMIENTO).
             payload["marketingConsentGranted"] = True

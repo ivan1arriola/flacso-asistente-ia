@@ -312,6 +312,13 @@ class Agent:
             historial.append(Message(role="user", text=text))
             elegida = await self._selector.elegir(historial, ctx.estado, ctx.hoy)
             nombre, args = elegida or ("no_entendi", {})
+            if nombre == "no_entendi" and referencia_sin_resolver and not pedido_expirado:
+                # Vino de un anuncio o publicación sin programa identificado (p. ej. «¿Costos?»): no es un error
+                # de la persona, así que se le pregunta qué quiere consultar en lugar de «No pudimos entender».
+                sesion.estado = ctx.estado
+                return self._cerrar(
+                    sesion, text, Salida(vistas.TEXTO_REFERENCIA_ACLARAR, vistas.MENU_INICIAL)
+                )
             if pedido_expirado and nombre == "no_entendi":
                 return self._cerrar(
                     sesion, text, Salida(vistas.TEXTO_PEDIDO_EXPIRADO, vistas.MENU_INICIAL)
