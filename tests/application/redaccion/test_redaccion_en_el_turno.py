@@ -1,10 +1,11 @@
 """La IA redacta la ficha como respuesta a la pregunta; si algo falla, se envía la vista del catálogo."""
 
 import asyncio
+from datetime import date
 
 from asistente.application.guardrails import Limits
 from asistente.application.llm import LLMReply, ProveedorNoDisponible
-from asistente.application.prompts import REDACTOR_PROMPT
+from asistente.application.prompts import CONTEXTO_FUENTE, REDACTOR_PROMPT
 from asistente.application.redactor import Redactor
 from helpers import (
     RepoProgramas,
@@ -53,8 +54,18 @@ async def test_la_ia_responde_la_pregunta_con_los_datos_de_la_ficha():
     assert respuesta.opciones == vista.opciones  # las opciones las sigue armando el código
     assert [tipo for tipo, _, _ in llm.llamadas] == ["elegir", "redactar"]
     _, prompt, historial = llm.llamadas[1]
-    assert prompt == REDACTOR_PROMPT
+    # El prompt suma lo que trae la fuente; el mensaje, los datos y los botones que verá debajo.
+    assert prompt.startswith(REDACTOR_PROMPT) and CONTEXTO_FUENTE["ficha_programa"] in prompt
     assert PREGUNTA in historial[0].text and REQUISITOS in historial[0].text
+    assert all(f"«{o.titulo}»" in historial[0].text for o in vista.opciones)
+
+
+async def test_una_fuente_sin_contexto_usa_el_prompt_base():
+    llm = ScriptLLM(redactar("Texto."))
+    await Redactor(llm).redactar("¿x?", "Texto.", date(2026, 12, 10), fuente="otra")
+    _, prompt, historial = llm.llamadas[0]
+    assert prompt == REDACTOR_PROMPT
+    assert "Botones debajo de su respuesta: ninguno." in historial[0].text
 
 
 async def test_si_la_redaccion_inventa_un_enlace_se_envia_la_vista():

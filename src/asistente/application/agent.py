@@ -360,18 +360,19 @@ class Agent:
 
         salida = await self._catalogo.ejecutar(nombre, args, ctx)
         if consulto_ia and nombre in _REDACTABLES:
-            salida = await self._redactar(text, salida, ctx.hoy)
+            salida = await self._redactar(text, salida, ctx.hoy, nombre)
         sesion.estado = ctx.estado
         return self._cerrar(sesion, text, salida)
 
-    async def _redactar(self, pregunta: str, salida: Salida, hoy: date) -> Salida:
+    async def _redactar(self, pregunta: str, salida: Salida, hoy: date, fuente: str) -> Salida:
         """La IA redacta la vista como respuesta a la pregunta; si no se puede, queda la vista."""
         if (
             self._redactor is None or salida.redactar or salida.actualiza_proceso
             or _LISTA_NUMERADA.search(salida.texto) or not self._limitador.admitir_llamada_ia()
         ):
             return salida
-        texto = await self._redactor.redactar(pregunta, salida.texto, hoy)
+        botones = tuple(o.titulo for o in salida.opciones)
+        texto = await self._redactor.redactar(pregunta, salida.texto, hoy, fuente, botones)
         if texto is None:
             return salida
         return replace(salida, texto=texto)
