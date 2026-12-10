@@ -145,6 +145,6 @@
       nota("Conversación nueva: el bot no recuerda lo anterior.");
       campoChat.focus();
     });
-    nota("Probás el bot real, en modo prueba: no se registran consultas ni se envían correos.");
+    nota("Probás el bot real, en modo prueba: no se registran pedidos de más información ni se envían correos.");
   }
 })();

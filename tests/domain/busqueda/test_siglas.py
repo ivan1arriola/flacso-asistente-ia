@@ -111,7 +111,7 @@ async def test_ficha_contacto_y_pedir_informacion_resuelven_por_abreviacion_ofic
     )
 
     info = await agente.responder(mensaje("precio de MEDUTIC"))
-    assert "Para enviarle más información de «Maestría en Educación, Innovación y Tecnologías»" in info.texto
+    assert "Para enviarle por correo la carta de «Maestría en Educación, Innovación y Tecnologías»" in info.texto
 
 
 async def test_abreviacion_oficial_tiene_prioridad_sobre_sigla_derivada():
@@ -288,7 +288,7 @@ async def test_pedir_informacion_con_sigla_ambigua_entre_diploma_y_diplomado_pre
     assert [o.corto for o in r1.opciones] == ["Diplomas", "Diplomados"]
 
     r2 = await agente.responder(mensaje(r1.opciones[1].texto_al_elegir))
-    assert "Para enviarle más información de «Diplomado en Educación, Innovación y Tecnologías»" in r2.texto
+    assert "Para enviarle por correo la carta de «Diplomado en Educación, Innovación y Tecnologías»" in r2.texto
     assert (await store.load("consola:u1")).estado.foco.id == 102
     assert llm.cantidad == 1
 

@@ -430,7 +430,7 @@ def vista_chat(sesion: SesionVista, conversacion: str, listo: bool, motivo: str 
         return _marco(sesion, "chat", "Probar el chat", contenido)
     contenido = (
         '<p class="texto-suave">Conversás con el asistente real (Gemini y datos reales del sitio), '
-        "pero en <strong>modo prueba</strong>: no se registran consultas, no se mandan correos y esta "
+        "pero en <strong>modo prueba</strong>: no se registran pedidos de más información, no se mandan correos y esta "
         "conversación no se mezcla con las de las personas. Cada mensaje usa una llamada a Gemini.</p>"
         f'<div id="chat-ventana" class="chat-ventana" data-conversacion="{_esc(conversacion)}" '
         'role="log" aria-live="polite" aria-label="Conversación de prueba"></div>'
@@ -475,7 +475,7 @@ _ETIQUETAS_CONFIG = {
     "meta_messenger_enabled": "Recibir mensajes de Messenger",
     "meta_comentarios_enabled": "Atender comentarios de Instagram",
     "meta_publicaciones_enabled": "Vincular publicaciones de Instagram (aviso por Telegram)",
-    "meta_send_enabled": "Envíos reales (DMs y registro de consultas)",
+    "meta_send_enabled": "Envíos reales (DMs y registro de pedidos de más información)",
     "meta_review_retention_enabled": "Purgar mensajes en revisión",
     "meta_review_retention_days": "Días que se guarda un mensaje en revisión",
     "rate_limit_enabled": "Límites de frecuencia",
@@ -496,7 +496,7 @@ _ETIQUETAS_CONFIG = {
     "meta_comentarios_ventana_horas": "Ventana para responder comentarios (horas)",
     "meta_max_pending_events": "Capacidad de la bandeja de entrada",
     "meta_processing_timeout_seconds": "Tiempo máximo por mensaje (segundos)",
-    "flacso_inquiries_token": "Token del puente de consultas (WordPress)",
+    "flacso_inquiries_token": "Token del puente de pedidos de más información (WordPress)",
     "meta_moderacion_enabled": "Moderar comentarios (avisar por Telegram con botones)",
     "moderacion_palabras_extra": "Moderación: palabras extra a marcar (coma)",
     "moderacion_palabras_permitidas": "Moderación: palabras que nunca se marcan (coma)",
@@ -618,7 +618,7 @@ def vista_configuracion(
             '<div class="alerta-envios" role="status">'
             f'<span class="alerta-icono">{_svg_alerta_peligro()}</span>'
             '<div class="alerta-contenido">'
-            "<strong>Envíos reales activados:</strong> el bot manda mensajes y registra consultas de verdad."
+            "<strong>Envíos reales activados:</strong> el bot manda mensajes y registra pedidos de más información de verdad."
             '</div>'
             '<button type="button" class="btn-cerrar-alerta" aria-label="Cerrar aviso">&times;</button>'
             '</div>'

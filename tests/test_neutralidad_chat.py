@@ -118,7 +118,7 @@ def test_solo_las_ofertas_abiertas_tienen_carta():
 def test_atribuir_respuesta_solo_toca_los_botones_de_carta():
     otro = "https://flacso.edu.uy/evento/1/"
     respuesta = Respuesta(
-        f"Carta del programa: {CARTA}\nEvento: {otro}",
+        f"Carta del posgrado: {CARTA}\nEvento: {otro}",
         (Opcion("Ver carta", url=CARTA), Opcion("Ver evento", url=otro), Opcion("Sí", "sí")),
     )
     atribuida = atribuir_respuesta(respuesta, "instagram")

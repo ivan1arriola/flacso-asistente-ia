@@ -21,7 +21,7 @@ ANA = {
     "correo": "ana@example.com",
 }
 # Frases que delatan que se reinició la captura de datos.
-REINICIO = ("Para enviarle más información", "necesitamos", "Indíquenos")
+REINICIO = ("Para enviarle por correo la carta", "necesitamos", "Indíquenos")
 NO_ENTENDI = (elegir("no_entendi"),) * 4
 
 
@@ -136,7 +136,7 @@ async def test_r05_dos_postbacks_iguales_de_elegir_programa_piden_los_datos_una_
     r1 = await agente.responder(mensaje(postback))
     assert "necesitamos estos datos" in r1.texto
     r2 = await agente.responder(mensaje(postback))
-    assert "Para enviarle más información" not in r2.texto, r2.texto
+    assert "Para enviarle por correo la carta" not in r2.texto, r2.texto
     assert (await _proceso(store)).programa.id == 17
     assert len(registro.consultas) == 0
 

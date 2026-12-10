@@ -249,7 +249,7 @@ async def test_costos_de_infancias_permite_elegir_el_diploma_si_la_persona_dice_
     assert r.texto.startswith("¿Se refiere")
     assert [o.titulo for o in r.opciones] == ["Diploma en Infancias, Derechos y Políticas públicas"]
     r = await agente.responder(mensaje("1"))
-    assert r.texto.startswith("Para enviarle más información de «Diploma en Infancias, Derechos y Políticas públicas»")
+    assert r.texto.startswith("Para enviarle por correo la carta de «Diploma en Infancias, Derechos y Políticas públicas»")
     pedido = (await store.load("consola:u1")).estado.informacion
     assert not registro.consultas
 

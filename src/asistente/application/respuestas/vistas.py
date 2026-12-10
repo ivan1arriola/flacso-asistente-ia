@@ -56,16 +56,16 @@ TEXTO_LIMITE_FRECUENCIA = (
     "Recibimos muchos mensajes seguidos. Por favor, aguarde unos segundos e intente nuevamente."
 )
 TEXTO_LIMITE_FRECUENCIA_PEDIDO_ACTIVO = (
-    "Recibimos muchos mensajes seguidos. Su solicitud de información sigue guardada; "
+    "Recibimos muchos mensajes seguidos. Su pedido de más información sigue guardado; "
     "por favor, aguarde unos segundos para confirmar, corregir o cancelar."
 )
 TEXTO_PEDIDO_EXPIRADO = (
-    "Su solicitud de información anterior venció por inactividad y los datos temporales fueron "
+    "Su pedido de más información anterior venció por inactividad y los datos temporales fueron "
     "eliminados. Si desea recibir más información de un programa, indíquenos nuevamente cuál "
     "le interesa."
 )
 TEXTO_YA_REGISTRADA = (
-    "Su consulta ya quedó registrada; no hace falta confirmarla de nuevo. "
+    "Su pedido de más información ya quedó registrado; no hace falta confirmarlo de nuevo. "
     "Si quiere información de otro programa, indíquenos cuál."
 )
 

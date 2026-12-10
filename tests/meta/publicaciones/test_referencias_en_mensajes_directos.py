@@ -283,7 +283,7 @@ async def test_precio_de_historia_sin_resolver_pide_programa_y_descarta_el_foco_
     await runtime.store.guardar_eventos([evento])
     assert await runtime.consumidor.paso()
     assert await runtime.consumidor.paso()
-    assert any('¿De qué programa desea recibir más información' in m.texto for _, m in cliente.enviados)
+    assert any('¿De qué posgrado desea recibir la carta' in m.texto for _, m in cliente.enviados)
     estado = (await sesiones.load(evento.conversation_id)).estado
     assert estado.foco is None
     assert estado.informacion.etapa is EtapaInformacion.ELIGIENDO_PROGRAMA
@@ -327,7 +327,7 @@ async def test_pedido_desde_historia_muestra_carta_solo_con_inscripcion_abierta(
         cliente.enviados.clear()
         assert await runtime.consumidor.paso()
         assert await runtime.consumidor.paso()
-        assert not any('quedó registrada' in m.texto for _, m in cliente.enviados)
+        assert not any('quedó registrado' in m.texto for _, m in cliente.enviados)
 
     vigente = next(o for _, m in cliente.enviados for o in getattr(m, 'opciones', ()) if o.titulo == 'Sí, enviar')
     entrada['message'] = {'mid': 'confirmar-actual', 'text': valor_legado}
@@ -338,7 +338,7 @@ async def test_pedido_desde_historia_muestra_carta_solo_con_inscripcion_abierta(
     cliente.enviados.clear()
     assert await runtime.consumidor.paso()
     assert await runtime.consumidor.paso()
-    assert any('quedó registrada' in m.texto for _, m in cliente.enviados)
+    assert any('quedó registrado' in m.texto for _, m in cliente.enviados)
     enlaces = [o.url for _, m in cliente.enviados for o in getattr(m, 'opciones', ()) if o.url]
     assert enlaces == ([
         'https://flacso.edu.uy/2/carta?utm_source=instagram&utm_medium=dm&utm_campaign=asistente_ia&utm_content=carta'

@@ -1,4 +1,4 @@
-"""Pedir más información de un programa (fechas, precios, etc.): inicia el proceso (ver `proceso_informacion.py`)."""
+"""Pedir más información de un posgrado (la carta, con fechas y precios): inicia el proceso (ver `proceso_informacion.py`)."""
 
 from pydantic import BaseModel, Field
 

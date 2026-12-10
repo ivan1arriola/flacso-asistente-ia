@@ -106,7 +106,7 @@ async def test_fragmentos_normales_y_pedido_activo_permiten_confirmar_corregir_y
     # Y al avanzar el reloj puede confirmar con el mismo id_proceso.
     reloj[0] += 61.0
     final = await agente.responder(mensaje("sí"))
-    assert "quedó registrada" in final.texto
+    assert "quedó registrado" in final.texto
     assert len(registro.consultas) == 1
 
 
@@ -243,7 +243,7 @@ async def test_confirmacion_vencida_entre_2h_y_24h_exige_revisar_el_resumen_de_n
     # Recién al confirmar sobre el resumen actualizado se registra.
     r2 = await agente.responder(mensaje("sí, enviar"))
     assert len(registro.consultas) == 1
-    assert "quedó registrada" in r2.texto
+    assert "quedó registrado" in r2.texto
 
 
 async def test_pedido_con_resultado_incierto_preserva_identidad_para_conciliar_y_no_se_purga_antes_de_tiempo(

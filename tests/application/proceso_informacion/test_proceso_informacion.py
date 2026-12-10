@@ -42,7 +42,7 @@ OFERTA_ABIERTA = Foco(
 )
 
 PEDIR_DATOS = (
-    "Para enviarle más información de «Maestría en Género» por correo (fechas, precios, etc.) "
+    "Para enviarle por correo la carta de «Maestría en Género», con fechas y precios, "
     "necesitamos estos datos: nombre, apellido y correo electrónico. "
     "Puede enviarlos todos juntos en un mismo mensaje."
 )
@@ -53,8 +53,8 @@ RESUMEN = (
     "Al confirmar, acepta recibir información de FLACSO Uruguay sobre este programa."
 )
 REGISTRADA = (
-    "Su consulta por «Maestría en Género» quedó registrada. Le enviaremos más información "
-    "(fechas, precios, etc.) por correo a lucia@example.org. Si no la recibe, revise la carpeta "
+    "Su pedido de más información sobre «Maestría en Género» quedó registrado. Le enviaremos la carta "
+    "del posgrado, con fechas y precios, por correo a lucia@example.org. Si no la recibe, revise la carpeta "
     "de spam o escriba a Inscripciones."
 )
 
@@ -77,7 +77,7 @@ async def test_con_un_programa_en_foco_pide_los_datos_nombrandolo():
 async def test_sin_programa_pregunta_de_cual():
     agente, store, _ = armar(ScriptLLM(elegir("pedir_informacion")))
     assert await agente.reply(mensaje("quiero saber el precio")) == (
-        "¿De qué programa desea recibir más información (fechas, precios, etc.)? Indíquenos el nombre o el tema."
+        "¿De qué posgrado desea recibir la carta, con fechas y precios? Indíquenos el nombre o el tema."
     )
     assert (await _proceso(store)).etapa is EtapaInformacion.ELIGIENDO_PROGRAMA
 
@@ -132,7 +132,7 @@ async def test_el_recorrido_de_cambio_climatico_pregunta_el_tipo_luego_elige_y_p
     assert [o.titulo for o in r2.opciones][1] == "Cambio Climático y Género"
 
     r3 = await agente.responder(mensaje(r2.opciones[1].texto_al_elegir))
-    assert r3.texto.startswith("Para enviarle más información de «Cambio Climático y Género» por correo")
+    assert r3.texto.startswith("Para enviarle por correo la carta de «Cambio Climático y Género»")
     assert (await _proceso(store)).etapa is EtapaInformacion.RECOPILANDO
     assert llm.cantidad == 1
 
@@ -388,7 +388,7 @@ async def test_cambiar_de_programa_conserva_los_datos_ya_cargados():
     await con_foco(store, FOCO)
     for texto in ("precio?", "Lucía Pérez", "mejor el diploma en género"):
         r = await agente.responder(mensaje(texto))
-    assert r.texto.startswith("Para enviarle más información de «Diploma en Género»")
+    assert r.texto.startswith("Para enviarle por correo la carta de «Diploma en Género»")
     assert "nombre" not in r.texto.split("datos:")[1]  # ya tenía nombre y apellido
     assert (await _proceso(store)).datos.nombre == "Lucía"
 
@@ -399,11 +399,11 @@ async def test_cambiar_de_programa_conserva_los_datos_ya_cargados():
 @pytest.mark.parametrize(
     ("estado", "frase", "sigue_abierto"),
     [
-        ("registrada", "quedó registrada", False),
+        ("registrada", "quedó registrado", False),
         ("duplicada", "no se duplicó", False),
         ("simulada", "MODO PRUEBA", False),
         ("rechazada", "El sitio no aceptó los datos y no se envió ningún correo", True),
-        ("no_disponible", "No pudimos confirmar el registro de su consulta en este momento", True),
+        ("no_disponible", "No pudimos confirmar el registro de su pedido en este momento", True),
     ],
 )
 async def test_cada_resultado_del_registro_tiene_su_texto_fijo(estado, frase, sigue_abierto):
@@ -433,10 +433,10 @@ CARTA = CARTA_BASE + "?utm_source=consola&utm_medium=dm&utm_campaign=asistente_i
 async def test_oferta_abierta_muestra_la_carta_limpia_en_el_texto_y_con_utm_en_el_boton():
     agente, store, _, _ = await _hasta_confirmar(foco=OFERTA_ABIERTA)
     nucleo = await agente.responder(mensaje("sí"))
-    assert nucleo.texto == f"{REGISTRADA}\n\nCarta del programa: {CARTA_BASE}"  # el núcleo no atribuye
+    assert nucleo.texto == f"{REGISTRADA}\n\nCarta del posgrado: {CARTA_BASE}"  # el núcleo no atribuye
     assert [(o.titulo, o.url) for o in nucleo.opciones] == [("Ver carta", CARTA_BASE)]
     r = atribuir_respuesta(nucleo, "consola")
-    assert r.texto == f"{REGISTRADA}\n\nCarta del programa: {CARTA_BASE}"  # el texto muestra el enlace limpio
+    assert r.texto == f"{REGISTRADA}\n\nCarta del posgrado: {CARTA_BASE}"  # el texto muestra el enlace limpio
     assert [(o.titulo, o.url) for o in r.opciones] == [("Ver carta", CARTA)]  # el UTM va solo en el botón
     assert "utm_" not in r.texto
     assert "utm_source" not in " ".join(m.text for m in (await sesion_de(store)).history)
@@ -590,7 +590,7 @@ async def test_si_no_se_puede_confirmar_el_registro_no_se_afirma_que_no_se_envio
     agente, _, _, _ = await _hasta_confirmar(RegistroFalso("no_disponible"))
     r = await agente.responder(mensaje("sí"))
     assert r.texto == (
-        "No pudimos confirmar el registro de su consulta en este momento. Si no recibe el correo en "
+        "No pudimos confirmar el registro de su pedido en este momento. Si no recibe el correo en "
         "unos minutos, puede confirmar nuevamente o escribir a Inscripciones."
     )
 
@@ -611,7 +611,7 @@ async def test_los_datos_del_primer_mensaje_no_se_vuelven_a_pedir():
     agente, store, _ = armar(llm, _repo_genero())
     r = await agente.responder(mensaje("info de la maestría en género, mi correo es ana@mail.com"))
     assert r.texto == (
-        "Para enviarle más información de «Maestría en Género» por correo (fechas, precios, etc.) "
+        "Para enviarle por correo la carta de «Maestría en Género», con fechas y precios, "
         "necesitamos estos datos: nombre y apellido. "
         "Puede enviarlos todos juntos en un mismo mensaje."
     )
