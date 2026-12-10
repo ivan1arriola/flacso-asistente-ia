@@ -100,9 +100,12 @@ obligatorios.** (ADR-0001 de `docs/evolucion/` en la rama de diseño.)
   `application/verificacion.py` (enlaces, correos y cifras presentes en los datos, sin montos, largo).
   Si no pasa, se envía la vista determinista del catálogo. Esa verificación no detecta paráfrasis
   incorrectas ni omisiones: cambiar el prompt de redacción exige revisar casos reales.
-- La redacción está detrás de `IA_REDACTA_RESPUESTAS` (apagada por defecto) y se limita a las
-  consultas de `_REDACTABLES` en `agent.py`. Las opciones, los textos del pedido de información y
-  el consentimiento siguen saliendo del código.
+- Cada plantilla declara su `TipoRespuesta` (`respuestas/base.py`): `FIJA` (saludos, contacto, pedido
+  de información y consentimiento: escribe el código), `SELECCION` (listas para elegir: el contenido
+  son las opciones) o `INFORMATIVA` (ficha, preguntas frecuentes, convenios, eventos). Solo en las
+  informativas, y con `IA_REDACTA_RESPUESTAS` encendido (apagado por defecto), la IA elige entre
+  `usar_prehecha` y `responder` con un texto nuevo. Una plantilla nueva declara su tipo; las
+  opciones siguen saliendo del código.
 - Los saludos y otros casos deterministas deben seguir evitando llamadas innecesarias a Gemini.
 - Mantené los tipos neutrales de `application/llm.py`. Los metadatos exclusivos de un proveedor
   deben permanecer encapsulados en su adaptador.

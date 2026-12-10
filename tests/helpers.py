@@ -48,6 +48,15 @@ def redactar(texto: str) -> dict:
     return {"redaccion": texto}
 
 
+def prehecha() -> dict:
+    """La IA decide que la respuesta prehecha alcanza."""
+    return {"redaccion": None}
+
+
+def es_redaccion(tools: list[ToolSpec]) -> bool:
+    return any(t.name == "usar_prehecha" for t in tools)
+
+
 def interpretar(accion: str = "continuar", **campos) -> dict:
     """Lo que la interpretación devolvería dentro del proceso de pedir más información."""
     return {"interpretacion": {"accion": accion, **campos}}
@@ -76,9 +85,11 @@ class ScriptLLM:
         paso = next(self._guion)
         if isinstance(paso, BaseException):
             raise paso
-        if forzar_herramienta == "responder":
+        if es_redaccion(tools):
             assert "redaccion" in paso, f"se esperaba una redacción y llegó {paso}"
             self.llamadas.append(("redactar", system_prompt, list(history)))
+            if paso["redaccion"] is None:
+                return LLMReply(tool_calls=(ToolCall("usar_prehecha", {}),))
             return LLMReply(tool_calls=(ToolCall("responder", {"texto": paso["redaccion"]}),))
         if forzar_herramienta == "actualizar_consulta":
             assert "interpretacion" in paso, f"se esperaba una elección y llegó {paso}"

@@ -4,7 +4,7 @@ from pydantic import BaseModel, Field
 
 from asistente.application.respuesta import Opcion
 from asistente.application.respuestas import vistas
-from asistente.application.respuestas.base import Contexto, Plantilla, Salida
+from asistente.application.respuestas.base import Contexto, Plantilla, Salida, TipoRespuesta
 from asistente.application.respuestas.parametros import Tipo, a_tipo
 from asistente.application.respuestas.programas import Aspecto, PlantillaElegirPrograma, PlantillaFichaPrograma
 from asistente.application.use_cases.contacto import ObtenerContacto
@@ -20,6 +20,7 @@ from asistente.domain.conversacion import BusquedaRealizada, DerivacionOfrecida
 
 class PlantillaEventos(Plantilla):
     name = "eventos"
+    respuesta = TipoRespuesta.INFORMATIVA
     description = "La persona pregunta por charlas, eventos o actividades abiertas (próximas)."
 
     class Params(BaseModel):
@@ -58,6 +59,7 @@ class PlantillaVinculosPublicacion(Plantilla):
     """La publicación está vinculada a eventos (y quizá a varios programas): se muestran con sus enlaces."""
 
     name = "vinculos_publicacion"
+    respuesta = TipoRespuesta.SELECCION
     description = "Solo para publicaciones etiquetadas: programas y eventos vinculados."
     para_ia = False
 
@@ -82,6 +84,7 @@ class PlantillaVinculosPublicacion(Plantilla):
 
 class PlantillaPreguntasFrecuentes(Plantilla):
     name = "preguntas_frecuentes"
+    respuesta = TipoRespuesta.INFORMATIVA
     description = (
         "Duda general de la institución (trámites, becas, certificados, plataforma, "
         "funcionamiento). Si la duda es sobre un programa mencionado o en foco, usar ficha_programa. "
@@ -121,6 +124,7 @@ class PlantillaPreguntasFrecuentes(Plantilla):
 
 class PlantillaConvenios(Plantilla):
     name = "convenios"
+    respuesta = TipoRespuesta.INFORMATIVA
     description = (
         "La persona pregunta por convenios institucionales o por descuentos/becas de un convenio "
         "(«trabajo en ANEP, ¿hay convenio?»)."
@@ -176,6 +180,7 @@ class PlantillaConvenios(Plantilla):
 
 class PlantillaContacto(Plantilla):
     name = "contacto"
+    respuesta = TipoRespuesta.FIJA
     description = (
         "La persona pide un correo de contacto o hablar con una persona del equipo. "
         "Si es por un programa en particular, indicarlo."

@@ -18,10 +18,12 @@ from asistente.application.proceso_informacion import TEXTO_CANCELADO, ProcesoIn
 from asistente.application.redactor import Redactor
 from asistente.application.respuesta import Opcion, Respuesta
 from asistente.application.respuestas import vistas
-from asistente.application.respuestas.base import Catalogo, Contexto, Salida
+from asistente.application.respuestas.base import Catalogo, Contexto, Salida, TipoRespuesta
 from asistente.application.seleccion import es_referencia_opcion, resolver_opcion, resolver_opcion_por_texto
 from asistente.application.selector import Selector
-from asistente.domain.conversacion import ConsultaRegistrada, EstadoConversacion, ProgramaConsultado, transicion
+from asistente.domain.conversacion import (
+    BusquedaRealizada, ConsultaRegistrada, EstadoConversacion, ProgramaConsultado, transicion,
+)
 
 log = logging.getLogger(__name__)
 PrepararRespuesta = Callable[[Respuesta, Sesion | None], Awaitable[None]]
@@ -39,8 +41,6 @@ _FRASES_CANCELAR = frozenset(
     }
 )
 
-# Consultas cuya vista la IA puede redactar como respuesta a la pregunta (DC-01, INC-1).
-_REDACTABLES = frozenset({"ficha_programa", "preguntas_frecuentes", "convenios"})
 # Una vista con opciones numeradas no se redacta: «2» depende del orden del texto.
 _LISTA_NUMERADA = re.compile(r"^\s*\d+[.)]\s", re.MULTILINE)
 
@@ -359,7 +359,7 @@ class Agent:
         log.info("Respuesta elegida: %s", nombre)
 
         salida = await self._catalogo.ejecutar(nombre, args, ctx)
-        if consulto_ia and nombre in _REDACTABLES:
+        if consulto_ia and self._catalogo.tipo_respuesta(nombre) is TipoRespuesta.INFORMATIVA:
             salida = await self._redactar(text, salida, ctx.hoy, nombre)
         sesion.estado = ctx.estado
         return self._cerrar(sesion, text, salida)
@@ -368,7 +368,10 @@ class Agent:
         """La IA redacta la vista como respuesta a la pregunta; si no se puede, queda la vista."""
         if (
             self._redactor is None or salida.redactar or salida.actualiza_proceso
-            or _LISTA_NUMERADA.search(salida.texto) or not self._limitador.admitir_llamada_ia()
+            or _LISTA_NUMERADA.search(salida.texto)
+            # Una consulta informativa que terminó en una lista para elegir es una selección.
+            or any(isinstance(e, BusquedaRealizada) for e in salida.eventos)
+            or not self._limitador.admitir_llamada_ia()
         ):
             return salida
         botones = tuple(o.titulo for o in salida.opciones)

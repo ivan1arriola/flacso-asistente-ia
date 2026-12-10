@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from asistente.application.respuestas import vistas
-from asistente.application.respuestas.base import Contexto, Plantilla, Salida
+from asistente.application.respuestas.base import Contexto, Plantilla, Salida, TipoRespuesta
 from asistente.application.respuestas.parametros import Tipo, a_tipo
 from asistente.application.use_cases.programas import (
     PALABRAS_DE_CATALOGO,
@@ -29,6 +29,7 @@ def _conteo(programas: list[ResumenPrograma]) -> dict[str, int]:
 
 class PlantillaBuscarProgramas(Plantilla):
     name = "buscar_programas"
+    respuesta = TipoRespuesta.SELECCION
     description = (
         "Busca propuestas por tema («algo de género»), sigla, tipo o modalidad "
         "(«qué maestrías virtuales tienen»)."
@@ -81,6 +82,7 @@ class PlantillaBuscarProgramas(Plantilla):
 
 class PlantillaProximasConvocatorias(Plantilla):
     name = "proximas_convocatorias"
+    respuesta = TipoRespuesta.SELECCION
     description = (
         "La persona pregunta qué abre, empieza o se dicta en una fecha o período («qué abre en "
         "noviembre», «qué empieza pronto»). Lista lo que empieza en ese rango."
@@ -145,6 +147,7 @@ class PlantillaElegirPrograma(Plantilla):
     """La publicación presenta varias propuestas: se ofrecen para que la persona elija una."""
 
     name = "elegir_programa"
+    respuesta = TipoRespuesta.SELECCION
     description = "Solo para comentarios: lista las propuestas de una publicación."
     para_ia = False
 
@@ -183,6 +186,7 @@ Aspecto = Literal[
 
 class PlantillaFichaPrograma(Plantilla):
     name = "ficha_programa"
+    respuesta = TipoRespuesta.INFORMATIVA
     description = (
         "La persona quiere información de UN programa concreto (nombre, sigla o «ese programa»): "
         "requisitos, modalidad, fechas, inscripción, duración, reconocimiento, o un resumen. "

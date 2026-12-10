@@ -28,6 +28,9 @@ CONVERSACIONES = [
     ["¿La maestría en género está reconocida por el MEC?"],
     ["¿Cómo obtengo el certificado de un curso?"],
     ["¿Hay becas?"],
+    ["¿Los planes de pago son flexibles?"],
+    ["¿Qué eventos hay?"],
+    ["¿Hay algún evento gratuito sobre género?"],
     ["¿Qué plataforma usan para las clases virtuales?"],
     ["Trabajo en ANEP, ¿tienen convenio?"],
     ["¿Tienen convenio con la Intendencia de Montevideo?"],
@@ -45,7 +48,7 @@ class Captura:
         texto = await self._redactor.redactar(pregunta, datos, hoy, fuente, botones)
         print(f"  [plantilla] {fuente} · botones: {', '.join(botones) or 'ninguno'}")
         print("  [vista]\n    " + datos.replace("\n", "\n    "))
-        print(f"  [redacción] {texto if texto is not None else '(descartada: va la vista)'}")
+        print(f"  [redacción] {texto if texto is not None else '(no hay: va la prehecha; ver motivo arriba)'}")
         return texto
 
 
@@ -65,7 +68,7 @@ async def main() -> None:
     if "--listar" in sys.argv:
         await listar(settings)
         return
-    logging.basicConfig(level=logging.WARNING, format="  · %(name)s: %(message)s")
+    logging.basicConfig(level=logging.WARNING, format="  · %(name)s: %(message)s", stream=sys.stdout)
     logging.getLogger("asistente.application.redactor").setLevel(logging.INFO)
     logging.getLogger("asistente.application.agent").setLevel(logging.INFO)
     app = build_application(settings, registro=SimuladorRegistroConsultas())

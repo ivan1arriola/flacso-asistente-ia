@@ -5,13 +5,14 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from asistente.application.proceso_informacion import ProcesoInformacionFlow
-from asistente.application.respuestas.base import Contexto, Plantilla, Salida
+from asistente.application.respuestas.base import Contexto, Plantilla, Salida, TipoRespuesta
 from asistente.application.respuestas.parametros import Tipo
 from asistente.domain.consulta_informacion import NIVELES
 
 
 class PlantillaPedirInformacion(Plantilla):
     name = "pedir_informacion"
+    respuesta = TipoRespuesta.FIJA
     description = (
         "La persona pide que le envíen más información de un programa por correo (fechas, precios, "
         "etc.), o pregunta por precios, costos, aranceles, cuotas, matrícula o «cuánto sale». "

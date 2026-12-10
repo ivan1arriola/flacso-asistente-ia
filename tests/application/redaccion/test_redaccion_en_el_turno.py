@@ -12,8 +12,10 @@ from helpers import (
     ScriptLLM,
     armar,
     elegir,
+    es_redaccion,
     mensaje,
     oferta,
+    prehecha,
     redactar,
     resumen,
 )
@@ -81,7 +83,7 @@ async def test_si_el_proveedor_falla_al_redactar_se_envia_la_vista():
 async def test_si_la_redaccion_no_llega_a_tiempo_se_envia_la_vista():
     class Lento(ScriptLLM):
         async def generate(self, history, system_prompt, tools, forzar_herramienta=None, obligar_herramienta=False):
-            if forzar_herramienta == "responder":
+            if es_redaccion(tools):
                 await asyncio.sleep(1)
             return await super().generate(history, system_prompt, tools, forzar_herramienta, obligar_herramienta)
 
@@ -91,10 +93,10 @@ async def test_si_la_redaccion_no_llega_a_tiempo_se_envia_la_vista():
     assert respuesta.texto == (await _vista()).texto
 
 
-async def test_si_el_modelo_no_llama_a_responder_se_envia_la_vista():
+async def test_si_el_modelo_no_elige_ninguna_herramienta_se_envia_la_vista():
     class SinRespuesta(ScriptLLM):
         async def generate(self, history, system_prompt, tools, forzar_herramienta=None, obligar_herramienta=False):
-            if forzar_herramienta == "responder":
+            if es_redaccion(tools):
                 return LLMReply()
             return await super().generate(history, system_prompt, tools, forzar_herramienta, obligar_herramienta)
 
@@ -123,3 +125,20 @@ async def test_sin_redactor_el_turno_es_el_de_siempre():
     agente, _, _ = armar(llm, _repo())
     await agente.responder(mensaje(PREGUNTA))
     assert llm.cantidad == 1
+
+
+async def test_si_la_prehecha_alcanza_se_envia_tal_cual():
+    respuesta, llm = await _con_redaccion(_ficha(), prehecha())
+    vista = await _vista()
+    assert (respuesta.texto, respuesta.opciones) == (vista.texto, vista.opciones)
+    assert [tipo for tipo, _, _ in llm.llamadas] == ["elegir", "redactar"]
+
+
+async def test_una_ficha_que_termina_en_lista_para_elegir_no_se_redacta():
+    repo = RepoProgramas([resumen(1, "Diploma en Género", "diploma"), resumen(2, "Maestría en Género", "maestria")])
+    # Si se llamara al redactor, consumiría el segundo paso y habría dos llamadas.
+    llm = ScriptLLM(elegir("ficha_programa", programa="Género"), redactar("no debería usarse"))
+    agente, _, _ = armar(llm, repo, redactor=Redactor(llm))
+    respuesta = await agente.responder(mensaje("¿qué tienen de género?"))
+    assert llm.cantidad == 1
+    assert respuesta.opciones  # la lista para elegir
