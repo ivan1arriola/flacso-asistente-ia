@@ -206,15 +206,16 @@ async def test_registrar_interaccion_sobre_una_publicacion_conocida_no_vuelve_a_
     assert e.telegram.mensajes == []
 
 
-@pytest.mark.parametrize("identificador", ["", "historia_abc", "18100000000_1"])
+@pytest.mark.parametrize("identificador", ["", "historia_abc", "18100000000_x"])
 async def test_registrar_interaccion_sin_media_id_numerico_no_hace_nada(construir, identificador):
     e = construir()
     await e.servicio.registrar_interaccion(identificador)
     assert await e.store.listar() == [] and e.telegram.mensajes == []
 
 
-def test_es_media_id_acepta_solo_digitos():
-    assert es_media_id("17900000000000001") and not es_media_id("") and not es_media_id("12a")
+def test_es_media_id_acepta_digitos_o_pagina_guion_bajo_publicacion():
+    assert es_media_id("17900000000000001") and es_media_id("100200_555")
+    assert not es_media_id("") and not es_media_id("12a") and not es_media_id("100200_")
 
 
 # --- Sugerencia --------------------------------------------------------------------------------------
@@ -565,3 +566,16 @@ async def test_el_callback_data_mas_largo_entra_en_64_bytes(construir):
     e = construir()
     botones = e.servicio._botones("9" * 40, 999_999_999, True)
     assert max(len(d.encode()) for _, d in botones[0]) <= 64
+
+
+async def test_una_publicacion_de_facebook_se_consulta_con_el_cliente_de_la_pagina(tmp_path):
+    e = armar_servicio(tmp_path)
+    facebook = InstagramFalso()
+    facebook.por_id["100200_555"] = publicacion(555, "Diplomado DEPPI")
+    e.servicio.facebook = facebook
+    await e.servicio.registrar_interaccion("100200_555", verificar=True)
+    await asyncio.gather(*e.servicio._tareas)
+    fila = await e.store.obtener("100200_555")
+    assert fila["epigrafe"] == "Diplomado DEPPI" and len(e.telegram.mensajes) == 1
+    assert e.instagram.por_id == {}  # el cliente de Instagram no se usó para un id de Facebook
+    await cerrar(e)

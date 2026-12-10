@@ -52,8 +52,8 @@ class DecisionesModeracion:
     """Ejecuta lo que decide una persona, venga de un botón de Telegram o del panel."""
 
     def __init__(self, store, comentarios, instagram, telegram=None, usuarios_autorizados: frozenset[str] = frozenset(),
-                 permite_eliminar: bool = True):
-        self._store, self._comentarios, self._instagram = store, comentarios, instagram
+                 permite_eliminar: bool = True, facebook=None):
+        self._store, self._comentarios, self._instagram, self._facebook = store, comentarios, instagram, facebook
         self._telegram = telegram
         self._autorizados = usuarios_autorizados
         self._permite_eliminar = permite_eliminar  # False en ensayo: solo acciones reversibles
@@ -98,17 +98,25 @@ class DecisionesModeracion:
         resultado, destino, nota = await self._actuar(accion, comentario_id)
         if resultado.estado != "enviada":
             await self._store.transicion(comentario_id, "procesando", origen)  # se puede reintentar
-            return Resultado(False, f"Instagram no lo pudo {nota} ({resultado.codigo or resultado.estado}). Sigue pendiente.")
+            return Resultado(False, f"{await self._red(comentario_id)} no lo pudo {nota} ({resultado.codigo or resultado.estado}). Sigue pendiente.")
         await self._store.transicion(comentario_id, "procesando", destino, quien)
         await self._comentarios.marcar(comentario_id, "moderation", {"oculto": "hidden", "eliminado": "deleted"}[destino])
         await self._cerrar_aviso(fila, destino, quien)
         return Resultado(True, "Comentario oculto." if destino == "oculto" else "Comentario eliminado.")
 
+    async def _cliente(self, comentario_id: str):
+        """El cliente de la red donde está el comentario (Facebook si se guardó como de la Página)."""
+        return self._facebook if await self._comentarios.canal(comentario_id) == "messenger" else self._instagram
+
+    async def _red(self, comentario_id: str) -> str:
+        return "Facebook" if await self._comentarios.canal(comentario_id) == "messenger" else "Instagram"
+
     async def _actuar(self, accion: str, comentario_id: str):
         try:
+            cliente = await self._cliente(comentario_id)
             if accion == "eliminar":
-                return await self._instagram.eliminar_comentario(comentario_id), "eliminado", "eliminar"
-            return await self._instagram.ocultar_comentario(comentario_id), "oculto", "ocultar"
+                return await cliente.eliminar_comentario(comentario_id), "eliminado", "eliminar"
+            return await cliente.ocultar_comentario(comentario_id), "oculto", "ocultar"
         except Exception:
             from asistente.infrastructure.meta.models import ResultadoEnvio
 
@@ -133,11 +141,11 @@ class DecisionesModeracion:
         if fila["estado"] != "oculto":
             return Resultado(False, "Ese comentario no está oculto.")
         try:
-            r = await self._instagram.ocultar_comentario(fila["comentario_id"], False)
+            r = await (await self._cliente(fila["comentario_id"])).ocultar_comentario(fila["comentario_id"], False)
         except Exception:
-            return Resultado(False, "No se pudo consultar a Instagram.")
+            return Resultado(False, f"No se pudo consultar a {await self._red(fila['comentario_id'])}.")
         if r.estado != "enviada":
-            return Resultado(False, f"Instagram no lo volvió a mostrar ({r.codigo or r.estado}).")
+            return Resultado(False, f"{await self._red(fila['comentario_id'])} no lo volvió a mostrar ({r.codigo or r.estado}).")
         await self._store.transicion(fila["comentario_id"], "oculto", "mostrado", quien)
         await self._comentarios.marcar(fila["comentario_id"], "moderation", "shown")
         await self._cerrar_aviso(fila, "mostrado", quien)
@@ -251,7 +259,8 @@ class Moderacion:
             usuario, enlace = await cliente.detalle_comentario(comentario.comentario_id, comentario.publicacion_id)
         except Exception:
             pass
-        lineas = ["⚠️ Comentario sospechoso en Instagram", "",
+        facebook = comentario.channel == "messenger"
+        lineas = [f"⚠️ Comentario sospechoso en {'Facebook' if facebook else 'Instagram'}", "",
                   f"Motivo: {NOMBRES_CATEGORIA.get(veredicto.categoria, veredicto.categoria)}"
                   f" · confianza {veredicto.confianza}"]
         if veredicto.fuentes:
@@ -259,7 +268,7 @@ class Moderacion:
         if veredicto.motivo:
             lineas.append(f"Detalle: {veredicto.motivo}")
         if usuario:
-            lineas.append(f"Usuario: @{usuario}")
+            lineas.append(f"Usuario: {usuario if facebook else '@' + usuario}")
         lineas.append(f"Publicación: {enlace or comentario.publicacion_id}")
         lineas += ["", f"Comentario: «{comentario.texto.strip()[:500]}»", "", "¿Qué hacemos?"]
         return "\n".join(lineas)

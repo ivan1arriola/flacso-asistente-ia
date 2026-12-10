@@ -134,8 +134,10 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
     catalogo_publicaciones = WordPressProgramasRepository(app.api)
 
     async def clasificar(publicacion_id: str) -> list[str]:
-        # Solo se arma con comentarios activos, que exigen Instagram configurado.
-        publicacion = await clientes['instagram'].obtener_publicacion(publicacion_id)
+        # Solo se arma con comentarios activos. shortcut: los ids de Facebook son «página_publicación» y los de
+        # Instagram solo dígitos; si una red cambia de formato, guardar el canal en el comentario y pasarlo.
+        cliente = clientes.get('messenger' if '_' in publicacion_id else 'instagram')
+        publicacion = await cliente.obtener_publicacion(publicacion_id) if cliente is not None else None
         if publicacion is None or not publicacion.titulo:
             return []
         programas = await catalogo_publicaciones.listar()
@@ -153,6 +155,7 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
         publicaciones = Publicaciones(
             PublicacionStore(settings.database_url), telegram_publicaciones, clientes['instagram'],
             catalogo_publicaciones, WordPressEventosRepository(app.api, zona), zona=zona,
+            facebook=clientes.get('messenger'),
         )
     resolutor_anuncios = None
     if settings.meta_ads_access_token.get_secret_value() and 'messenger' in cuentas:
@@ -196,7 +199,7 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
 
     if publicaciones is None:
         etiquetas = None
-    if settings.meta_comentarios_enabled and 'instagram' in cuentas:
+    if settings.meta_comentarios_enabled and ('instagram' in cuentas or 'messenger' in cuentas):
         runtime.comentarios = ComentarioStore(settings.database_url, settings.meta_max_pending_events)
         moderacion = None
         if settings.meta_moderacion_enabled:
@@ -212,8 +215,8 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
             telegram = avisos or TelegramClient(settings.telegram_bot_token.get_secret_value(), settings.telegram_chat_id)
             almacen = ModeracionStore(settings.database_url)
             runtime.decisiones = DecisionesModeracion(
-                almacen, runtime.comentarios, clientes["instagram"], telegram, settings.operadores_telegram,
-                permite_eliminar=settings.meta_send_enabled,
+                almacen, runtime.comentarios, clientes.get("instagram"), telegram, settings.operadores_telegram,
+                permite_eliminar=settings.meta_send_enabled, facebook=clientes.get("messenger"),
             )
             runtime.avisos_moderacion = almacen
             telegram_moderacion = telegram
@@ -221,7 +224,9 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
             clasificador = ClasificadorMixto(ClasificadorModeracion(llm), extra, permitidas)
             moderacion = Moderacion(clasificador, telegram, almacen, permite_eliminar=settings.meta_send_enabled)
         runtime.consumidor_comentarios = ConsumidorComentarios(
-            AtenderComentario(app.agent, disparadores, clasificar, etiquetas), runtime.comentarios, clientes,
+            AtenderComentario(app.agent, disparadores, clasificar, etiquetas,
+                              foco=lambda programa: consumidor._foco(programa, 'cualquiera')),
+            runtime.comentarios, clientes,
             sesiones=app.store,
             enviar=settings.meta_send_enabled, ventana_horas=settings.meta_comentarios_ventana_horas,
             procesamiento_timeout=settings.meta_processing_timeout_seconds, moderacion=moderacion,

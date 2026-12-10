@@ -61,7 +61,8 @@ class MetaClient:
 
     async def responder_publico(self, comentario_id: str, texto: str) -> ResultadoEnvio:
         """Respuesta visible debajo del comentario."""
-        return await self._post(f"{self._base()}/{comentario_id}/replies", {"message": texto}, "id")
+        ruta = "comments" if self.cuenta.channel == "messenger" else "replies"
+        return await self._post(f"{self._base()}/{comentario_id}/{ruta}", {"message": texto}, "id")
 
     async def ocultar_comentario(self, comentario_id: str, ocultar: bool = True) -> ResultadoEnvio:
         """Oculta (o vuelve a mostrar) un comentario. No lo borra: lo ve solo quien lo escribió.
@@ -70,9 +71,10 @@ class MetaClient:
         """
         url = f"{self._base()}/{comentario_id}"
         headers = {"Authorization": f"Bearer {self.cuenta.access_token}"}
+        parametro = "is_hidden" if self.cuenta.channel == "messenger" else "hide"
         try:
             respuesta = await self._http.post(
-                url, params=self._params({"hide": "true" if ocultar else "false"}),
+                url, params=self._params({parametro: "true" if ocultar else "false"}),
                 headers=headers, follow_redirects=False,
             )
         except httpx.TimeoutException:
@@ -130,6 +132,7 @@ class MetaClient:
     async def detalle_comentario(self, comentario_id: str, publicacion_id: str) -> tuple[str, str]:
         """(usuario, enlace de la publicación) para el aviso a quien modera. Mejor esfuerzo: vacío si falla."""
         headers = {"Authorization": f"Bearer {self.cuenta.access_token}"}
+        facebook = self.cuenta.channel == "messenger"
 
         async def pedir(ruta: str, campo: str) -> str:
             try:
@@ -137,11 +140,15 @@ class MetaClient:
                     f"{self._base()}/{ruta}", params=self._params({"fields": campo}), headers=headers,
                     follow_redirects=False,
                 )
-                valor = r.json().get(campo) if r.is_success else ""
+                datos = r.json() if r.is_success else {}
+                # En Facebook el usuario viene anidado: from{name}.
+                valor = (datos.get("from") or {}).get("name") if campo == "from{name}" else datos.get(campo)
                 return valor if isinstance(valor, str) else ""
             except Exception:
                 return ""
 
+        if facebook:
+            return await pedir(comentario_id, "from{name}"), await pedir(publicacion_id, "permalink_url")
         return await pedir(comentario_id, "username"), await pedir(publicacion_id, "permalink")
 
     async def obtener_publicacion(self, identificador: str, *, por_codigo: bool = False) -> PublicacionMeta | None:
@@ -163,14 +170,15 @@ class MetaClient:
                     publicacion = next((p for p in lista if
                                        codigo_de_publicacion(p.permalink, solo_enlace=True) == identificador), None)
                 else:
+                    texto, enlace = ("message", "permalink_url") if self.cuenta.channel == "messenger" else ("caption", "permalink")
                     respuesta = await self._http.get(
-                        f"{self._base()}/{identificador}", params=self._params({"fields": "caption,permalink"}),
+                        f"{self._base()}/{identificador}", params=self._params({"fields": f"{texto},{enlace}"}),
                         headers={"Authorization": f"Bearer {self.cuenta.access_token}"}, follow_redirects=False,
                     )
                     if respuesta.is_success:
                         datos = respuesta.json()
                         publicacion = PublicacionMeta(
-                            identificador, str(datos.get("caption") or ""), str(datos.get("permalink") or ""), "", "",
+                            identificador, str(datos.get(texto) or ""), str(datos.get(enlace) or ""), "", "",
                         )
         except (TimeoutError, httpx.HTTPError, ValueError, AttributeError):
             pass

@@ -345,18 +345,21 @@ def crear_router(settings: Settings) -> APIRouter:
             request.app.state.admin_chat = (huella, app_prueba)
             return app_prueba, ""
 
-    def cliente_instagram(request: Request):
-        """(cliente de Instagram, motivo): armado con lo ya aplicado. Quien lo pide lo cierra."""
+    def cliente_meta(request: Request, canal: str = "instagram"):
+        """(cliente de Instagram o de la Página de Facebook, motivo): armado con lo ya aplicado. Quien lo pide lo cierra."""
         from asistente.infrastructure.meta.client import MetaClient
         from asistente.infrastructure.meta.models import MetaCuenta
 
         actual = vigente(request)
-        cuenta_id = actual.meta_instagram_account_id
-        acceso = actual.meta_instagram_access_token.get_secret_value()
-        secreto = actual.meta_instagram_app_secret.get_secret_value()
+        if canal == "messenger":
+            red, cuenta_id = "Facebook", actual.meta_messenger_page_id
+            acceso, secreto = actual.meta_messenger_access_token.get_secret_value(), actual.meta_messenger_app_secret.get_secret_value()
+        else:
+            red, cuenta_id = "Instagram", actual.meta_instagram_account_id
+            acceso, secreto = actual.meta_instagram_access_token.get_secret_value(), actual.meta_instagram_app_secret.get_secret_value()
         if not (cuenta_id and acceso and actual.meta_graph_api_version):
-            return None, "Faltan el ID de la cuenta, el token de acceso o la versión de Graph de Instagram."
-        return MetaClient(MetaCuenta("instagram", cuenta_id, acceso, secreto, "", actual.meta_graph_api_version)), ""
+            return None, f"Faltan el ID de la cuenta, el token de acceso o la versión de Graph de {red}."
+        return MetaClient(MetaCuenta(canal, cuenta_id, acceso, secreto, "", actual.meta_graph_api_version)), ""
 
     def almacenes_moderacion(request: Request):
         """(almacén de avisos, almacén de comentarios): los de la integración si existe; si no, propios."""
@@ -404,8 +407,9 @@ def crear_router(settings: Settings) -> APIRouter:
         if accion == "eliminar" and d.get("confirmar") != "si":
             return RedirectResponse(destino + urlencode({"error": "Para eliminar hay que confirmar."}), status_code=303)
         avisos, comentarios = almacenes_moderacion(request)
-        instagram, motivo = cliente_instagram(request)
-        if instagram is None and accion != "reintentar_aviso":
+        canal = await comentarios.canal(comentario_id) or "instagram"
+        cliente, motivo = cliente_meta(request, canal)
+        if cliente is None and accion != "reintentar_aviso":
             return RedirectResponse(destino + urlencode({"error": motivo}), status_code=303)
         actual = vigente(request)
         telegram = None
@@ -413,11 +417,13 @@ def crear_router(settings: Settings) -> APIRouter:
             telegram = TelegramClient(actual.telegram_bot_token.get_secret_value(), actual.telegram_chat_id)
         try:
             resultado = await DecisionesModeracion(
-                avisos, comentarios, instagram, telegram, permite_eliminar=actual.meta_send_enabled).aplicar(
+                avisos, comentarios, cliente if canal == "instagram" else None, telegram,
+                permite_eliminar=actual.meta_send_enabled,
+                facebook=cliente if canal == "messenger" else None).aplicar(
                 comentario_id, accion, f"panel:{s['usuario']}")
         finally:
-            if instagram is not None:
-                await instagram.close()
+            if cliente is not None:
+                await cliente.close()
             if telegram is not None:
                 await telegram.close()
         log.info("Moderación (%s) por %s: %s", accion, s["usuario"], "ok" if resultado.ok else "sin cambios")

@@ -124,7 +124,7 @@ async def test_revisar_cuando_el_aviso_se_creo_a_la_vez_deja_el_comentario_a_la_
             return False  # otro proceso lo creó entre la lectura y la escritura
 
     moderacion = Moderacion(Clasificador(SOSPECHOSO), TelegramFalso(), Avisos())
-    comentario = SimpleNamespace(comentario_id="c1", publicacion_id="P1", texto=TEXTO_HOSTIL)
+    comentario = SimpleNamespace(comentario_id="c1", publicacion_id="P1", texto=TEXTO_HOSTIL, channel="instagram")
     assert await moderacion.revisar(comentario, None, Instagram()) is True
 
 

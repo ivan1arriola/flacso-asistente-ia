@@ -36,13 +36,15 @@ class ComentarioMeta:
 
 
 def normalizar_comentarios(payload: Any, cuenta: MetaCuenta) -> list[ComentarioMeta]:
-    """Comentarios nuevos de otras personas en publicaciones de la cuenta (solo Instagram).
+    """Comentarios nuevos de otras personas en publicaciones de la cuenta (Instagram y Página de Facebook).
 
     Descarta los de la propia cuenta (incluida nuestra respuesta pública, para no entrar en bucle),
     las respuestas dentro de un hilo y todo lo que no sea texto. Nunca lanza.
     """
-    if cuenta.channel != "instagram" or not isinstance(payload, dict) or payload.get("object") != "instagram":
+    objeto = "instagram" if cuenta.channel == "instagram" else "page"
+    if not isinstance(payload, dict) or payload.get("object") != objeto:
         return []
+    leer = _comentario if cuenta.channel == "instagram" else _comentario_pagina
     encontrados: dict[str, ComentarioMeta] = {}
     for entry in payload.get("entry") or []:
         if not isinstance(entry, dict) or str(entry.get("id", "")) != cuenta.account_id:
@@ -50,7 +52,7 @@ def normalizar_comentarios(payload: Any, cuenta: MetaCuenta) -> list[ComentarioM
         # Instagram Login entrega field/value directo en la entrada; Unified Login, dentro de changes[].
         for cambio in [*(entry.get("changes") or []), entry]:
             try:
-                c = _comentario(cambio, entry, cuenta)
+                c = leer(cambio, entry, cuenta)
             except Exception:
                 continue
             if c is not None:
@@ -71,13 +73,35 @@ def _comentario(cambio: Any, entry: dict, cuenta: MetaCuenta) -> ComentarioMeta 
         return None
     if not isinstance(texto, str) or not texto.strip():
         return None
+    return _armar(cuenta, comentario_id, autor, media, texto, entry.get("time"))
+
+
+def _comentario_pagina(cambio: Any, entry: dict, cuenta: MetaCuenta) -> ComentarioMeta | None:
+    """Comentario nuevo en el feed de la Página (también en anuncios): field «feed», item «comment», verbo «add»."""
+    if not isinstance(cambio, dict) or cambio.get("field") != "feed":
+        return None
+    valor = cambio.get("value")
+    if not isinstance(valor, dict) or valor.get("item") != "comment" or valor.get("verb") != "add":
+        return None
+    publicacion = str(valor.get("post_id") or "")
+    if str(valor.get("parent_id") or publicacion) != publicacion:
+        return None  # respuesta dentro de un hilo
+    autor, comentario_id, texto = str((valor.get("from") or {}).get("id") or ""), str(valor.get("comment_id") or ""), valor.get("message")
+    if not (autor and publicacion and comentario_id) or autor == cuenta.account_id:
+        return None
+    if not isinstance(texto, str) or not texto.strip():
+        return None
+    return _armar(cuenta, comentario_id, autor, publicacion, texto, valor.get("created_time"))
+
+
+def _armar(cuenta: MetaCuenta, comentario_id: str, autor: str, publicacion: str, texto: str, momento: Any) -> ComentarioMeta:
     try:
-        ocurrio = datetime.fromtimestamp(int(entry["time"]), tz=UTC)
-    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        ocurrio = datetime.fromtimestamp(int(momento), tz=UTC)
+    except (TypeError, ValueError, OverflowError, OSError):
         ocurrio = datetime.now(UTC)
     # La gente pone su correo o teléfono en el comentario: no se guarda.
     texto = enmascarar_datos_personales(texto)
-    return ComentarioMeta(comentario_id, cuenta.channel, cuenta.account_id, autor, media, texto, ocurrio)
+    return ComentarioMeta(comentario_id, cuenta.channel, cuenta.account_id, autor, publicacion, texto, ocurrio)
 
 
 _metadata = MetaData()
@@ -246,6 +270,13 @@ class ComentarioStore:
             await conn.execute(comentarios.update().where(
                 comentarios.c.comentario_id == comentario_id
             ).values(status=status, codigo=codigo, **cuerpos))
+
+    async def canal(self, comentario_id: str) -> str | None:
+        await self.inicializar()
+        async with self._engine.connect() as conn:
+            return await conn.scalar(select(comentarios.c.channel).where(
+                comentarios.c.comentario_id == comentario_id
+            ))
 
     async def estado(self, comentario_id: str) -> str | None:
         await self.inicializar()
