@@ -1,5 +1,6 @@
 """CSS y JS del panel: servidos desde el paquete, cacheados y presentes en la distribución."""
 
+import re
 import tomllib
 from importlib import resources
 from pathlib import Path
@@ -59,3 +60,13 @@ def test_estaticos_cuando_se_declara_package_data_la_distribucion_incluye_el_css
     incluidos = {p.name for patron in patrones for p in (RAIZ / "src" / "asistente").glob(patron)}
     assert incluidos == {"admin.css", "admin.js"}
     assert config["tool"]["setuptools"]["packages"]["find"]["where"] == ["src"]
+
+
+def test_cada_clase_del_chat_de_prueba_que_crea_el_js_tiene_estilo():
+    """«Probar el chat» se veía como texto corrido: admin.js usaba clases chat-* que admin.css no definía."""
+    estaticos = RAIZ / "src/asistente/interfaces/static"
+    usadas = set(re.findall(r"chat-[a-z-]+", (estaticos / "admin.js").read_text(encoding="utf-8")))
+    usadas -= {"chat-texto", "chat-reiniciar"}  # ids, no clases
+    definidas = set(re.findall(r"\.(chat-[a-z-]+)", (estaticos / "admin.css").read_text(encoding="utf-8")))
+    assert {"chat-ventana", "chat-burbuja", "chat-burbuja-persona", "chat-burbuja-bot"} <= usadas
+    assert usadas <= definidas, f"sin estilo: {sorted(usadas - definidas)}"

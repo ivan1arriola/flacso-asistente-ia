@@ -293,3 +293,10 @@ async def test_una_pregunta_general_de_proximas_aperturas_no_gasta_ia():
     agente, _, _ = armar(llm, DIPLOMAS)
     await agente.responder(mensaje("qué abre pronto"))
     assert llm.cantidad == 0
+
+
+async def test_texto_libre_desde_un_anuncio_sin_programa_pregunta_en_vez_de_decir_que_no_se_entendio():
+    agente, store, llm = armar(ScriptLLM(elegir("no_entendi")))
+    r = await agente.responder(IncomingMessage("consola:u1", "u1", "¿Costos?", origen="(respondió a un anuncio)"))
+    assert r.texto == vistas.TEXTO_REFERENCIA_ACLARAR
+    assert r.opciones == vistas.MENU_INICIAL

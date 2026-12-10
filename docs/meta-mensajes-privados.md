@@ -66,6 +66,7 @@ valores en `.env`. Los secretos se enmascaran en `Settings` y quedan fuera de la
 | `META_VERIFY_TOKEN` | Token elegido para la verificación GET, no es el access token. |
 | `META_INSTAGRAM_ACCOUNT_ID`, `META_INSTAGRAM_ACCESS_TOKEN`, `META_INSTAGRAM_APP_SECRET` | Instagram Login nativo: cuenta profesional, token y secreto de su app/producto. |
 | `META_MESSENGER_PAGE_ID`, `META_MESSENGER_ACCESS_TOKEN`, `META_MESSENGER_APP_SECRET` | Página de Facebook, token de página y secreto de su app. |
+| `META_ADS_ACCESS_TOKEN` | Opcional. Token de solo lectura con `ads_read` para convertir el `ad_id` de un chat abierto desde un anuncio en nombre de anuncio, conjunto y campaña. Sin él se guarda solo el `ad_id`. La atribución se guarda 30 días por conversación y viaja en el campo `adAttribution` del registro de consultas (el puente de WordPress debe aceptarlo). |
 | `DATABASE_URL` | Base persistente obligatoria si hay un adaptador habilitado. PostgreSQL en producción; SQLite de archivo para desarrollo. No se admite memoria en la composición real. |
 | `META_MAX_BODY_BYTES` | Límite de cuerpo recibido: 1048576 bytes. |
 | `META_MAX_PENDING_EVENTS` | Capacidad local de trabajo no resuelto: 1000. Si se agota, responde 503 para permitir reentrega. |
