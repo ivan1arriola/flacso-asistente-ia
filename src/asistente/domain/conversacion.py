@@ -32,13 +32,15 @@ class EstadoConversacion:
     informacion: ProcesoInformacion | None = None
     # True cuando un pedido pendiente sin confirmar venció por inactividad al cargar la sesión.
     pedido_expirado: bool = False
-    # id_resumen opaco de la consulta recién registrada; vale solo para el turno siguiente; sin datos personales.
+    # Recibo opaco del último envío, válido para el turno siguiente y sin datos personales.
     registro_reciente: str = ""
+    registro_simulado: bool = False
 
 
 @dataclass(frozen=True)
 class ConsultaRegistrada:
     id_resumen: str
+    simulada: bool = False
 
 
 @dataclass(frozen=True)
@@ -67,5 +69,5 @@ def transicion(estado: EstadoConversacion, evento: EventoConversacion) -> Estado
             return replace(estado, etapa=Etapa.EXPLORANDO)
         case DerivacionOfrecida():
             return replace(estado, etapa=Etapa.DERIVADO)
-        case ConsultaRegistrada(id_resumen=id_resumen):
-            return replace(estado, registro_reciente=id_resumen)
+        case ConsultaRegistrada(id_resumen=id_resumen, simulada=simulada):
+            return replace(estado, registro_reciente=id_resumen, registro_simulado=simulada)

@@ -154,15 +154,25 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
             PublicacionStore(settings.database_url), telegram_publicaciones, clientes['instagram'],
             catalogo_publicaciones, WordPressEventosRepository(app.api, zona), zona=zona,
         )
+    resolutor_anuncios = None
+    if settings.meta_ads_access_token.get_secret_value() and 'messenger' in cuentas:
+        from asistente.infrastructure.meta.anuncios import ResolutorAnuncios
+
+        resolutor_anuncios = ResolutorAnuncios(
+            settings.meta_ads_access_token.get_secret_value(), cuentas['messenger'].api_version,
+            cuentas['messenger'].app_secret,
+        )
     cuentas_runtime = frozenset((canal, c.account_id) for canal, c in cuentas.items())
     consumidor = ConsumidorMeta(app.agent, store, clientes, enviar=settings.meta_send_enabled,
                                procesamiento_timeout=settings.meta_processing_timeout_seconds,
                                disparadores=disparadores, programas=catalogo_publicaciones, sesiones=app.store,
-                               publicaciones=publicaciones, cuentas=cuentas_runtime)
+                               publicaciones=publicaciones, cuentas=cuentas_runtime, anuncios=resolutor_anuncios)
     runtime = MetaRuntime(app, store, cuentas, clientes, consumidor,
                           disparadores=disparadores, publicaciones=publicaciones)
     if publicaciones is not None:
         runtime.recursos_extra = (telegram_publicaciones,)
+    if resolutor_anuncios is not None:
+        runtime.recursos_extra = (*runtime.recursos_extra, resolutor_anuncios)
     # Avisos de salud de la IA (cae / se recupera). Sin Telegram configurado solo quedan en el log y en /estado-ia.
     avisos = None
     salud = getattr(app, 'salud', None)

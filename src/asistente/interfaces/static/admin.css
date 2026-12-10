@@ -477,6 +477,80 @@ code {
   font-size: 0.9rem;
 }
 
+/* Probar el chat: las clases las crea admin.js. Persona a la derecha y bot a la izquierda, como en Instagram. */
+.chat-ventana {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 240px;
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 12px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.chat-burbuja {
+  max-width: min(70ch, 85%);
+  padding: 8px 12px;
+  border-radius: var(--radius-lg);
+  line-height: 1.45;
+  /* Las respuestas traen saltos de línea (fichas, listas): se respetan. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-burbuja-persona {
+  align-self: flex-end;
+  background: var(--primary);
+  color: var(--primary-contrast);
+}
+
+.chat-burbuja-bot {
+  align-self: flex-start;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+.chat-burbuja-error {
+  background: var(--error-bg);
+  color: var(--error-text);
+  border-color: var(--error-border);
+}
+
+.chat-nota {
+  align-self: center;
+  color: var(--text-muted);
+  font-size: 0.88rem;
+}
+
+.chat-opciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-self: flex-start;
+  max-width: 85%;
+}
+
+.chat-envio {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.chat-envio input[type="text"] {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.chat-envio button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 @media (max-width: 720px) {
   .encabezado-interior {
     flex-direction: column;

@@ -87,6 +87,8 @@ class Settings(BaseSettings):
     meta_messenger_page_id: str = ''
     meta_messenger_access_token: SecretStr = SecretStr('')
     meta_messenger_app_secret: SecretStr = SecretStr('')
+    # Token con ads_read (solo lectura) para resolver el anuncio de origen de un chat. Opcional.
+    meta_ads_access_token: SecretStr = SecretStr('')
     meta_max_body_bytes: int = Field(default=1048576, gt=0)
     meta_max_pending_events: int = Field(default=1000, gt=0)
     meta_processing_timeout_seconds: float = Field(default=180, gt=0)
@@ -185,6 +187,7 @@ EDITABLES: dict[str, Editable] = {
     "meta_messenger_page_id": Editable(_FACEBOOK, "texto"),
     "meta_messenger_access_token": Editable(_FACEBOOK, "secreto"),
     "meta_messenger_app_secret": Editable(_FACEBOOK, "secreto"),
+    "meta_ads_access_token": Editable(_META, "secreto"),
     "telegram_bot_token": Editable(_TELEGRAM, "secreto"),
     "telegram_chat_id": Editable(_TELEGRAM, "texto"),
     "telegram_usuarios_autorizados": Editable(_TELEGRAM, "texto"),

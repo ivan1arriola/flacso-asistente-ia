@@ -25,8 +25,8 @@ from asistente.application.use_cases.programas import BuscarProgramas, ObtenerPr
 from asistente.domain.comentarios import PEDIDOS_GENERICOS, normalizar as normalizar_comentario
 from asistente.domain.ports import FuenteNoDisponible, ProgramasRepository
 from asistente.domain.programas import Foco
-from asistente.infrastructure.atribucion import contexto_origen
-from asistente.infrastructure.meta.models import EventoMeta
+from asistente.infrastructure.atribucion import contexto_anuncio, contexto_origen
+from asistente.infrastructure.meta.models import AnuncioMeta, EventoMeta
 from asistente.infrastructure.meta.publicaciones import codigo_de_publicacion
 from asistente.infrastructure.meta.store import MetaEventStore
 from asistente.infrastructure.storage.sql import SqlSessionStore
@@ -239,7 +239,7 @@ class ConsumidorMeta:
                  disparadores: RepositorioDisparadores | None = None,
                  programas: ProgramasRepository | None = None,
                  sesiones: SqlSessionStore | None = None, publicaciones=None,
-                 cuentas: frozenset[tuple[str, str]] | None = None):
+                 cuentas: frozenset[tuple[str, str]] | None = None, anuncios=None):
         self.cuentas = cuentas  # (canal, id de cuenta) del runtime actual; None = sin filtro
         self.chat, self.store, self.clientes = chat, store, clientes
         self.enviar, self.ahora, self.pausa = enviar, ahora, pausa
@@ -249,6 +249,7 @@ class ConsumidorMeta:
         self.procesamiento_timeout = procesamiento_timeout
         self.disparadores, self.programas = disparadores, programas
         self.sesiones = sesiones
+        self.anuncios = anuncios  # ResolutorAnuncios (opcional): sin él se guarda solo el ad_id
         self.publicaciones = publicaciones  # vínculos de publicaciones con programas y eventos (opcional)
         self.resolver_programa = ResolverPrograma(BuscarProgramas(programas)) if programas is not None else None
         self.obtener_programa = ObtenerPrograma(programas, lambda: self.ahora().date()) if programas is not None else None
@@ -344,13 +345,31 @@ class ConsumidorMeta:
             )
 
         try:
-            with contexto_origen(evento.channel):
+            anuncio = await self._anuncio(evento)
+            with contexto_origen(evento.channel), contexto_anuncio(anuncio):
                 async with asyncio.timeout(self.procesamiento_timeout):
                     await self._responder(evento, preparar)
         except Exception as exc:
             log.warning('Procesamiento Meta requiere revisión (%s)', type(exc).__name__)
             await self.store.marcar(evento.key, 'review', 'processing_failed')
         return True
+
+    async def _anuncio(self, evento: EventoMeta) -> dict[str, str] | None:
+        """Anuncio de pago de la conversación, para atribuir la consulta. Mejor esfuerzo: nunca frena la respuesta."""
+        try:
+            ad_id = evento.referencia_id
+            if (evento.referencia_tipo == 'anuncio' and ad_id.isdigit()
+                    and ad_id != evento.referencia_post_id):
+                anuncio = await self.anuncios.resolver(ad_id) if self.anuncios is not None else AnuncioMeta(ad_id)
+                await self.store.guardar_anuncio(evento.conversation_id, anuncio)
+            else:
+                anuncio = await self.store.anuncio_de(evento.conversation_id)
+        except Exception as exc:
+            log.warning('No se pudo atribuir el anuncio (%s)', type(exc).__name__)
+            return None
+        if anuncio is None:
+            return None
+        return {'adId': anuncio.ad_id, 'ad': anuncio.anuncio, 'adSet': anuncio.conjunto, 'campaign': anuncio.campana}
 
     async def _responder(self, evento: EventoMeta, preparar: PrepararRespuesta) -> None:
         texto = evento.text

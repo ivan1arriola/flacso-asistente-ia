@@ -96,6 +96,19 @@ async def test_r01_un_tercer_enviar_tambien_se_contesta_sin_ia():
     assert len(registro.consultas) == 1
 
 
+async def test_r01_repetir_un_envio_simulado_no_confirma_un_registro_real():
+    agente, store, registro, resumen = await _hasta_resumen(elegir("pedir_informacion"), *NO_ENTENDI)
+    registro.estado = "simulada"
+    token = resumen.opciones[0].valor
+    assert "no se registró ningún pedido" in (await agente.responder(mensaje(token))).texto
+
+    for texto in (token, "Sí, enviar"):
+        respuesta = await agente.responder(mensaje(texto))
+        assert "no se registró ningún pedido" in respuesta.texto
+    assert len(registro.consultas) == 1
+    assert await _proceso(store) is None
+
+
 async def test_r01_el_recibo_vale_solo_para_el_turno_siguiente():
     agente, store, registro, resumen = await _hasta_resumen(*NO_ENTENDI)
     await agente.responder(mensaje(resumen.opciones[0].valor))

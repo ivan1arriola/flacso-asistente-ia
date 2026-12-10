@@ -51,6 +51,16 @@ class EventoMeta:
 
 
 @dataclass(frozen=True)
+class AnuncioMeta:
+    """Anuncio de pago desde el que una persona abrió el chat. Los nombres vienen vacíos si no se pudieron leer."""
+
+    ad_id: str
+    anuncio: str = ""
+    conjunto: str = ""
+    campana: str = ""
+
+
+@dataclass(frozen=True)
 class PublicacionMeta:
     """Una publicación de la cuenta, tal como la devuelve Instagram (para elegirla en el panel)."""
 
