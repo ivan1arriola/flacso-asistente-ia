@@ -293,3 +293,16 @@ async def test_etiquetas_de_comentarios_registran_la_interaccion_y_devuelven_los
         assert llamadas == ["123"] and vinculos is not None
     finally:
         await runtime.close()
+
+
+@pytest.mark.parametrize(("cuenta", "con_anuncios"), [("act_9", True), ("", False)])
+async def test_el_barrido_suma_los_anuncios_solo_con_token_y_cuenta_publicitaria(tmp_path, cuenta, con_anuncios):
+    runtime = build_meta_runtime(_ajustes(
+        tmp_path, **_instagram(meta_publicaciones_enabled=True),
+        telegram_bot_token="123:abc", telegram_chat_id="-100", public_base_url="https://x.org",
+        meta_ads_access_token="tok-ads", meta_ads_account_id=cuenta,
+    ))
+    try:
+        assert (runtime.publicaciones.anuncios is not None) is con_anuncios
+    finally:
+        await runtime.close()

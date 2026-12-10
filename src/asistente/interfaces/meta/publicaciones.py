@@ -88,7 +88,8 @@ class Publicaciones:
     ahora: Callable[[], datetime] = lambda: datetime.now(UTC)
     dormir: Callable[[float], Awaitable] = asyncio.sleep
     ultimo_error: str = ""  # el último fallo de Graph o Telegram, para mostrarlo en el panel
-    facebook: object | None = None  # MetaClient de la Página: listar_anuncios y obtener_publicacion de ids «página_publicación»
+    facebook: object | None = None  # MetaClient de la Página: obtener_publicacion de ids «página_publicación»
+    anuncios: object | None = None  # ResolutorAnuncios con cuenta publicitaria: listar_publicaciones de los anuncios activos
     _en_curso: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
     _tareas: set = field(default_factory=set, init=False)
     _diaria: asyncio.Task | None = field(default=None, init=False)
@@ -134,12 +135,13 @@ class Publicaciones:
     async def buscar_nuevas(self) -> tuple[int, str]:
         """(avisos enviados, error). Las viejas o sin fecha pasan a «sin vínculo» sin preguntar."""
         async with self._en_curso:
-            fuentes = [("Instagram", self.instagram.listar_publicaciones)]
-            if self.facebook is not None:
-                fuentes.append(("Facebook", self.facebook.listar_anuncios))
+            # (nombre, listar, aplica la antigüedad). Un anuncio activo sigue vigente aunque se haya creado hace meses.
+            fuentes = [("Instagram", self.instagram.listar_publicaciones, True)]
+            if self.anuncios is not None:
+                fuentes.append(("Anuncios", self.anuncios.listar_publicaciones, False))
             errores: list[tuple[str, str]] = []
             corte = self.ahora() - ANTIGUEDAD
-            for nombre, listar in fuentes:
+            for nombre, listar, con_corte in fuentes:
                 try:
                     lista, error = await listar()
                 except Exception as exc:
@@ -151,7 +153,7 @@ class Publicaciones:
                     if not es_media_id(p.id):
                         continue
                     fecha = _fecha(p.fecha)
-                    viejo = fecha is None or fecha < corte
+                    viejo = con_corte and (fecha is None or fecha < corte)
                     await self.store.insertar(p.id, p.permalink, " ".join(p.titulo.split()), fecha,
                                               "sin_vinculo" if viejo else "pendiente")
             de_fuentes = "; ".join(f"{n} ({e})" for n, e in errores)

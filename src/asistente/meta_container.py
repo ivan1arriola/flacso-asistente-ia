@@ -143,6 +143,14 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
         programas = await catalogo_publicaciones.listar()
         return [p.nombre for p in clasificar_publicacion(publicacion.titulo, programas)]
 
+    resolutor_anuncios = None
+    if settings.meta_ads_access_token.get_secret_value() and 'messenger' in cuentas:
+        from asistente.infrastructure.meta.anuncios import ResolutorAnuncios
+
+        resolutor_anuncios = ResolutorAnuncios(
+            settings.meta_ads_access_token.get_secret_value(), cuentas['messenger'].api_version,
+            cuentas['messenger'].app_secret, cuenta_publicitaria=settings.meta_ads_account_id,
+        )
     publicaciones = None
     if settings.meta_publicaciones_enabled and 'instagram' in cuentas:
         from asistente.infrastructure.meta.publicaciones import PublicacionStore
@@ -156,14 +164,7 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
             PublicacionStore(settings.database_url), telegram_publicaciones, clientes['instagram'],
             catalogo_publicaciones, WordPressEventosRepository(app.api, zona), zona=zona,
             facebook=clientes.get('messenger'),
-        )
-    resolutor_anuncios = None
-    if settings.meta_ads_access_token.get_secret_value() and 'messenger' in cuentas:
-        from asistente.infrastructure.meta.anuncios import ResolutorAnuncios
-
-        resolutor_anuncios = ResolutorAnuncios(
-            settings.meta_ads_access_token.get_secret_value(), cuentas['messenger'].api_version,
-            cuentas['messenger'].app_secret,
+            anuncios=resolutor_anuncios if resolutor_anuncios and resolutor_anuncios.cuenta_publicitaria else None,
         )
     cuentas_runtime = frozenset((canal, c.account_id) for canal, c in cuentas.items())
     consumidor = ConsumidorMeta(app.agent, store, clientes, enviar=settings.meta_send_enabled,
