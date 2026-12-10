@@ -50,9 +50,9 @@ async def _responder(llm_paso, programas=None, **repos):
 
 
 async def test_con_varios_tipos_pregunta_cual_con_la_cantidad_y_no_lista():
-    r, _ = await _responder(elegir("buscar_programas", consulta="cambio climatico"), RepoProgramas(CLIMA))
+    r, _ = await _responder(elegir("buscar_programas", consulta="cambio climatico"), _con_inscripcion_abierta(CLIMA))
     assert r.texto == "Encontramos propuestas de más de un tipo. ¿Cuál le interesa?"
-    assert [o.titulo for o in r.opciones] == ["Especializaciones (1)", "Seminarios (2)"]
+    assert [o.titulo for o in r.opciones] == ["Especializaciones (1)", "Seminarios (2 abiertos)"]
     assert [o.corto for o in r.opciones] == ["Especializaciones", "Seminarios"]
     assert [o.valor for o in r.opciones] == [
         "Me interesan las especializaciones",
@@ -150,6 +150,26 @@ async def test_si_no_se_pueden_leer_las_convocatorias_lista_todos_los_seminarios
 
     r, _ = await _responder(elegir("buscar_programas", tipo="seminario"), SinConvocatorias(SEMINARIOS[:2]))
     assert r.texto.startswith("Encontramos 2 seminarios")
+
+
+async def test_el_boton_de_seminarios_cuenta_los_abiertos():
+    repo = RepoProgramas(CLIMA, convocatorias=[convocatoria(Categoria.SEMINARIO, 12, date(2026, 11, 4))])
+    r, _ = await _responder(elegir("buscar_programas", consulta="cambio climatico"), repo)
+    assert [o.titulo for o in r.opciones] == ["Especializaciones (1)", "Seminarios (1 abierto)"]
+
+
+async def test_el_boton_de_seminarios_sin_abiertos_dice_cero_abiertos():
+    r, _ = await _responder(elegir("buscar_programas", consulta="cambio climatico"), RepoProgramas(CLIMA))
+    assert [o.titulo for o in r.opciones] == ["Especializaciones (1)", "Seminarios (0 abiertos)"]
+
+
+async def test_si_no_se_pueden_leer_las_convocatorias_el_boton_cuenta_todos():
+    class SinConvocatorias(RepoProgramas):
+        async def convocatorias(self):
+            raise RuntimeError("sitio caído")
+
+    r, _ = await _responder(elegir("buscar_programas", consulta="cambio climatico"), SinConvocatorias(CLIMA))
+    assert [o.titulo for o in r.opciones] == ["Especializaciones (1)", "Seminarios (2)"]
 
 
 # --- proximas_convocatorias ----------------------------------------------------------------------

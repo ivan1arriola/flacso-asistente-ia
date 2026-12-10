@@ -128,13 +128,23 @@ def opcion_programa(programa: ResumenPrograma, detalle: str) -> Opcion:
 
 def preguntar_tipo(
     conteo: dict[str, int], acotada: bool, plantilla: str, parametros: dict[str, str],
+    abiertos: dict[str, int] | None = None,
 ) -> Salida:
-    """Hay más de un tipo: no se listan programas, se pregunta cuál le interesa."""
+    """Hay más de un tipo: no se listan programas, se pregunta cuál le interesa.
+
+    `abiertos`: para los tipos que se listan primero por inscripción abierta (seminarios), el botón cuenta esos."""
     ordenados = {t: conteo[t] for t in TIPOS if t in conteo}
+    abiertos = abiertos or {}
     parametros = {k: enmascarar_datos_personales(v) for k, v in parametros.items()}
+
+    def cantidad(t: str, n: int) -> str:
+        if t not in abiertos:
+            return str(n)
+        return f"{abiertos[t]} {'abierto' if abiertos[t] == 1 else 'abiertos'}"
+
     opciones = tuple(
         Opcion(
-            f"{TIPOS[t]} ({n})", f"Me interesan {los(t)}", corto=TIPOS[t],
+            f"{TIPOS[t]} ({cantidad(t, n)})", f"Me interesan {los(t)}", corto=TIPOS[t],
             plantilla=plantilla,
             parametros={**parametros, "tipo": t},
         )

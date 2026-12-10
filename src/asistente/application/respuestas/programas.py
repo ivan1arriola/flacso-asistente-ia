@@ -78,6 +78,7 @@ class PlantillaBuscarProgramas(Plantilla):
             return vistas.preguntar_tipo(
                 conteo, bool(consulta.strip()), self.name,
                 {"consulta": consulta, "modalidad": params.modalidad},
+                abiertos=await self._seminarios_abiertos(encontrados, ctx),
             )
         if all(p.categoria is Categoria.SEMINARIO for p in encontrados):
             if (separados := await self._seminarios(encontrados, params, consulta, ctx)) is not None:
@@ -86,6 +87,16 @@ class PlantillaBuscarProgramas(Plantilla):
         if params.modalidad != "cualquiera":
             intro = vistas.intro_de_modalidad(params.modalidad)
         return vistas.lista_de_programas(encontrados, intro)
+
+    async def _seminarios_abiertos(self, programas: list[ResumenPrograma], ctx: Contexto) -> dict[str, int]:
+        """Cuántos seminarios tienen la inscripción abierta, para el botón; vacío si no hay o no se puede saber."""
+        seminarios = [p for p in programas if p.categoria is Categoria.SEMINARIO]
+        if not seminarios:
+            return {}
+        try:
+            return {"seminario": len(await self._buscar.con_inscripcion_abierta(seminarios, ctx.hoy))}
+        except Exception:
+            return {}
 
     async def _seminarios(self, seminarios: list[ResumenPrograma], params: Params, consulta: str,
                           ctx: Contexto) -> Salida | None:
