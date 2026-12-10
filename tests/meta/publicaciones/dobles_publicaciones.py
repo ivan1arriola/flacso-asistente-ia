@@ -90,7 +90,7 @@ def catalogo():
                           resumen(3, SEMINARIO, "seminario")])
 
 
-def armar_servicio(tmp_path, *, instagram=None, telegram=None, eventos=None, programas=None, base_url="https://ia.flacso.edu.uy"):
+def armar_servicio(tmp_path, *, instagram=None, telegram=None, eventos=None, programas=None):
     store = PublicacionStore(f"sqlite+aiosqlite:///{tmp_path / 'pub.db'}")
     telegram = telegram or TelegramFalso()
     instagram = instagram or InstagramFalso()
@@ -102,7 +102,7 @@ def armar_servicio(tmp_path, *, instagram=None, telegram=None, eventos=None, pro
     servicio = Publicaciones(
         store, telegram, instagram, programas if programas is not None else catalogo(),
         eventos if eventos is not None else RepoEventos([evento()]), zona=ZoneInfo("America/Montevideo"),
-        base_url=base_url, ahora=lambda: AHORA, dormir=dormir,
+        ahora=lambda: AHORA, dormir=dormir,
     )
     return SimpleNamespace(servicio=servicio, store=store, telegram=telegram, instagram=instagram, pausas=pausas)
 

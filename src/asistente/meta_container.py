@@ -153,7 +153,6 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
         publicaciones = Publicaciones(
             PublicacionStore(settings.database_url), telegram_publicaciones, clientes['instagram'],
             catalogo_publicaciones, WordPressEventosRepository(app.api, zona), zona=zona,
-            base_url=settings.public_base_url,
         )
     cuentas_runtime = frozenset((canal, c.account_id) for canal, c in cuentas.items())
     consumidor = ConsumidorMeta(app.agent, store, clientes, enviar=settings.meta_send_enabled,

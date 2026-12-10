@@ -30,7 +30,7 @@ def reloj_admin(monkeypatch):
 async def test_login_cuando_la_clave_es_correcta_entrega_la_sesion_con_sus_cabeceras(panel):
     async with panel.http(panel.app()) as http:
         csrf = await entrar(http)
-        pagina = await http.get("/admin/palabras")
+        pagina = await http.get("/admin/chat")
     assert csrf and TOKEN not in pagina.text and http.cookies.get("admin_sesion")
     assert pagina.headers["cache-control"] == "no-store"
     assert "default-src 'self'" in pagina.headers["content-security-policy"]
@@ -61,7 +61,7 @@ async def test_sesion_cuando_vence_redirige_a_entrar(panel, monkeypatch):
         await entrar(http)
         ahora = admin.time.time()
         monkeypatch.setattr(admin.time, "time", lambda: ahora + 8 * 3600 + 1)
-        r = await http.get("/admin/palabras")
+        r = await http.get("/admin/chat")
     assert r.status_code == 303 and r.headers["location"].endswith("/entrar")
 
 
@@ -75,12 +75,12 @@ async def test_sesion_con_firma_configurada_sobrevive_al_cambio_de_token_de_arra
     nueva_app = panel.app(admin_token="", admin_session_secret=FIRMA_SESION)
     async with panel.http(nueva_app) as http:
         http.cookies.set(admin.COOKIE, cookie, path="/admin")
-        assert (await http.get("/admin/palabras")).status_code == 200
+        assert (await http.get("/admin/chat")).status_code == 200
 
     nueva_app = panel.app(admin_session_secret=FIRMA_SESION + "-rotada")
     async with panel.http(nueva_app) as http:
         http.cookies.set(admin.COOKIE, cookie, path="/admin")
-        assert (await http.get("/admin/palabras")).headers["location"] == "/admin/entrar"
+        assert (await http.get("/admin/chat")).headers["location"] == "/admin/entrar"
 
 
 async def test_sesion_sin_firma_configurada_caduca_al_recrear_la_app(panel):
@@ -90,7 +90,7 @@ async def test_sesion_sin_firma_configurada_caduca_al_recrear_la_app(panel):
 
     async with panel.http(panel.app()) as http:
         http.cookies.set(admin.COOKIE, cookie, path="/admin")
-        assert (await http.get("/admin/palabras")).headers["location"] == "/admin/entrar"
+        assert (await http.get("/admin/chat")).headers["location"] == "/admin/entrar"
         await entrar(http)
 
 
@@ -105,9 +105,9 @@ async def test_sesion_cuando_la_cookie_esta_alterada_redirige_a_entrar(panel):
     async with panel.http(panel.app()) as http:
         await entrar(http)
         http.cookies.set("admin_sesion", "a.b.c", path="/admin")
-        r = await http.get("/admin/palabras")
+        r = await http.get("/admin/chat")
         http.cookies.set("admin_sesion", "!!.firma.v2", path="/admin")
-        r2 = await http.get("/admin/palabras")
+        r2 = await http.get("/admin/chat")
     assert r.headers["location"].endswith("/entrar") and r2.headers["location"].endswith("/entrar")
 
 
@@ -137,10 +137,10 @@ async def test_login_cuando_cinco_fallos_bloquean_la_ip_otra_ip_puede_entrar(pan
             assert "Demasiados intentos" in r.text
     async with panel.http(app, ip="10.0.0.2") as otro:
         r = await otro.post("/admin/entrar", data={"usuario": "admin", "clave": CLAVE_ADMIN})
-        assert r.status_code == 303 and r.headers["location"].endswith("/palabras")
+        assert r.status_code == 303 and r.headers["location"].endswith("/chat")
         assert admin._fallos[("10.0.0.1", "admin")][:2] == (5, ahora + 32)
         assert admin._fallos[("10.0.0.1",)][:2] == (5, ahora + 32)
-        assert (await otro.get("/admin/palabras")).status_code == 200
+        assert (await otro.get("/admin/chat")).status_code == 200
 
 
 async def test_login_cuando_pasan_quince_minutos_sin_fallos_reinicia_la_cuenta(panel, reloj_admin):
@@ -237,10 +237,10 @@ async def test_panel_sin_token_requiere_al_menos_un_usuario_activo(tmp_path, est
             ingreso = await http.post("/admin/entrar", data={"usuario": "admin", "clave": CLAVE_ADMIN})
             if estado == "activo":
                 assert pagina.status_code == 200 and ingreso.status_code == 303
-                assert (await http.get("/admin/palabras")).status_code == 200
+                assert (await http.get("/admin/chat")).status_code == 200
             else:
                 assert pagina.status_code == ingreso.status_code == 404
-                assert (await http.get("/admin/palabras")).status_code == 404
+                assert (await http.get("/admin/chat")).status_code == 404
     finally:
         await p.cerrar()
 
@@ -253,16 +253,16 @@ async def test_arranque_con_admin_token_obliga_a_cambiar_la_clave_y_el_token_dej
         async with p.http(app) as http:
             r = await http.post("/admin/entrar", data={"usuario": "admin", "clave": TOKEN})
             assert r.status_code == 303 and r.headers["location"].endswith("/clave")
-            assert (await http.get("/admin/palabras")).headers["location"].endswith("/clave")
+            assert (await http.get("/admin/chat")).headers["location"].endswith("/clave")
             csrf = csrf_de((await http.get("/admin/clave")).text)
             cambio = await http.post("/admin/clave", data={
                 "csrf": csrf, "actual": TOKEN, "nueva": "clave-definitiva-larga", "repetir": "clave-definitiva-larga"})
-            assert cambio.status_code == 303 and cambio.headers["location"].endswith("/palabras")
-            assert (await http.get("/admin/palabras")).status_code == 200
+            assert cambio.status_code == 303 and cambio.headers["location"].endswith("/chat")
+            assert (await http.get("/admin/chat")).status_code == 200
         async with p.http(app) as nuevo:
             con_token = await nuevo.post("/admin/entrar", data={"usuario": "admin", "clave": TOKEN})
             assert con_token.status_code == 200 and "set-cookie" not in con_token.headers
-            assert (await nuevo.get("/admin/palabras")).headers["location"].endswith("/entrar")
+            assert (await nuevo.get("/admin/chat")).headers["location"].endswith("/entrar")
         usuarios = AdminUsuarioStore(url)
         cuenta = await usuarios.obtener("admin")
         await usuarios.close()
@@ -297,8 +297,8 @@ async def test_cambio_de_clave_cuando_los_datos_son_validos_guarda_y_mantiene_la
         csrf = await entrar(http, "editora", CLAVE_EDITORA)
         r = await http.post("/admin/clave", data={
             "csrf": csrf, "actual": CLAVE_EDITORA, "nueva": "clave-nueva-larga", "repetir": "clave-nueva-larga"})
-        assert r.status_code == 303 and r.headers["location"].endswith("/palabras")
-        assert (await http.get("/admin/palabras")).status_code == 200
+        assert r.status_code == 303 and r.headers["location"].endswith("/chat")
+        assert (await http.get("/admin/chat")).status_code == 200
 
 
 async def test_cambio_de_clave_revoca_las_otras_sesiones_de_la_cuenta(panel):
@@ -314,14 +314,14 @@ async def test_cambio_de_clave_revoca_las_otras_sesiones_de_la_cuenta(panel):
         r = await actual.post("/admin/clave", data={
             "csrf": csrf, "actual": CLAVE_EDITORA, "nueva": nueva, "repetir": nueva,
         })
-        assert r.headers["location"] == "/admin/palabras"
-        assert (await actual.get("/admin/palabras")).status_code == 200
-        assert (await anterior.get("/admin/palabras")).headers["location"] == "/admin/entrar"
+        assert r.headers["location"] == "/admin/chat"
+        assert (await actual.get("/admin/chat")).status_code == 200
+        assert (await anterior.get("/admin/chat")).headers["location"] == "/admin/entrar"
 
     nueva_app = panel.app(admin_session_secret=FIRMA_SESION)
     async with panel.http(nueva_app) as http:
         http.cookies.set(admin.COOKIE, cookie_anterior, path="/admin")
-        assert (await http.get("/admin/palabras")).headers["location"] == "/admin/entrar"
+        assert (await http.get("/admin/chat")).headers["location"] == "/admin/entrar"
         await entrar(http, "editora", nueva)
 
 
@@ -334,13 +334,13 @@ async def test_reinicio_de_clave_revoca_sesiones_aunque_se_reutilice_la_clave(pa
         if desactivar:
             baja = await responsable.post("/admin/usuarios/desactivar", data={"csrf": csrf, "usuario": "editora"})
             assert baja.headers["location"] == "/admin/usuarios"
-            assert (await editora.get("/admin/palabras")).headers["location"] == "/admin/entrar"
+            assert (await editora.get("/admin/chat")).headers["location"] == "/admin/entrar"
         reinicio = await responsable.post("/admin/usuarios/reiniciar", data={
             "csrf": csrf, "usuario": "editora", "clave": CLAVE_EDITORA,
         })
         assert reinicio.headers["location"] == "/admin/usuarios"
         assert (await responsable.get("/admin/usuarios")).status_code == 200
-        assert (await editora.get("/admin/palabras")).headers["location"] == "/admin/entrar"
+        assert (await editora.get("/admin/chat")).headers["location"] == "/admin/entrar"
         await entrar(editora, "editora", CLAVE_EDITORA)
 
 
@@ -400,7 +400,7 @@ async def test_cookie_cuando_es_desarrollo_por_http_no_lleva_secure_y_el_login_f
     async with panel.http(panel.app(entorno="desarrollo"), base="http://prueba") as http:
         r = await http.post("/admin/entrar", data={"usuario": "admin", "clave": CLAVE_ADMIN})
         assert "secure" not in _cookie(r) and "httponly" in _cookie(r)
-        assert (await http.get("/admin/palabras")).status_code == 200
+        assert (await http.get("/admin/chat")).status_code == 200
 
 
 async def test_cookie_cuando_es_desarrollo_por_https_va_con_secure(panel):

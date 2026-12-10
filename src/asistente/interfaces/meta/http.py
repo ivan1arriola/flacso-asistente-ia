@@ -60,16 +60,10 @@ def create_app(
                 await config.cerrar()
             elif app.state.runtime:
                 await app.state.runtime.close()
-            propio = getattr(app.state, 'admin_disparadores', None)
-            if propio is not None:
-                await propio.close()
-            for nombre in ('admin_usuarios', 'admin_eventos', 'admin_comentarios', 'admin_moderacion', 'admin_vinculos'):
+            for nombre in ('admin_usuarios', 'admin_eventos', 'admin_comentarios', 'admin_moderacion'):
                 propio = getattr(app.state, nombre, None)
                 if propio is not None:
                     await propio.close()
-            wp_admin = getattr(app.state, 'admin_wordpress_api', None)
-            if wp_admin is not None:
-                await wp_admin.close()
             chat_prueba = getattr(app.state, 'admin_chat', None)
             if chat_prueba is not None:
                 await chat_prueba[1].close()

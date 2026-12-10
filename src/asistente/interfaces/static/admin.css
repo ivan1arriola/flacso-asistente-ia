@@ -477,56 +477,6 @@ code {
   font-size: 0.9rem;
 }
 
-.contenedor-autocompletado {
-  position: relative;
-}
-
-.sugerencias {
-  list-style: none;
-  margin: 4px 0 0;
-  padding: 4px 0;
-  position: absolute;
-  left: 0;
-  right: 0;
-  z-index: 20;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
-  max-height: 240px;
-  overflow-y: auto;
-}
-
-.sugerencia-item {
-  padding: 8px 12px;
-  cursor: pointer;
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.sugerencia-item:hover,
-.sugerencia-item[aria-selected="true"] {
-  background: var(--surface-alt);
-}
-
-.caja-vista-previa {
-  background: var(--surface-alt);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 12px 14px;
-  margin-top: 14px;
-  white-space: pre-wrap;
-}
-
-.burbuja-chat {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 10px 12px;
-  margin-top: 8px;
-}
-
 @media (max-width: 720px) {
   .encabezado-interior {
     flex-direction: column;

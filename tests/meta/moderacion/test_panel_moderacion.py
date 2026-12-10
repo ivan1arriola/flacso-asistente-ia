@@ -205,7 +205,7 @@ async def test_exige_sesion_y_csrf(panel):
 async def test_una_editora_tambien_puede_moderar(panel):
     crear, _, llamadas, _ = panel
     async with crear() as http:
-        csrf, _ = await entrar(http, "editora", "clave-editora-suficientemente-larga", "/admin/palabras")
+        csrf, _ = await entrar(http, "editora", "clave-editora-suficientemente-larga", "/admin/chat")
         r = await http.post("/admin/moderacion/accion", data={"csrf": csrf, "comentario_id": "c1", "accion": "ocultar"})
         assert "aviso=" in r.headers["location"]
     assert llamadas["instagram"] == [("ocultar", "c1")]
@@ -258,7 +258,7 @@ async def test_la_prueba_de_telegram_sin_configurar_lo_explica_y_solo_la_hace_un
         r = await http.post("/admin/configuracion/telegram-prueba", data={"csrf": csrf})
         assert "error=" in r.headers["location"] and "Telegram" in r.headers["location"]
     async with crear() as http:
-        csrf, _ = await entrar(http, "editora", "clave-editora-suficientemente-larga", "/admin/palabras")
+        csrf, _ = await entrar(http, "editora", "clave-editora-suficientemente-larga", "/admin/chat")
         assert (await http.post("/admin/configuracion/telegram-prueba", data={"csrf": csrf})).status_code == 403
     assert llamadas["telegram"] == []
 

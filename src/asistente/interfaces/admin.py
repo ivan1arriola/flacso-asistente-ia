@@ -19,25 +19,17 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 
 from pydantic import SecretStr
 
-from asistente.application.comentarios import validar_disparador
 from asistente.config import EDITABLES, Settings, valor_visible
-from asistente.domain.comentarios import Disparador, resolver
 from asistente.infrastructure.meta.admin_usuarios import MIN_CLAVE, AdminUsuarioStore, hash_clave, verificar_clave
-from asistente.infrastructure.meta.comentarios import ComentarioStore, DisparadorStore
-from asistente.domain.programas import Categoria
-from asistente.infrastructure.meta.publicaciones import PublicacionStore, codigo_de_publicacion
+from asistente.infrastructure.meta.comentarios import ComentarioStore
 from asistente.infrastructure.meta.store import MetaEventStore
 from asistente.interfaces import admin_vistas
 from asistente.interfaces.admin_vistas import CampoConfig, SesionVista, vista_configuracion
-from asistente.infrastructure.wordpress.api import WordPressApi
-from asistente.infrastructure.wordpress.programas import WordPressProgramasRepository
 
 log = logging.getLogger(__name__)
 COOKIE = "admin_sesion"
 DURACION = 8 * 3600
 RUTA = "/admin"
-_PARAMETRO = {"ficha_programa": "programa", "contacto": "programa", "buscar_programas": "consulta", "eventos": "consulta", "preguntas_frecuentes": "consulta", "convenios": "institucion"}
-_CON_TIPO = {"ficha_programa", "buscar_programas", "proximas_convocatorias", "contacto"}
 _RETENCION_FALLOS = 15 * 60
 _MAX_FALLOS = 4096
 _fallos: dict[tuple[str, ...], tuple[int, float, float]] = {}
@@ -74,14 +66,6 @@ async def _leer_form(request: Request) -> dict[str, str]:
     return {k: v[0] for k, v in parse_qs(cuerpo.decode("utf-8", "replace"), keep_blank_values=True).items()}
 
 
-async def _leer_form_multiple(request: Request) -> dict[str, list[str]]:
-    """Como `_leer_form`, pero conserva todos los valores de un campo (casillas de verificación)."""
-    cuerpo = await request.body()
-    if len(cuerpo) > 64 * 1024:
-        raise HTTPException(413)
-    return parse_qs(cuerpo.decode("utf-8", "replace"), keep_blank_values=True)
-
-
 def _codificar(valor: str) -> str:
     return urlsafe_b64encode(valor.encode()).decode().rstrip("=")
 
@@ -113,16 +97,10 @@ def crear_router(settings: Settings) -> APIRouter:
         estado = request.app.state
         if getattr(estado, "admin_usuarios", None) is None:
             estado.admin_usuarios = AdminUsuarioStore(settings.database_url)
-        runtime = getattr(estado, "runtime", None)
-        disparadores = getattr(runtime, "disparadores", None) if runtime else None
-        if disparadores is None:
-            if getattr(estado, "admin_disparadores", None) is None:
-                estado.admin_disparadores = DisparadorStore(settings.database_url)
-            disparadores = estado.admin_disparadores
-        return estado.admin_usuarios, disparadores
+        return estado.admin_usuarios
 
     async def exigir_panel_activo(request: Request):
-        usuarios, _ = persistente(request)
+        usuarios = persistente(request)
         if not await usuarios.hay_activos():
             raise HTTPException(404)
 
@@ -160,7 +138,7 @@ def crear_router(settings: Settings) -> APIRouter:
         actual = sesion(request)
         if actual is None:
             raise HTTPException(303, headers={"Location": RUTA + "/entrar"})
-        users, _ = persistente(request)
+        users = persistente(request)
         cuenta = await users.obtener(actual["usuario"])
         if (cuenta is None or not cuenta["activo"]
                 or not hmac.compare_digest(actual["huella"], huella_cuenta(cuenta["hash_clave"], actual["csrf"]))):
@@ -195,12 +173,9 @@ def crear_router(settings: Settings) -> APIRouter:
         vence = str(int(time.time()) + DURACION)
         csrf = secrets.token_urlsafe(24)
         payload = _codificar("|".join((vence, usuario, csrf, "1" if cambio else "0", huella_cuenta(hash_clave, csrf))))
-        r = RedirectResponse(RUTA + ("/clave" if cambio else "/palabras"), status_code=303)
+        r = RedirectResponse(RUTA + ("/clave" if cambio else "/chat"), status_code=303)
         r.set_cookie(COOKIE, f"{payload}.{_hash(firma, payload)}.v2", max_age=DURACION, httponly=True, secure=seguro(request), samesite="strict", path="/admin")
         return r
-
-    def volver(aviso="", error=""):
-        return RedirectResponse(RUTA + "/palabras?" + urlencode({"aviso": aviso, "error": error}), status_code=303)
 
     @router.get("/admin/static/admin.css")
     async def css():
@@ -212,7 +187,7 @@ def crear_router(settings: Settings) -> APIRouter:
 
     @router.get("/admin")
     async def raiz():
-        return RedirectResponse(RUTA + "/estado", status_code=302)
+        return RedirectResponse(RUTA + "/chat", status_code=302)
 
     @router.get("/admin/entrar", response_class=HTMLResponse)
     async def entrar(request: Request):
@@ -221,7 +196,7 @@ def crear_router(settings: Settings) -> APIRouter:
 
     @router.post("/admin/entrar")
     async def entrar_post(request: Request):
-        usuarios, _ = persistente(request)
+        usuarios = persistente(request)
         datos = await _leer_form(request)
         nombre, clave = datos.get("usuario", "").strip(), datos.get("clave", "")
         ip = request.client.host if request.client else "desconocida"
@@ -276,7 +251,7 @@ def crear_router(settings: Settings) -> APIRouter:
 
     @router.post("/admin/clave")
     async def clave_post(request: Request):
-        s, d = await formulario(request); usuarios, _ = persistente(request)
+        s, d = await formulario(request); usuarios = persistente(request)
         hash_previo = s["hash_clave"]
         if not await _verificar_clave_limitada(d.get('actual',''), hash_previo) or len(d.get('nueva','')) < MIN_CLAVE or d.get('nueva') != d.get('repetir') or (token and hmac.compare_digest(d.get('nueva','').encode(), token.encode())):
             html = admin_vistas.vista_cambiar_clave(SesionVista(s["usuario"], s["rol"], s["csrf"]), f"La clave debe tener al menos {MIN_CLAVE} caracteres y coincidir.")
@@ -286,124 +261,11 @@ def crear_router(settings: Settings) -> APIRouter:
             return RedirectResponse(RUTA + "/entrar", status_code=303)
         return cookie(request, s["usuario"], hash_nuevo)
 
-    async def publicaciones(request: Request, espera: float = 20) -> tuple[list, str]:
-        """Publicaciones de la cuenta de Instagram, con caché de 5 minutos. Devuelve (lista, motivo del error)."""
-        from asistente.infrastructure.meta.client import MetaClient
-        from asistente.infrastructure.meta.models import MetaCuenta
-
-        actual = vigente(request)
-        cuenta_id = actual.meta_instagram_account_id
-        acceso = actual.meta_instagram_access_token.get_secret_value()
-        secreto = actual.meta_instagram_app_secret.get_secret_value()
-        if not (cuenta_id and acceso and actual.meta_graph_api_version):
-            return [], ("Para elegir una publicación, cargá en Configuración el ID de la cuenta, el token de "
-                        "acceso y la versión de Graph de Instagram.")
-        huella = (cuenta_id, acceso, secreto, actual.meta_graph_api_version)
-        guardada = getattr(request.app.state, "admin_publicaciones", None)
-        if guardada and guardada[0] == huella and time.monotonic() - guardada[1] < 300:
-            return guardada[2], ""
-        cliente = MetaClient(MetaCuenta("instagram", cuenta_id, acceso, secreto, "", actual.meta_graph_api_version))
-        try:
-            lista, codigo = await asyncio.wait_for(cliente.listar_publicaciones(), timeout=espera)
-        except Exception:
-            lista, codigo = [], "timeout"
-        finally:
-            await cliente.close()
-        if codigo:
-            return [], f"Instagram no devolvió las publicaciones ({codigo}). Revisá el token y los permisos, o escribí el ID a mano."
-        request.app.state.admin_publicaciones = (huella, time.monotonic(), lista)
-        return lista, ""
-
-    def nombre_corto(p) -> str:
-        titulo = " ".join(p.titulo.split())
-        return (titulo[:70] + "…") if len(titulo) > 70 else (titulo or "(sin epígrafe)")
-
-    @router.get("/admin/api/publicaciones")
-    async def api_publicaciones(request: Request, q: str = ""):
-        await exigir(request)
-        lista, motivo = await publicaciones(request)
-        if motivo:
-            return JSONResponse({"error": motivo, "publicaciones": []})
-        aguja = q.casefold().strip()
-        elegidas = [p for p in lista if not aguja or aguja in p.titulo.casefold()
-                    or aguja in p.permalink.casefold() or aguja in p.id][:15]
-        return JSONResponse({"publicaciones": [
-            {"id": p.id, "titulo": " ".join(p.titulo.split())[:160], "fecha": p.fecha[:10], "enlace": p.permalink, "tipo": p.tipo}
-            for p in elegidas
-        ]})
-
-    @router.get("/admin/palabras")
-    async def palabras(request: Request, probar: str = "", publicacion: str = "", aviso: str = "", error: str = "",
-                       s: SesionVista = Depends(sesion_actual)):
-        _, store = persistente(request); filas = await store.listar()
-        nombres: dict[str, str] = {}
-        if any(f.publicacion for f in filas):
-            lista, _ = await publicaciones(request, espera=6)
-            nombres = {p.id: f"{nombre_corto(p)} ({p.fecha[:10]})" for p in lista}
-        result = ""
-        if probar:
-            d = resolver(probar, publicacion, filas)
-            result = d.accion + (f" → {d.disparador.id}" if d.disparador else "")
-        vista = admin_vistas.vista_palabras(s, filas, probar, publicacion, result, aviso, error,
-                       nombres_publicaciones=nombres)
-        return HTMLResponse(vista)
-
-    @router.post("/admin/palabras/guardar")
-    async def guardar(request: Request):
-        s, d = await formulario(request); _, store = persistente(request)
-        respuesta=d.get('respuesta',''); parametros={}; clave=_PARAMETRO.get(respuesta)
-        if respuesta=='elegir_programa':
-            parametros['programas']=[x.strip() for x in d.get('objetivo','').split(';') if x.strip()]
-        elif clave and d.get('objetivo','').strip(): parametros[clave]=d['objetivo'].strip()
-        if respuesta in _CON_TIPO and d.get('tipo','cualquiera')!='cualquiera': parametros['tipo']=d['tipo']
-        publicacion = d.get('publicacion','').strip()
-        # Los IDs de publicaciones, historias y anuncios se guardan directamente.
-        if publicacion and not re.fullmatch(r"[0-9]+(?:_[0-9]+)?", publicacion):
-            codigo = codigo_de_publicacion(publicacion)
-            lista, _ = await publicaciones(request) if codigo else ([], '')
-            hallada = next((p for p in lista if codigo and codigo_de_publicacion(p.permalink, solo_enlace=True) == codigo), None)
-            if hallada is not None:
-                publicacion = hallada.id
-            elif not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", publicacion):
-                return volver(error='No encontré esa publicación entre las de la cuenta. Elegila de la lista '
-                                    'o escribí el ID de la publicación, historia o anuncio, o el código ref del anuncio.')
-        item=Disparador(d.get('id','').strip(), tuple(x.strip() for x in d.get('palabras','').split(',') if x.strip()), respuesta, parametros, publicacion)
-        if motivo:=validar_disparador(item): return volver(error=motivo)
-        await store.guardar(item); return volver(aviso='Guardada.')
-
-    @router.post("/admin/palabras/alternar")
-    async def alternar(request: Request):
-        _, d = await formulario(request); _, store = persistente(request)
-        actual=next((x for x in await store.listar() if x.id==d.get('id')),None)
-        if actual is None: return volver(error='No existe.')
-        from dataclasses import replace
-        await store.guardar(replace(actual,activo=not actual.activo)); return volver(aviso='Actualizada.')
-
-    @router.post("/admin/palabras/quitar")
-    async def quitar(request: Request):
-        _, d=await formulario(request); _,store=persistente(request)
-        ok = await store.quitar(d.get('id',''))
-        return volver(aviso='Quitada.' if ok else '', error='' if ok else 'No existe.')
-
     def estado_ia(request: Request):
         """Estado de Gemini del servicio en ejecución, o None si no hay integración activa."""
         activo = getattr(request.app.state, "runtime", None)
         salud = getattr(getattr(activo, "aplicacion", None), "salud", None)
         return salud.estado() if salud is not None else None
-
-    @router.get("/admin/estado")
-    async def estado(request: Request, s: SesionVista = Depends(sesion_actual)):
-        meta_store, comentario_store=bandejas(request)
-        mensajes=await meta_store.recuentos(); rm=await meta_store.revisiones()
-        comentarios=await comentario_store.recuentos() if comentario_store else {}; rc=await comentario_store.revisiones() if comentario_store else []
-        return HTMLResponse(admin_vistas.vista_estado(s,comentarios,mensajes,rc,rm,ia=estado_ia(request)))
-
-    @router.post("/admin/estado/cerrar")
-    async def cerrar(request: Request):
-        s,d=await formulario(request,'admin'); meta_store, comentario_store=bandejas(request); cerrado=False
-        cerrado=await (meta_store.cerrar_revision(d.get('clave_evento','')) if d.get('tipo')=='mensaje' else comentario_store.cerrar_revision(d.get('clave_evento','')) if d.get('tipo')=='comentario' and comentario_store else asyncio.sleep(0,result=False))
-        logging.getLogger('asistente.admin').info('cierre de revisión: %s', 'resuelta' if cerrado else 'sin cambios')
-        return RedirectResponse('/admin/estado',status_code=303)
 
     def vigente(request: Request) -> Settings:
         config = getattr(request.app.state, "config", None)
@@ -482,17 +344,6 @@ def crear_router(settings: Settings) -> APIRouter:
                 return None, "No se pudo armar el asistente con la configuración actual."
             request.app.state.admin_chat = (huella, app_prueba)
             return app_prueba, ""
-
-    def api_compartida(request: Request) -> WordPressApi:
-        """La `WordPressApi` del runtime; sin runtime (panel solo), una propia que cierra la app."""
-        runtime = getattr(request.app.state, 'runtime', None)
-        api = getattr(getattr(runtime, 'aplicacion', None), 'api', None)
-        if api is None:
-            api = getattr(request.app.state, 'admin_wordpress_api', None)
-            if api is None:
-                api = WordPressApi(settings.wordpress_base_url, database_url=settings.database_url)
-                request.app.state.admin_wordpress_api = api
-        return api
 
     def cliente_instagram(request: Request):
         """(cliente de Instagram, motivo): armado con lo ya aplicado. Quien lo pide lo cierra."""
@@ -658,13 +509,13 @@ def crear_router(settings: Settings) -> APIRouter:
 
     @router.get("/admin/usuarios")
     async def usuarios_get(request: Request, s: SesionVista = Depends(sesion_admin)):
-        users,_=persistente(request); filas=[]
+        users = persistente(request); filas=[]
         for u in await users.listar(): filas.append({'usuario':u['usuario'],'rol':u['rol'],'activo':u['activo'],'ultimo_ingreso':str(u['ultimo_ingreso'] or '')})
         return HTMLResponse(admin_vistas.vista_usuarios(s,filas))
 
     @router.post("/admin/usuarios/crear")
     async def usuarios_crear(request: Request):
-        _,d=await formulario(request,'admin'); users,_=persistente(request)
+        _,d=await formulario(request,'admin'); users = persistente(request)
         nombre = d.get('usuario','').strip()
         if len(d.get('clave',''))<MIN_CLAVE or (token and hmac.compare_digest(d.get('clave','').encode(), token.encode())) or d.get('rol') not in ('admin','editor') or not re.fullmatch(r'[A-Za-z0-9_.@-]{1,64}', nombre): return HTMLResponse('Datos inválidos.',status_code=400)
         await users.crear(nombre,d['clave'],d['rol']); log.info('alta usuario')
@@ -672,7 +523,7 @@ def crear_router(settings: Settings) -> APIRouter:
 
     @router.post("/admin/usuarios/desactivar")
     async def usuarios_desactivar(request: Request):
-        _,d=await formulario(request,'admin'); users,_=persistente(request)
+        _,d=await formulario(request,'admin'); users = persistente(request)
         todos = await users.listar()
         objetivo = d.get('usuario','')
         cuenta = next((u for u in todos if u['usuario'] == objetivo), None)
@@ -681,130 +532,11 @@ def crear_router(settings: Settings) -> APIRouter:
 
     @router.post("/admin/usuarios/reiniciar")
     async def usuarios_reiniciar(request: Request):
-        _,d=await formulario(request,'admin'); users,_=persistente(request)
+        _,d=await formulario(request,'admin'); users = persistente(request)
         clave = d.get("clave", "")
         if len(clave) < MIN_CLAVE or (token and hmac.compare_digest(clave.encode(), token.encode())):
             raise HTTPException(400)
         await users.cambiar_clave(d.get("usuario", ""), clave, reactivar=True)
         return RedirectResponse("/admin/usuarios", status_code=303)
-
-    # --- Vínculo de publicaciones con programas, seminarios y eventos --------------------------------
-
-    def servicio_publicaciones(request: Request):
-        return getattr(getattr(request.app.state, "runtime", None), "publicaciones", None)
-
-    def almacen_publicaciones(request: Request):
-        servicio = servicio_publicaciones(request)
-        if servicio is not None:
-            return servicio.store
-        estado = request.app.state
-        if getattr(estado, "admin_vinculos", None) is None:
-            estado.admin_vinculos = PublicacionStore(settings.database_url)
-        return estado.admin_vinculos
-
-    async def vinculables(request: Request):
-        """(posgrados, seminarios, eventos) como listas de (id, título); lanza si el sitio no responde."""
-        servicio = servicio_publicaciones(request)
-        if servicio is not None:
-            catalogo, eventos = await servicio.catalogo_y_eventos()
-        else:
-            from zoneinfo import ZoneInfo
-
-            from asistente.infrastructure.wordpress.eventos import WordPressEventosRepository
-
-            api = api_compartida(request)
-            zona = ZoneInfo(settings.timezone)
-            catalogo = await WordPressProgramasRepository(api).listar()
-            eventos = await WordPressEventosRepository(api, zona).listar(
-                texto=None, desde=datetime.now(zona), limite=100)
-        return (
-            [(p.id, p.nombre) for p in catalogo if p.categoria is Categoria.OFERTA],
-            [(p.id, p.nombre) for p in catalogo if p.categoria is Categoria.SEMINARIO],
-            [(e.id, e.titulo) for e in eventos],
-        )
-
-    @router.get("/admin/publicaciones")
-    async def publicaciones_lista(request: Request, filtro: str = "pendientes", aviso: str = "", error: str = "",
-                                  s: SesionVista = Depends(sesion_actual)):
-        servicio = servicio_publicaciones(request)
-        filtro = filtro if filtro in ("pendientes", "etiquetadas", "sin_vinculo") else "pendientes"
-        filas = await almacen_publicaciones(request).listar(admin_vistas.estados_del_filtro(filtro))
-        return HTMLResponse(admin_vistas.vista_publicaciones(
-            s, filas, filtro, servicio is not None,
-            servicio.ultimo_error if servicio is not None else "", aviso, error))
-
-    @router.post("/admin/publicaciones/buscar")
-    async def publicaciones_buscar(request: Request):
-        await formulario(request)
-        servicio = servicio_publicaciones(request)
-        destino = RUTA + "/publicaciones?"
-        if servicio is None:
-            return RedirectResponse(destino + urlencode({"error": "Activá «Vincular publicaciones» en Configuración."}),
-                                    status_code=303)
-        if servicio.ocupado:
-            return RedirectResponse(destino + urlencode({"error": "Ya hay una búsqueda en curso."}), status_code=303)
-        servicio.lanzar(servicio.buscar_nuevas())
-        return RedirectResponse(destino + urlencode({"aviso": "Buscando publicaciones nuevas; los avisos llegan por Telegram."}),
-                                status_code=303)
-
-    @router.get("/admin/publicaciones/{publicacion_id}")
-    async def publicaciones_editar(request: Request, publicacion_id: str, aviso: str = "", error: str = "",
-                                   s: SesionVista = Depends(sesion_actual)):
-        fila = await almacen_publicaciones(request).obtener(publicacion_id)
-        if fila is None:
-            raise HTTPException(404)
-        try:
-            programas, seminarios, eventos = await vinculables(request)
-        except Exception:
-            programas = seminarios = eventos = []
-            error = error or "No se pudo leer el catálogo del sitio: solo se muestran los vínculos ya guardados."
-        return HTMLResponse(admin_vistas.vista_editor_publicacion(
-            s, fila, programas, seminarios, eventos, aviso, error))
-
-    @router.post("/admin/publicaciones/{publicacion_id}")
-    async def publicaciones_guardar(request: Request, publicacion_id: str):
-        actual = await exigir(request)
-        datos = await _leer_form_multiple(request)
-        if not hmac.compare_digest(datos.get("csrf", [""])[0], actual["csrf"]):
-            raise HTTPException(403, "Formulario vencido o inválido.")
-        almacen = almacen_publicaciones(request)
-        fila = await almacen.obtener(publicacion_id)
-        if fila is None:
-            raise HTTPException(404)
-        destino = f"{RUTA}/publicaciones/{publicacion_id}?"
-        try:
-            posgrados, seminarios, eventos = await vinculables(request)
-        except Exception:
-            return RedirectResponse(destino + urlencode({"error": "No se pudo leer el catálogo del sitio. Probá de nuevo."}),
-                                    status_code=303)
-        # Un evento ya vinculado que dejó de figurar en la lista (pasó) se puede conservar.
-        validos = {"programas": {i for i, _ in posgrados} | set(fila["programas"]),
-                   "seminarios": {i for i, _ in seminarios} | set(fila["seminarios"]),
-                   "eventos": {i for i, _ in eventos} | set(fila["eventos"])}
-        elegidos: dict[str, list[int]] = {}
-        for tipo, permitidos in validos.items():
-            crudos = datos.get(tipo, [])
-            if len(crudos) > 50 or not all(re.fullmatch(r"[1-9][0-9]{0,9}", c) and int(c) in permitidos for c in crudos):
-                return RedirectResponse(destino + urlencode({"error": "Hay elecciones inválidas o son más de 50."}),
-                                        status_code=303)
-            elegidos[tipo] = sorted({int(c) for c in crudos})
-        servicio = servicio_publicaciones(request)
-        if servicio is not None:
-            ok = (await servicio.guardar(publicacion_id, elegidos, actual["usuario"])).ok
-        else:
-            ok = await almacen.guardar(publicacion_id, elegidos, actual["usuario"])
-        return RedirectResponse(destino + urlencode({"aviso": "Guardada."} if ok else {"error": "No se pudo guardar."}),
-                                status_code=303)
-
-    @router.get('/admin/api/programas')
-    async def api_programas(request: Request, q: str=''):
-        await exigir(request)
-        api = api_compartida(request)
-        try:
-            programas=await WordPressProgramasRepository(api).listar()
-            needle=q.casefold().strip()
-            return JSONResponse([{'nombre':p.nombre,'tipo':p.tipo} for p in programas if needle in p.nombre.casefold()][:8])
-        except Exception:
-            return JSONResponse([])
 
     return router

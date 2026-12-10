@@ -261,14 +261,13 @@ async def test_sugerir_con_solo_los_eventos_caidos_conserva_los_programas(constr
 # --- Aviso -------------------------------------------------------------------------------------------
 
 
-async def test_avisar_con_sugerencia_muestra_epigrafe_enlace_sugerido_y_tres_botones(construir):
+async def test_avisar_con_sugerencia_muestra_epigrafe_enlace_sugerido_y_dos_botones(construir):
     e = construir(instagram=InstagramFalso([publicacion(111, f"Abrimos {MAESTRIA} y {CHARLA}")]))
     await e.servicio.buscar_nuevas()
     texto, botones = e.telegram.mensajes[0]
     assert texto.startswith("📌 Publicación nueva\n«Abrimos ") and "https://www.instagram.com/p/COD111/" in texto
     assert f"Sugerido: {MAESTRIA} · {CHARLA} (evento)" in texto
-    assert botones == [[("✅ Confirmar sugerencia", "p:c:111:1"), ("∅ Sin vínculo", "p:n:111:1"),
-                        ("✏️ Editar en el panel", "https://ia.flacso.edu.uy/admin/publicaciones/111")]]
+    assert botones == [[("✅ Confirmar sugerencia", "p:c:111:1"), ("∅ Sin vínculo", "p:n:111:1")]]
     assert all(len(d.encode()) <= 64 for _, d in botones[0])
 
 
@@ -277,13 +276,6 @@ async def test_avisar_sin_sugerencia_no_ofrece_confirmar(construir):
     await e.servicio.buscar_nuevas()
     texto, [fila] = e.telegram.mensajes[0]
     assert "ningún programa, seminario ni evento" in texto and [t for t, _ in fila][0] == "∅ Sin vínculo"
-
-
-@pytest.mark.parametrize("base", ["", "http://ia.local"])
-async def test_avisar_sin_direccion_publica_https_no_ofrece_editar_en_el_panel(construir, base):
-    e = construir(instagram=InstagramFalso([publicacion(111, MAESTRIA)]), base_url=base)
-    await e.servicio.buscar_nuevas()
-    assert all("Editar" not in t for t, _ in e.telegram.mensajes[0][1][0])
 
 
 async def test_avisar_con_wordpress_caido_avisa_igual_pero_sin_sugerencia(construir):
@@ -367,38 +359,11 @@ async def test_descartar_una_publicacion_ya_resuelta_no_hace_nada(construir):
     assert not (await e.servicio.descartar("111", "beto", 1)).ok
 
 
-async def test_guardar_con_tres_eventos_y_un_posgrado_guarda_los_cuatro_y_edita_el_aviso(construir):
-    e = await armar_aviso(construir, eventos=RepoEventos([evento(50), evento(51, "Otra charla"), evento(52, "Tercera charla")]))
-    r = await e.servicio.guardar("111", {"programas": [1], "seminarios": [], "eventos": [50, 51, 52]}, "ana")
-    assert r.ok
-    fila = await e.store.obtener("111")
-    assert fila["programas"] == [1] and fila["eventos"] == [50, 51, 52]
-    [(_, texto, botones)] = e.telegram.ediciones
-    assert botones is None and "Vinculada por ana" in texto and "Otra charla (evento)" in texto
-
-
-async def test_guardar_sin_aviso_previo_no_intenta_editar_telegram(construir):
-    e = construir()
-    await e.store.insertar("111")
-    assert (await e.servicio.guardar("111", {"programas": [1], "seminarios": [], "eventos": []}, "ana")).ok
-    assert e.telegram.ediciones == []
-
-
-async def test_guardar_sin_vinculos_edita_el_aviso_como_sin_vinculo(construir):
+async def test_confirmar_con_wordpress_caido_nombra_lo_vinculado_por_su_id(construir):
     e = await armar_aviso(construir)
-    await e.servicio.guardar("111", {"programas": [], "seminarios": [], "eventos": []}, "ana")
-    assert "∅ Sin vínculo, marcada por ana." in e.telegram.ediciones[0][1]
-
-
-async def test_guardar_una_publicacion_inexistente_devuelve_error(construir):
-    r = await construir().servicio.guardar("999", {"programas": [], "seminarios": [], "eventos": []}, "ana")
-    assert not r.ok
-
-
-async def test_guardar_con_wordpress_caido_nombra_lo_vinculado_por_su_id(construir):
-    e = await armar_aviso(construir)
+    await e.store.sugerir("111", {"programas": [1], "seminarios": [3], "eventos": [50]}, "https://x", "ep")
     e.servicio.catalogo, e.servicio.eventos = CatalogoCaido(), EventosCaidos()
-    await e.servicio.guardar("111", {"programas": [1], "seminarios": [3], "eventos": [50]}, "ana")
+    await e.servicio.confirmar("111", "ana", 1)
     assert "#1 · #3 · evento #50" in e.telegram.ediciones[0][1]
 
 
@@ -406,11 +371,6 @@ async def test_si_telegram_no_deja_editar_el_aviso_la_decision_igual_se_guarda(c
     e = await armar_aviso(construir, telegram=TelegramFalso(falla_edicion=True))
     assert (await e.servicio.confirmar("111", "ana", 1)).ok
     assert (await e.store.obtener("111"))["estado"] == "etiquetada"
-
-
-async def test_catalogo_y_eventos_devuelve_lo_que_se_puede_vincular(construir):
-    programas, eventos = await construir().servicio.catalogo_y_eventos()
-    assert len(programas) == 3 and [e.id for e in eventos] == [50]
 
 
 # --- Uso de las etiquetas ----------------------------------------------------------------------------
@@ -603,6 +563,5 @@ async def test_pulsar_un_boton_sin_intento_se_rechaza_como_aviso_reemplazado(con
 
 async def test_el_callback_data_mas_largo_entra_en_64_bytes(construir):
     e = construir()
-    e.servicio.base_url = ""
     botones = e.servicio._botones("9" * 40, 999_999_999, True)
     assert max(len(d.encode()) for _, d in botones[0]) <= 64

@@ -10,38 +10,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from html import escape
 
-from asistente.application.comentarios import RESPUESTAS_PERMITIDAS
-from asistente.application.respuestas import vistas
 from asistente.config import RIESGO
-from asistente.domain.comentarios import Disparador, resolver
-
-_TIPOS = ("cualquiera", "maestria", "diploma", "diplomado", "especializacion", "seminario")
-
-_ETIQUETAS_RESPUESTA = {
-    "ficha_programa": "Ficha de un programa (ficha_programa)",
-    "buscar_programas": "Búsqueda de programas (buscar_programas)",
-    "proximas_convocatorias": "Próximas convocatorias (proximas_convocatorias)",
-    "eventos": "Eventos y charlas (eventos)",
-    "preguntas_frecuentes": "Preguntas frecuentes (preguntas_frecuentes)",
-    "convenios": "Convenios y descuentos (convenios)",
-    "contacto": "Datos de contacto (contacto)",
-    "elegir_programa": "Lista de propuestas de la publicación (elegir_programa)",
-}
-
-_ETIQUETAS_ESTADO = {
-    "pending": "Pendiente",
-    "processing": "En proceso",
-    "prepared": "Preparado",
-    "sending": "Enviando",
-    "sent": "Enviado",
-    "done": "Completado",
-    "simulated": "Simulado",
-    "review": "En revisión",
-    "resolved": "Resuelto",
-    "rejected": "Rechazado",
-    "uncertain": "Incierto",
-    "ignored": "Ignorado",
-}
 
 
 @dataclass(frozen=True)
@@ -94,12 +63,8 @@ def _svg_salir() -> str:
 def _svg_icono_nav(clave: str, tamano: int = 16) -> str:
     t = str(tamano)
     base = f'<svg width="{t}" height="{t}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-    if clave == "palabras":
-        return base + '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>'
     if clave == "chat":
         return base + '<path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4c0-1.1.9-2 2-2h8a2 2 0 0 1 2 2v5Z"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/></svg>'
-    if clave == "estado":
-        return base + '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>'
     if clave == "configuracion":
         return (
             base
@@ -240,11 +205,8 @@ def _marco(
     subtitulo: str = "",
 ) -> str:
     items_nav = [
-        ("palabras", "/admin/palabras", "Palabras clave"),
         ("chat", "/admin/chat", "Probar chat"),
-        ("estado", "/admin/estado", "Estado"),
         ("moderacion", "/admin/moderacion", "Moderación"),
-        ("publicaciones", "/admin/publicaciones", "Publicaciones"),
         ("configuracion", "/admin/configuracion", "Configuración"),
     ]
     if sesion.rol == "admin":
@@ -268,7 +230,7 @@ def _marco(
         f'<span class="marca-escudo">{_svg_escudo_flacso()}</span>'
         '<div class="marca-textos">'
         '<span class="marca-institucion">FLACSO Uruguay</span>'
-        '<a href="/admin/palabras" class="marca-titulo">Panel del Asistente IA</a>'
+        '<a href="/admin/chat" class="marca-titulo">Panel del Asistente IA</a>'
         "</div>"
         "</div>"
         '<nav class="navegacion" aria-label="Navegación principal">'
@@ -326,320 +288,6 @@ def vista_login(error: str = "", aviso: str = "") -> str:
         "</main>"
     )
     return _documento("Ingresar al panel", cuerpo)
-
-
-def _objetivo_y_tipo(d: Disparador) -> tuple[str, str]:
-    parametros = d.parametros or {}
-    objetivo = (
-        parametros.get("programa")
-        or parametros.get("consulta")
-        or parametros.get("institucion")
-        or "; ".join(parametros.get("programas") or [])
-    )
-    tipo = parametros.get("tipo", "cualquiera") or "cualquiera"
-    return str(objetivo), str(tipo)
-
-
-def _celda_publicacion(publicacion: str, nombres: dict[str, str]) -> str:
-    if not publicacion:
-        return "todas"
-    nombre = nombres.get(publicacion)
-    if nombre:
-        return f"{_esc(nombre)}<br><small class=\"texto-suave\">ID {_esc(publicacion)}</small>"
-    return _esc(publicacion)
-
-
-def _fila_disparador(d: Disparador, csrf: str, nombres: dict[str, str] | None = None) -> str:
-    destino = ", ".join(f"{k}: {v}" for k, v in d.parametros.items()) or "—"
-    palabras_txt = ", ".join(d.palabras)
-    objetivo, tipo = _objetivo_y_tipo(d)
-    confirmacion_quitar = f"¿Seguro que querés quitar la palabra clave «{d.id}»?"
-    estado_txt = "Sí" if d.activo else "No"
-    estado_clase = "estado-tag estado-activo" if d.activo else "estado-tag estado-inactivo"
-
-    return (
-        "<tr>"
-        f'<td data-label="Id"><code>{_esc(d.id)}</code></td>'
-        f'<td data-label="Palabras">{_esc(palabras_txt or "(por defecto)")}</td>'
-        f'<td data-label="Responde"><strong>{_esc(d.respuesta)}</strong><br><small class="texto-suave">{_esc(destino)}</small></td>'
-        f'<td data-label="Publicación">{_celda_publicacion(d.publicacion, nombres or {})}</td>'
-        f'<td data-label="Activa"><span class="{estado_clase}">{estado_txt}</span></td>'
-        '<td data-label="Acciones">'
-        '<button type="button" class="btn-secundario btn-chico" '
-        f'data-cargar-disparador="1" data-id="{_esc(d.id)}" data-palabras="{_esc(palabras_txt)}" '
-        f'data-respuesta="{_esc(d.respuesta)}" data-objetivo="{_esc(objetivo)}" '
-        f'data-tipo="{_esc(tipo)}" data-publicacion="{_esc(d.publicacion)}">'
-        "Editar</button> "
-        '<form method="post" action="/admin/palabras/alternar" class="form-inline">'
-        f'<input type="hidden" name="csrf" value="{_esc(csrf)}">'
-        f'<input type="hidden" name="id" value="{_esc(d.id)}">'
-        f'<button type="submit" class="btn-secundario btn-chico">{"Desactivar" if d.activo else "Activar"}</button>'
-        "</form>"
-        f'<form method="post" action="/admin/palabras/quitar" class="form-inline" data-confirmar="{_esc(confirmacion_quitar)}">'
-        f'<input type="hidden" name="csrf" value="{_esc(csrf)}">'
-        f'<input type="hidden" name="id" value="{_esc(d.id)}">'
-        f'<button type="submit" class="btn-peligro btn-chico" data-confirmar="{_esc(confirmacion_quitar)}">Quitar</button>'
-        "</form>"
-        "</td>"
-        "</tr>"
-    )
-
-
-def vista_palabras(
-    sesion: SesionVista,
-    disparadores: list[Disparador],
-    probar: str = "",
-    publicacion: str = "",
-    resultado: str = "",
-    aviso: str = "",
-    error: str = "",
-    nombres_publicaciones: dict[str, str] | None = None,
-) -> str:
-    """Pantalla de gestión de palabras clave de comentarios públicos."""
-    filas = "".join(_fila_disparador(d, sesion.csrf, nombres_publicaciones) for d in disparadores)
-    if not filas:
-        filas = '<tr><td colspan="6" data-label="Estado">Todavía no hay palabras clave configuradas.</td></tr>'
-
-    opciones_respuesta = "".join(
-        f'<option value="{_esc(r)}">{_esc(_ETIQUETAS_RESPUESTA.get(r, r))}</option>'
-        for r in RESPUESTAS_PERMITIDAS
-    )
-    opciones_tipo = "".join(f'<option value="{_esc(t)}">{_esc(t)}</option>' for t in _TIPOS)
-
-    texto_resultado = resultado
-    if not texto_resultado and probar.strip():
-        decision = resolver(probar, publicacion, disparadores)
-        texto_resultado = decision.accion + (
-            f" → {decision.disparador.id}" if decision.disparador else ""
-        )
-
-    bloque_resultado = (
-        f'<div class="caja-vista-previa" role="status"><strong>Resultado:</strong> {_esc(texto_resultado)}</div>'
-        if texto_resultado
-        else ""
-    )
-
-    contenido = (
-        '<p class="subtitulo">'
-        "Definí qué palabras comentadas en publicaciones de Instagram abren una respuesta automática por mensaje privado."
-        "</p>"
-        '<section class="panel">'
-        "<h2>Palabras clave configuradas</h2>"
-        '<table class="tabla-responsiva">'
-        "<thead><tr>"
-        "<th>Id</th><th>Palabras</th><th>Responde</th><th>Publicación</th><th>Activa</th><th>Acciones</th>"
-        "</tr></thead>"
-        f"<tbody>{filas}</tbody>"
-        "</table>"
-        "</section>"
-        '<div class="grilla-dos">'
-        '<fieldset>'
-        "<legend>Agregar o reemplazar palabra clave</legend>"
-        '<form id="form-disparador" method="post" action="/admin/palabras/guardar">'
-        f'<input type="hidden" name="csrf" value="{_esc(sesion.csrf)}">'
-        '<label for="campo-id">Identificador'
-        '<span class="ayuda-campo">Solo minúsculas, números, guion o guion bajo (p. ej. <code>maestria-genero</code>).</span>'
-        '<input id="campo-id" type="text" name="id" required maxlength="64" pattern="[a-z0-9_-]+">'
-        "</label>"
-        '<label for="campo-palabras">Palabras clave'
-        '<span class="ayuda-campo">Separadas por coma. Dejalo vacío solo si asignás un programa por defecto a una publicación específica.</span>'
-        '<input id="campo-palabras" type="text" name="palabras">'
-        "</label>"
-        '<label for="campo-respuesta">Respuesta del catálogo'
-        f'<select id="campo-respuesta" name="respuesta">{opciones_respuesta}</select>'
-        "</label>"
-        '<label for="campo-objetivo">Programa o tema'
-        '<span class="ayuda-campo">Escribí al menos 2 letras para autocompletar con el catálogo de WordPress. Para «lista de propuestas» escribí los títulos separados por punto y coma (;).</span>'
-        '<div class="contenedor-autocompletado">'
-        '<input id="campo-objetivo" type="text" name="objetivo" list="sugerencias-programas" autocomplete="off">'
-        '<datalist id="sugerencias-programas"></datalist>'
-        '<ul id="lista-sugerencias-programas" class="sugerencias" role="listbox" hidden></ul>'
-        "</div>"
-        "</label>"
-        '<label for="campo-tipo">Tipo de propuesta'
-        f'<select id="campo-tipo" name="tipo">{opciones_tipo}</select>'
-        "</label>"
-        '<div class="selector-publicacion">'
-        '<label for="buscar-publicacion">Publicación (opcional)'
-        '<span class="ayuda-campo">Buscá por epígrafe entre las publicaciones de la cuenta de Instagram. '
-        "Vacío = vale para todas.</span>"
-        '<input id="buscar-publicacion" type="search" autocomplete="off" placeholder="Escribí parte del epígrafe">'
-        "</label>"
-        '<p id="publicacion-elegida" class="texto-suave" hidden></p>'
-        '<p id="publicacion-error" class="alerta error" role="alert" hidden></p>'
-        '<ul id="lista-publicaciones" class="sugerencias" role="listbox" hidden></ul>'
-        "</div>"
-        '<label for="campo-publicacion">ID de publicación, historia o anuncio, o enlace de publicación'
-        '<span class="ayuda-campo">Se completa solo al elegir una; también podés pegar el enlace '
-        "(instagram.com/p/…) o el ID numérico.</span>"
-        '<span class="ayuda-campo">Las historias se cargan por ID porque no tienen epígrafe. '
-        'Para los anuncios, ingresá su ID (simple o compuesto) o su código ref.</span>'
-        '<span class="ayuda-campo">Vacío = vale para todas las publicaciones.</span>'
-        '<input id="campo-publicacion" type="text" name="publicacion">'
-        "</label>"
-        '<div class="acciones-formulario">'
-        '<button type="submit">Guardar</button>'
-        "</div>"
-        "</form>"
-        "</fieldset>"
-        "<div>"
-        '<section class="panel" id="vista-previa-comentario" '
-        f'data-apertura="{_esc(vistas.TEXTO_COMENTARIO_APERTURA)}" '
-        f'data-aclarar="{_esc(vistas.TEXTO_COMENTARIO_ACLARAR)}" '
-        f'data-publico="{_esc(vistas.TEXTO_COMENTARIO_PUBLICO)}">'
-        "<h2>Vista previa de la respuesta</h2>"
-        '<p id="previa-condicion" class="texto-suave">'
-        "Al coincidir el comentario de la persona, el asistente envía el siguiente encabezado junto con los datos reales de WordPress:"
-        "</p>"
-        "<h3>Respuesta pública en el comentario</h3>"
-        f'<div class="burbuja-chat">{_esc(vistas.TEXTO_COMENTARIO_PUBLICO)}</div>'
-        "<h3>Mensaje privado (DM) que recibe la persona</h3>"
-        '<div id="previa-mensaje-privado" class="caja-vista-previa">'
-        f"{_esc(vistas.TEXTO_COMENTARIO_APERTURA)}\n\n[Se completa con la respuesta seleccionada y datos vigentes del sitio de FLACSO Uruguay]"
-        "</div>"
-        "</section>"
-        "<fieldset>"
-        "<legend>Probar un comentario (no envía nada)</legend>"
-        '<form method="get" action="/admin/palabras">'
-        '<label for="probar-comentario">Comentario de prueba'
-        f'<input id="probar-comentario" type="text" name="probar" value="{_esc(probar)}">'
-        "</label>"
-        '<label for="probar-publicacion">ID de la publicación (opcional)'
-        f'<input id="probar-publicacion" type="text" name="publicacion" value="{_esc(publicacion)}">'
-        "</label>"
-        '<div class="acciones-formulario">'
-        '<button type="submit" class="btn-secundario">Probar</button>'
-        "</div>"
-        "</form>"
-        f"{bloque_resultado}"
-        "</fieldset>"
-        "</div>"
-        "</div>"
-    )
-    return _marco(sesion, "palabras", "Palabras clave de comentarios", contenido, aviso=aviso, error=error)
-
-
-def _tabla_recuentos(recuentos: dict[str, int], vacio: str) -> str:
-    if not recuentos:
-        return f'<p class="texto-suave">{_esc(vacio)}</p>'
-    filas = []
-    for estado, cantidad in sorted(recuentos.items()):
-        etiqueta = _ETIQUETAS_ESTADO.get(estado, estado)
-        filas.append(
-            "<tr>"
-            f'<td data-label="Estado">{_esc(etiqueta)} <code>{_esc(estado)}</code></td>'
-            f'<td data-label="Cantidad"><strong>{_esc(cantidad)}</strong></td>'
-            "</tr>"
-        )
-    return (
-        '<table class="tabla-responsiva">'
-        "<thead><tr><th>Estado</th><th>Cantidad</th></tr></thead>"
-        f"<tbody>{''.join(filas)}</tbody>"
-        "</table>"
-    )
-
-
-_ETIQUETAS_CODIGO = {"account_not_configured": "Cuenta ya no configurada"}
-
-
-def _clave_de_revision(item: dict) -> str:
-    return str(
-        item.get("clave_evento")
-        or item.get("event_key")
-        or item.get("comentario_id")
-        or item.get("id")
-        or ""
-    )
-
-
-def _filas_revisiones(
-    sesion: SesionVista,
-    items: list[dict],
-    tipo: str,
-    etiqueta_tipo: str,
-) -> list[str]:
-    filas: list[str] = []
-    es_admin = sesion.rol == "admin"
-    for item in items:
-        clave = _clave_de_revision(item)
-        codigo = str(item.get("codigo") or "—")
-        rotulo_codigo = _ETIQUETAS_CODIGO.get(codigo)
-        confirmacion = (
-            f"¿Cerrar la revisión de «{clave}»? "
-            "Se marcará como resuelto sin reintentar envíos ni registros."
-        )
-        if es_admin:
-            accion = (
-                f'<form method="post" action="/admin/estado/cerrar" class="form-inline" data-confirmar="{_esc(confirmacion)}">'
-                f'<input type="hidden" name="csrf" value="{_esc(sesion.csrf)}">'
-                f'<input type="hidden" name="clave_evento" value="{_esc(clave)}">'
-                f'<input type="hidden" name="tipo" value="{_esc(tipo)}">'
-                f'<button type="submit" class="btn-secundario btn-chico" data-confirmar="{_esc(confirmacion)}">Cerrar revisión</button>'
-                "</form>"
-            )
-        else:
-            accion = '<span class="texto-suave">Solo admin</span>'
-        filas.append(
-            "<tr>"
-            f'<td data-label="Tipo">{_esc(etiqueta_tipo)} (<code>{_esc(tipo)}</code>)</td>'
-            f'<td data-label="Clave del evento"><code>{_esc(clave)}</code></td>'
-            f'<td data-label="Código técnico">{_esc(rotulo_codigo) + " " if rotulo_codigo else ""}<code>{_esc(codigo)}</code></td>'
-            f'<td data-label="Acción">{accion}</td>'
-            "</tr>"
-        )
-    return filas
-
-
-def vista_estado(
-    sesion: SesionVista,
-    comentarios: dict[str, int],
-    mensajes: dict[str, int],
-    revisiones_comentarios: list[dict],
-    revisiones_mensajes: list[dict],
-    aviso: str = "",
-    error: str = "",
-    ia=None,
-) -> str:
-    """Pantalla operativa con recuentos por bandeja y elementos en revisión."""
-    filas_rev = (
-        _filas_revisiones(sesion, revisiones_mensajes, "mensaje", "Mensaje privado")
-        + _filas_revisiones(sesion, revisiones_comentarios, "comentario", "Comentario")
-    )
-    cuerpo_revisiones = (
-        "".join(filas_rev)
-        if filas_rev
-        else '<tr><td colspan="4" data-label="Estado">No hay elementos pendientes de revisión.</td></tr>'
-    )
-
-    contenido = (
-        _banner_ia(ia)
-        + '<p class="subtitulo">'
-        "Resumen operativo de las bandejas de mensajes privados y comentarios públicos (sin datos personales ni textos privados)."
-        "</p>"
-        '<div class="grilla-dos">'
-        '<section class="panel">'
-        "<h2>Mensajes privados</h2>"
-        + _tabla_recuentos(mensajes, "No hay mensajes registrados en la bandeja.")
-        + "</section>"
-        '<section class="panel">'
-        "<h2>Comentarios públicos</h2>"
-        + _tabla_recuentos(comentarios, "No hay comentarios registrados en la bandeja.")
-        + "</section>"
-        "</div>"
-        '<section class="panel">'
-        "<h2>Elementos en revisión</h2>"
-        '<p class="aviso-info">'
-        "Cerrar una revisión solo marca el caso como resuelto por operación (<code>operator_resolved</code>) para retirarlo de la lista: <strong>no reintenta nada ni vuelve a enviar mensajes</strong>."
-        "</p>"
-        '<table class="tabla-responsiva">'
-        "<thead><tr>"
-        "<th>Origen</th><th>Clave del evento</th><th>Código técnico</th><th>Acción</th>"
-        "</tr></thead>"
-        f"<tbody>{cuerpo_revisiones}</tbody>"
-        "</table>"
-        "</section>"
-    )
-    return _marco(sesion, "estado", "Estado operativo", contenido, aviso=aviso, error=error)
 
 
 _ETIQUETAS_MODERACION = {
@@ -770,85 +418,6 @@ def vista_moderacion(sesion: SesionVista, items: list[dict], activa: bool, aviso
         + _tabla_estadisticas(estadisticas or {})
     )
     return _marco(sesion, "moderacion", "Moderación de comentarios", contenido, aviso=aviso, error=error)
-
-
-_FILTROS_PUBLICACIONES = (("pendientes", "Pendientes", ("pendiente", "avisando", "preguntada")),
-                          ("etiquetadas", "Etiquetadas", ("etiquetada",)),
-                          ("sin_vinculo", "Sin vínculo", ("sin_vinculo",)))
-
-
-def estados_del_filtro(filtro: str) -> tuple[str, ...]:
-    return next(e for c, _, e in _FILTROS_PUBLICACIONES if c == filtro)
-
-
-_ESTADOS_PUBLICACION = {"pendiente": "Sin avisar", "avisando": "Avisando", "preguntada": "Esperando decisión",
-                        "etiquetada": "Etiquetada", "sin_vinculo": "Sin vínculo"}
-
-
-def vista_publicaciones(sesion: SesionVista, filas: list[dict], filtro: str, activa: bool, error_servicio: str = "",
-                        aviso: str = "", error: str = "") -> str:
-    """Publicaciones con sus vínculos, filtradas por estado, y el botón para buscar nuevas ahora."""
-    pestanas = " ".join(
-        f'<a class="btn btn-chico {"btn-primario" if clave == filtro else "btn-secundario"}" '
-        f'href="/admin/publicaciones?filtro={clave}">{rotulo}</a>' for clave, rotulo, _ in _FILTROS_PUBLICACIONES)
-    estados = next(e for c, _, e in _FILTROS_PUBLICACIONES if c == filtro)
-    filas_html = []
-    for f in (f for f in filas if f["estado"] in estados):
-        vinculos = " · ".join(f"{t}: {len(f[t])}" for t in ("programas", "seminarios", "eventos") if f[t]) or "—"
-        filas_html.append(
-            "<tr>"
-            f'<td data-label="Publicación">{_esc(" ".join(str(f["epigrafe"]).split())[:120] or "(sin epígrafe)")}'
-            f'<br><small class="texto-suave"><code>{_esc(f["publicacion_id"])}</code></small></td>'
-            f'<td data-label="Estado">{_ESTADOS_PUBLICACION.get(f["estado"], _esc(f["estado"]))}</td>'
-            f'<td data-label="Vínculos">{_esc(vinculos)}</td>'
-            f'<td data-label="Acciones"><a class="btn btn-secundario btn-chico" '
-            f'href="/admin/publicaciones/{_esc(f["publicacion_id"])}">Editar</a></td></tr>')
-    if not filas_html:
-        filas_html.append('<tr><td colspan="4" data-label="Estado">No hay publicaciones en esta lista.</td></tr>')
-    buscar = (
-        '<form method="post" action="/admin/publicaciones/buscar" class="form-inline">'
-        f'<input type="hidden" name="csrf" value="{_esc(sesion.csrf)}">'
-        '<button type="submit" class="btn-primario">Buscar nuevas ahora</button></form>'
-        if activa else
-        '<p class="texto-suave">La búsqueda y los avisos por Telegram están apagados: se activan en Configuración '
-        "(bloque de Instagram, «Vincular publicaciones»). Igual podés etiquetar a mano.</p>")
-    problema = f'<div class="alerta" role="alert">Último problema: {_esc(error_servicio)}</div>' if error_servicio else ""
-    contenido = (
-        f'<section class="panel"><p>{pestanas}</p>{buscar}{problema}'
-        '<table class="tabla-responsiva"><thead><tr><th>Publicación</th><th>Estado</th><th>Vínculos</th>'
-        f'<th>Acciones</th></tr></thead><tbody>{"".join(filas_html)}</tbody></table></section>')
-    return _marco(sesion, "publicaciones", "Publicaciones", contenido, aviso=aviso, error=error,
-                  subtitulo="Con qué programas, seminarios y eventos se vincula cada publicación.")
-
-
-def _casillas(nombre: str, titulo: str, opciones: list[tuple[int, str]], marcadas: list[int]) -> str:
-    conocidos = {i for i, _ in opciones}
-    todas = opciones + [(i, f"#{i} (ya no figura en el sitio)") for i in marcadas if i not in conocidos]
-    items = "".join(
-        f'<label class="casilla"><input type="checkbox" name="{nombre}" value="{i}"'
-        f'{" checked" if i in marcadas else ""}> {_esc(t)}</label>' for i, t in todas)
-    return (f'<fieldset class="panel"><legend>{titulo}</legend>'
-            f'<input type="search" data-filtrar="lista-{nombre}" placeholder="Buscar…" aria-label="Buscar en {titulo}">'
-            f'<div id="lista-{nombre}">{items or "<p class=\"texto-suave\">No hay opciones.</p>"}</div></fieldset>')
-
-
-def vista_editor_publicacion(sesion: SesionVista, fila: dict, programas: list[tuple[int, str]],
-                             seminarios: list[tuple[int, str]], eventos: list[tuple[int, str]],
-                             aviso: str = "", error: str = "") -> str:
-    """Tres listas de casillas (posgrados, seminarios, eventos) con buscador, para vincular 0..N de cada tipo."""
-    pid = _esc(fila["publicacion_id"])
-    enlace = f'<p><a href="{_esc(fila["enlace"])}" rel="noreferrer noopener">Ver publicación</a></p>' if str(
-        fila["enlace"]).startswith("https://") else ""
-    contenido = (
-        f'<section class="panel"><p>{_esc(" ".join(str(fila["epigrafe"]).split()) or "(sin epígrafe)")}</p>{enlace}</section>'
-        f'<form method="post" action="/admin/publicaciones/{pid}">'
-        f'<input type="hidden" name="csrf" value="{_esc(sesion.csrf)}">'
-        + _casillas("programas", "Posgrados", programas, fila["programas"])
-        + _casillas("seminarios", "Seminarios", seminarios, fila["seminarios"])
-        + _casillas("eventos", "Eventos", eventos, fila["eventos"])
-        + '<button type="submit" class="btn-primario">Guardar</button> '
-        '<a class="btn btn-secundario" href="/admin/publicaciones">Volver</a></form>')
-    return _marco(sesion, "publicaciones", "Vincular publicación", contenido, aviso=aviso, error=error)
 
 
 def vista_chat(sesion: SesionVista, conversacion: str, listo: bool, motivo: str = "") -> str:
@@ -1285,7 +854,7 @@ def vista_usuarios(
 
     contenido = (
         '<p class="subtitulo">'
-        "Administrá quiénes pueden ingresar al panel. El rol <code>editor</code> gestiona palabras clave y consulta el estado; el rol <code>admin</code> además cierra revisiones y administra usuarios."
+        "Administrá quiénes pueden ingresar al panel. El rol <code>editor</code> prueba el chat y atiende la moderación de comentarios; el rol <code>admin</code> además cambia la configuración y administra usuarios."
         "</p>"
         '<section class="panel">'
         "<h2>Usuarios registrados</h2>"

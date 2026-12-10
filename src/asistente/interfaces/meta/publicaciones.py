@@ -1,8 +1,8 @@
 """Vincula cada publicación de Instagram con programas, seminarios y eventos, preguntando por Telegram.
 
-Una publicación nueva llega de tres maneras: el barrido diario, el pedido manual (panel o /publicaciones) o una
+Una publicación nueva llega de tres maneras: el barrido diario, el pedido manual (/publicaciones) o una
 persona que comenta o escribe sobre ella. En los tres casos se guarda como «pendiente» y el aviso lo manda quien
-logre reclamarla; una persona confirma la sugerencia, la descarta o la edita en el panel. El asistente nunca
+logre reclamarla; una persona confirma la sugerencia o la descarta. El asistente nunca
 vincula por su cuenta: solo sugiere.
 """
 
@@ -83,7 +83,6 @@ class Publicaciones:
     catalogo: object  # ProgramasRepository
     eventos: object  # EventosRepository
     zona: ZoneInfo = field(default_factory=lambda: ZoneInfo("America/Montevideo"))
-    base_url: str = ""
     ahora: Callable[[], datetime] = lambda: datetime.now(UTC)
     dormir: Callable[[float], Awaitable] = asyncio.sleep
     ultimo_error: str = ""  # el último fallo de Graph o Telegram, para mostrarlo en el panel
@@ -201,8 +200,6 @@ class Publicaciones:
     def _botones(self, publicacion_id: str, intento: int, hay_sugerencia: bool) -> list[list[tuple[str, str]]]:
         fila = [("✅ Confirmar sugerencia", f"{PREFIJO}:c:{publicacion_id}:{intento}")] if hay_sugerencia else []
         fila.append(("∅ Sin vínculo", f"{PREFIJO}:n:{publicacion_id}:{intento}"))
-        if self.base_url.strip().lower().startswith("https://"):
-            fila.append(("✏️ Editar en el panel", f"{self.base_url.rstrip('/')}/admin/publicaciones/{publicacion_id}"))
         return [fila]
 
     async def avisar(self, publicacion_id: str) -> bool:
@@ -219,7 +216,7 @@ class Publicaciones:
                     enlace = enlace or publicacion.permalink
             sugerencia = await self.sugerir(epigrafe)
             await self.store.sugerir(publicacion_id, sugerencia.como_dict(), enlace, epigrafe)
-            sugerido = " · ".join(sugerencia.nombres) or "ningún programa, seminario ni evento (elija en el panel)"
+            sugerido = " · ".join(sugerencia.nombres) or "ningún programa, seminario ni evento"
             texto = (f"📌 Publicación nueva\n«{epigrafe[:300] or 'sin epígrafe'}»\n{enlace}\n\nSugerido: {sugerido}")
             mensaje_id, motivo = await self.telegram.enviar_con_botones(
                 texto, self._botones(publicacion_id, intento, bool(sugerencia.nombres)))
@@ -298,18 +295,6 @@ class Publicaciones:
 
         return await self._decidir(self.store.descartar, publicacion_id, quien, intento, mensaje_id, linea,
                                    "Marcada sin vínculo.")
-
-    async def guardar(self, publicacion_id: str, vinculos: dict[str, list[int]], quien: str) -> Resultado:
-        """Edición desde el panel (0..N de cada tipo); también deja el aviso de Telegram al día."""
-        if not await self.store.guardar(publicacion_id, vinculos, quien):
-            return Resultado(False, "No existe esa publicación.")
-        fila = await self.store.obtener(publicacion_id)
-        await self._cerrar_aviso(fila, await self._linea_resuelta(fila))
-        return Resultado(True, "Guardada.")
-
-    async def catalogo_y_eventos(self) -> tuple[list, list]:
-        """Lo que se puede vincular: programas y seminarios del sitio, y los próximos eventos."""
-        return await self.catalogo.listar(), await self.eventos.listar(texto=None, desde=self.ahora(), limite=100)
 
     # --- Uso de las etiquetas ------------------------------------------------------------------------
 
