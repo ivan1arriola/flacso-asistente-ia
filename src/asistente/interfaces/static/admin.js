@@ -298,10 +298,17 @@
     var burbuja = function (clase, texto) {
       var d = document.createElement("div");
       d.className = "chat-burbuja " + clase;
-      d.textContent = texto;
+      // Quién habla, para lectores de pantalla: la posición y el color solo se ven.
+      var quien = document.createElement("span");
+      quien.className = "visualmente-oculto";
+      quien.textContent = clase === "chat-burbuja-persona" ? "Vos: " : "Asistente: ";
+      var cuerpo = document.createElement("span");
+      cuerpo.textContent = texto;
+      d.appendChild(quien);
+      d.appendChild(cuerpo);
       chat.appendChild(d);
       chat.scrollTop = chat.scrollHeight;
-      return d;
+      return cuerpo;
     };
     var nota = function (texto) {
       var d = document.createElement("div");
@@ -333,6 +340,7 @@
       }).then(function (datos) {
         if (datos.error) {
           espera.textContent = datos.error;
+          espera.parentNode.classList.add("chat-burbuja-error");
           return;
         }
         espera.textContent = datos.texto;
@@ -356,6 +364,7 @@
         chat.scrollTop = chat.scrollHeight;
       }).catch(function () {
         espera.textContent = "No se pudo conectar con el servidor.";
+        espera.parentNode.classList.add("chat-burbuja-error");
       }).then(function () {
         boton.disabled = false;
         campoChat.focus();
