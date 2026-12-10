@@ -31,7 +31,9 @@ MAX_AVISOS = 10
 PAUSA_AVISOS = 1.5  # Telegram admite unos 20 mensajes por minuto en un grupo
 _UMBRAL_EVENTO = 0.75
 REEMPLAZADO = "Ese aviso fue reemplazado por uno más nuevo."
-_ID = re.compile(r"[0-9]{1,40}")  # con 40 dígitos «p:c:<id>:<intento>» (intento de hasta 9) cabe de sobra en los 64 bytes de callback_data
+# Instagram: media id numérico; Facebook: «{página}_{publicación}». Con 40 caracteres «p:c:<id>:<intento>»
+# (intento de hasta 9) cabe de sobra en los 64 bytes de callback_data.
+_ID = re.compile(r"(?=.{1,40}$)[0-9]+(?:_[0-9]+)?")
 
 
 @dataclass(frozen=True)
@@ -86,6 +88,7 @@ class Publicaciones:
     ahora: Callable[[], datetime] = lambda: datetime.now(UTC)
     dormir: Callable[[float], Awaitable] = asyncio.sleep
     ultimo_error: str = ""  # el último fallo de Graph o Telegram, para mostrarlo en el panel
+    facebook: object | None = None  # MetaClient de la Página: obtener_publicacion de ids «página_publicación»
     _en_curso: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
     _tareas: set = field(default_factory=set, init=False)
     _diaria: asyncio.Task | None = field(default=None, init=False)
@@ -120,6 +123,9 @@ class Publicaciones:
         await self.store.close()
 
     # --- Detección -----------------------------------------------------------------------------------
+
+    def _cliente(self, publicacion_id: str):
+        return self.facebook if "_" in publicacion_id and self.facebook is not None else self.instagram
 
     @property
     def ocupado(self) -> bool:
@@ -164,7 +170,7 @@ class Publicaciones:
         if not es_media_id(publicacion_id):
             return
         if verificar and await self.store.obtener(publicacion_id) is None:
-            publicacion = await self.instagram.obtener_publicacion(publicacion_id)
+            publicacion = await self._cliente(publicacion_id).obtener_publicacion(publicacion_id)
             if publicacion is None:
                 return
             await self.store.insertar(publicacion_id, publicacion.permalink, " ".join(publicacion.titulo.split()))
@@ -210,7 +216,7 @@ class Publicaciones:
             fila = await self.store.obtener(publicacion_id)
             epigrafe, enlace, intento = fila["epigrafe"], fila["enlace"], fila["intento"]
             if not epigrafe or not enlace:
-                publicacion = await self.instagram.obtener_publicacion(publicacion_id)
+                publicacion = await self._cliente(publicacion_id).obtener_publicacion(publicacion_id)
                 if publicacion is not None:
                     epigrafe = epigrafe or " ".join(publicacion.titulo.split())
                     enlace = enlace or publicacion.permalink

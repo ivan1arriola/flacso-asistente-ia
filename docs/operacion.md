@@ -225,7 +225,7 @@ Al cambiar tu clave, el panel renueva la sesión de ese navegador y cierra las a
 tu cuenta. Al reiniciar la clave de otra cuenta o desactivarla, sus sesiones quedan revocadas,
 incluso si se la reactiva con la misma clave.
 
-Activar: `META_COMENTARIOS_ENABLED=true` (requiere Instagram habilitado y suscribir el campo `comments` en Meta).
+Activar: `META_COMENTARIOS_ENABLED=true` (requiere Instagram habilitado y suscribir el campo `comments` en Meta; para Facebook, ver la sección siguiente a la moderación).
 Con `META_SEND_ENABLED=false` todo es ensayo. Palabras clave por SSH (única vía; el panel ya no las gestiona):
 
 ```sh
@@ -285,6 +285,27 @@ enmascarados.
 
 **No verificado con cuentas reales**: cómo clasifican las reglas y Gemini los comentarios de FLACSO (la lista inicial es un punto de partida y se
 completa mirando los primeros avisos), ni que Meta acepte ocultar/eliminar en todas las publicaciones (no funciona en transmisiones en vivo).
+
+## Comentarios de Facebook (Página y anuncios)
+
+Con `META_COMENTARIOS_ENABLED=true` y la Página de Facebook habilitada (`META_MESSENGER_ENABLED`), los comentarios nuevos en
+las publicaciones de la Página, anuncios incluidos, siguen el mismo recorrido que los de Instagram: mensaje privado
+(Private Reply, uno por comentario y dentro de los 7 días), respuesta pública solo si el privado salió bien, y moderación con
+una persona al mando (Telegram o panel; no oculta ni elimina nada por su cuenta). Se ignoran los comentarios de la propia
+Página, las respuestas dentro de un hilo y los eventos que no son un comentario nuevo (`verb` distinto de `add`).
+
+Si la publicación corresponde a **un solo programa** (por vínculo confirmado, por disparador de publicación o por el epígrafe)
+y la persona hace una pregunta concreta («¿Podemos participar de otro país?»), el privado responde esa pregunta con el programa
+en foco (p. ej. su modalidad) en lugar de la ficha general. Un pedido genérico («info») sigue abriendo la ficha.
+
+**Configuración en Meta (no la hace el código):**
+
+- Permisos del token de la Página: `pages_manage_metadata`, `pages_show_list`, `pages_read_engagement`,
+  `pages_manage_engagement` (responder, ocultar y eliminar comentarios) y `pages_messaging` (Private Reply).
+- Suscribir la Página al campo `feed`: `POST /{page-id}/subscribed_apps?subscribed_fields=feed` (junto con los campos de
+  mensajería que ya tenga). Sin eso el webhook no recibe comentarios.
+- **Sin verificar con una Página real:** que los comentarios de anuncios lleguen por `feed` en esta cuenta y que `from.id` coincida
+  con quien escribe después por Messenger. Probarlo con una cuenta de ensayo (`META_SEND_ENABLED=false`) antes de enviar.
 
 ## Modo prueba
 

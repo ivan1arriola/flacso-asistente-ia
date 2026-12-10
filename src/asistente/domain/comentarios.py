@@ -54,6 +54,18 @@ def vale_la_pena_moderar(texto: str) -> bool:
     return not (len(tokens) <= 4 and any(_contiene(tokens, p) for p in PEDIDOS_GENERICOS))
 
 
+_INTERROGATIVAS = frozenset((
+    "como", "cuando", "donde", "cuanto", "cuanta", "cuantos", "cuantas", "quien", "quienes", "cual", "cuales",
+    "puedo", "podemos", "pueden", "hay", "existe", "aceptan", "tiene", "tienen",
+))
+
+
+def es_pregunta(texto: str) -> bool:
+    """Una duda concreta: lleva «?» o abre con una palabra interrogativa («¿Podemos participar de otro país?»)."""
+    tokens = normalizar(texto).split()
+    return bool(tokens) and ("?" in texto or tokens[0] in _INTERROGATIVAS or tokens[:2] == ["se", "puede"])
+
+
 @dataclass(frozen=True)
 class Disparador:
     """Palabras que, comentadas, activan una respuesta del catálogo.

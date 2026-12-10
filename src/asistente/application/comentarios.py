@@ -5,12 +5,13 @@ catálogo y sus parámetros. El mensaje privado es esa respuesta, armada con dat
 canales ni Meta: recibe un comentario normalizado y devuelve qué decir.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol, Callable, Awaitable
 
 from pydantic import ValidationError
 
 from asistente.application.agent import Agent
+from asistente.application.heuristicas import es_trivial
 from asistente.application.messages import IncomingMessage
 from asistente.application.ports import Sesion
 from asistente.application.respuesta import Respuesta
@@ -28,8 +29,9 @@ from asistente.application.respuestas.programas import (
     PlantillaProximasConvocatorias,
 )
 from asistente.domain.comentarios import (
-    PEDIDOS_DE_PRECIO, PEDIDOS_GENERICOS, Decision, Disparador, normalizar, resolver,
+    PEDIDOS_DE_PRECIO, PEDIDOS_GENERICOS, Decision, Disparador, es_pregunta, normalizar, resolver,
 )
+from asistente.domain.programas import Foco
 
 # Solo respuestas de lectura. «pedir_informacion» no: pide datos personales y la persona
 # todavía no escribió nada en privado.
@@ -165,21 +167,45 @@ class Atencion:
 class AtenderComentario:
     def __init__(self, agent: Agent, disparadores: RepositorioDisparadores,
                  clasificar: Callable[[str], Awaitable[list[str]]] | None = None,
-                 etiquetas: Callable[[str], Awaitable[Vinculos]] | None = None) -> None:
+                 etiquetas: Callable[[str], Awaitable[Vinculos]] | None = None,
+                 foco: Callable[[str], Awaitable[Foco | None]] | None = None) -> None:
         self._agent = agent
         self._disparadores = disparadores
         self._clasificar = clasificar
         self._etiquetas = etiquetas
+        self._foco = foco  # nombre de programa → su foco; sin él, siempre se abre con la ficha general
+
+    async def _foco_de_la_pregunta(self, disparador: Disparador | None, texto: str) -> Foco | None:
+        """El programa de la publicación, si la persona preguntó algo concreto (no un saludo ni «info»)."""
+        # Una palabra clave configurada por el equipo (con `palabras`) conserva su respuesta fija.
+        if (self._foco is None or disparador is None or disparador.palabras
+                or disparador.respuesta != "ficha_programa" or es_apertura_referencia(texto) or es_trivial(texto)):
+            return None
+        try:
+            return await self._foco(disparador.parametros["programa"])
+        except Exception:
+            return None
 
     async def ejecutar(
         self, comentario: Comentario, *,
         preparar: Callable[[Atencion, Sesion], Awaitable[None]] | None = None,
     ) -> Atencion | None:
         """None = no corresponde abrir una conversación (felicitaciones, debates, otros)."""
-        decision = await resolver_publicacion(
-            comentario.texto, comentario.publicacion_id, await self._disparadores.activos(), self._clasificar,
-            por_etiquetas=(lambda: self._etiquetas(comentario.publicacion_id)) if self._etiquetas else None,
-        )
+        activos = await self._disparadores.activos()
+
+        async def resolver_para(texto: str) -> Decision:
+            return await resolver_publicacion(
+                texto, comentario.publicacion_id, activos, self._clasificar,
+                por_etiquetas=(lambda: self._etiquetas(comentario.publicacion_id)) if self._etiquetas else None,
+            )
+
+        decision = await resolver_para(comentario.texto)
+        if decision.accion == "ignorar" and self._foco is not None and es_pregunta(comentario.texto):
+            # Una duda sin palabra clave solo se contesta si la publicación es de un solo programa.
+            decision = await resolver_para("información")
+            d = decision.disparador
+            if not (d and d.respuesta == "ficha_programa" and not d.palabras):
+                return None
         if decision.accion == "ignorar":
             return None
         mensaje = IncomingMessage(
@@ -205,6 +231,12 @@ class AtenderComentario:
         if disparador is None:
             respuesta = Respuesta(vistas.TEXTO_COMENTARIO_ACLARAR, vistas.MENU_INICIAL)
             await self._agent.registrar_apertura(mensaje, respuesta, preparar=preparar_turno if preparar else None)
+        elif foco := await self._foco_de_la_pregunta(disparador, comentario.texto):
+            # Como un mensaje desde un anuncio: el programa va en foco y se contesta lo que preguntó.
+            respuesta = await self._agent.responder(
+                replace(mensaje, text=comentario.texto, foco=foco, origen=vistas.TEXTO_COMENTARIO_ORIGEN),
+                preparar=preparar_turno if preparar else None,
+            )
         else:
             respuesta = await self._agent.abrir(
                 mensaje, disparador.respuesta, dict(disparador.parametros), preparar=preparar_turno if preparar else None,
