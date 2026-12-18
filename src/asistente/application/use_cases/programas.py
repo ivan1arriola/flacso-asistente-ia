@@ -47,7 +47,8 @@ class BuscarProgramas:
                                hoy: date) -> list[ResumenPrograma]:
         from asistente.domain.comentarios import normalizar
 
-        equivalentes = {'virtual': {'virtual', 'en linea', 'online', 'a distancia'},
+        equivalentes = {'virtual': {'virtual', 'virtual con encuentros sincronicos',
+                                    'en linea', 'online', 'a distancia'},
                         'presencial': {'presencial'}}
         claves = {(c.categoria, c.programa_id) for c in await self._programas.convocatorias()
                   if c.publicada and c.estado not in {'cancelada', 'finalizada'}

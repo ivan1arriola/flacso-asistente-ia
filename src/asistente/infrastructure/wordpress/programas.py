@@ -17,6 +17,13 @@ from asistente.infrastructure.wordpress.api import WordPressApi
 log = logging.getLogger(__name__)
 
 _CATEGORIAS = {"offer": Categoria.OFERTA, "seminar": Categoria.SEMINARIO}
+_MODALIDADES = {
+    "virtual": "Virtual",
+    "virtual-sincronica": "Virtual con encuentros sincrónicos",
+    "presencial": "Presencial",
+    "semipresencial": "Semipresencial",
+    "hibrida": "Híbrida",
+}
 _POR_PAGINA = 200  # tope del plugin flacso/v1 (hoy ignora `page`)
 
 
@@ -41,6 +48,12 @@ def _preinscripcion(datos: dict[str, Any]) -> tuple[bool, str]:
     return texto.booleano(bloque.get("abierta")), str(bloque.get("url") or "")
 
 
+def _modalidad(d: dict[str, Any]) -> str:
+    """Etiqueta legible: WordPress guarda claves como `virtual-sincronica`."""
+    valor = str(d.get("modalidad") or "")
+    return _MODALIDADES.get(valor, valor)
+
+
 def _cohorte(d: dict[str, Any]) -> Cohorte:
     abierta, url = _preinscripcion(d)
     return Cohorte(
@@ -49,7 +62,7 @@ def _cohorte(d: dict[str, Any]) -> Cohorte:
         fecha_inicio=texto.fecha(d.get("fecha_inicio")),
         fecha_fin=texto.fecha(d.get("fecha_fin")),
         estado=str(d.get("estado") or ""),
-        modalidad=str(d.get("modalidad") or ""),
+        modalidad=_modalidad(d),
         publicada=_publicada(d),
         preinscripcion_abierta=abierta,
         preinscripcion_url=url or str(d.get("link_preinscripcion") or ""),
@@ -66,7 +79,7 @@ def _edicion(d: dict[str, Any]) -> Edicion:
         fecha_inicio=texto.fecha(d.get("fecha_inicio")),
         fecha_fin=texto.fecha(d.get("fecha_fin")),
         estado=str(d.get("estado") or ""),
-        modalidad=str(d.get("modalidad") or ""),
+        modalidad=_modalidad(d),
         publicada=_publicada(d),
         preinscripcion_abierta=abierta,
         preinscripcion_url=url or str(d.get("link_preinscripcion") or ""),

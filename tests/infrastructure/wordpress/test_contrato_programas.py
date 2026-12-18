@@ -217,3 +217,12 @@ async def test_estado_publicacion_cuando_falta_se_toma_como_publicada_en_cohorte
     })
     edi_ok, edi_draft, c_ok, c_draft = await repo.convocatorias()
     assert (edi_ok.publicada, edi_draft.publicada, c_ok.publicada, c_draft.publicada) == (True, False, True, False)
+
+
+async def test_modalidad_cuando_llega_como_clave_se_muestra_legible_y_el_texto_anterior_se_conserva():
+    repo, _ = _repo({
+        EDICIONES: [{"id": 1, "modalidad": "virtual-sincronica"}, {"id": 2, "modalidad": "En línea"}],
+        COHORTES: [{"id": 3, "modalidad": "hibrida"}],
+    })
+    assert [c.modalidad for c in await repo.convocatorias()] == [
+        "Virtual con encuentros sincrónicos", "En línea", "Híbrida"]
