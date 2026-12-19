@@ -7,7 +7,7 @@ oculto / eliminado / falsa_alarma. Un comentario oculto puede pasar a mostrado.
 import asyncio
 from datetime import UTC, datetime
 
-from sqlalchemy import BigInteger, Column, DateTime, MetaData, String, Table, Text, select
+from sqlalchemy import BigInteger, Column, DateTime, MetaData, String, Table, Text, and_, func, or_, select
 from sqlalchemy.ext.asyncio import create_async_engine
 
 _metadata = MetaData()
@@ -26,6 +26,9 @@ avisos = Table(
     Column("decidido_por", String(80), nullable=False, default=""),
     Column("decidido_en", DateTime(timezone=True)),
 )
+
+
+_POR_DECIDIR = ("pendiente", "aviso_fallido")
 
 
 class ModeracionStore:
@@ -95,6 +98,23 @@ class ModeracionStore:
         async with self._engine.connect() as conn:
             filas = await conn.execute(select(avisos).order_by(avisos.c.creado.desc()).limit(limite))
             return [dict(f) for f in filas.mappings()]
+
+    async def contar_por_decidir(self) -> int:
+        await self.inicializar()
+        async with self._engine.connect() as conn:
+            return await conn.scalar(select(func.count()).where(avisos.c.estado.in_(_POR_DECIDIR)))
+
+    async def siguiente_por_decidir(self, despues_de: str = "") -> dict | None:
+        """El más viejo que espera una decisión; con `despues_de`, el que le sigue aunque aquel ya esté resuelto."""
+        anterior = await self.obtener(despues_de) if despues_de else None
+        c = avisos.c
+        consulta = select(avisos).where(c.estado.in_(_POR_DECIDIR)).order_by(c.creado, c.comentario_id).limit(1)
+        if anterior:
+            consulta = consulta.where(or_(c.creado > anterior["creado"], and_(
+                c.creado == anterior["creado"], c.comentario_id > despues_de)))
+        async with self._engine.connect() as conn:
+            fila = (await conn.execute(consulta)).mappings().first()
+            return dict(fila) if fila else None
 
     async def estadisticas(self) -> dict[str, dict[str, int]]:
         """Qué tan bien acierta cada capa según lo que decidieron las personas.

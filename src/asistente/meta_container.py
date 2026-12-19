@@ -236,8 +236,13 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
     # El webhook de Telegram sirve a la moderación y a las publicaciones: existe si alguna de las dos está activa.
     telegram = telegram_publicaciones if publicaciones is not None else telegram_moderacion
     if telegram is not None:
+        from asistente.interfaces.meta.estado import resumen_estado
         from asistente.interfaces.meta.telegram import DespachadorTelegram
 
-        runtime.despachador = DespachadorTelegram(telegram, settings.operadores_telegram, runtime.decisiones, publicaciones)
+        async def estado() -> str:
+            return await resumen_estado(runtime, enviar=settings.meta_send_enabled, zona=ZoneInfo(settings.timezone))
+
+        runtime.despachador = DespachadorTelegram(
+            telegram, settings.operadores_telegram, runtime.decisiones, publicaciones, estado)
         runtime.webhook_telegram = f"{settings.public_base_url.rstrip('/')}/telegram/webhook"
     return runtime

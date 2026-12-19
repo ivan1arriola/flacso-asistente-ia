@@ -46,6 +46,7 @@ class TelegramFalso:
 
     def __init__(self, falla_envio=False, falla_edicion=False, webhook=(True, "")):
         self.mensajes, self.ediciones, self.respuestas, self.webhooks = [], [], [], []
+        self.alertas, self.comandos = [], None
         self.falla_envio, self.falla_edicion, self.webhook = falla_envio, falla_edicion, webhook
 
     async def enviar_con_botones(self, texto, botones):
@@ -58,8 +59,13 @@ class TelegramFalso:
         self.ediciones.append((mensaje_id, texto, botones))
         return (False, "http_400:400") if self.falla_edicion else (True, "")
 
-    async def responder_pulsacion(self, pulsacion_id, texto=""):
+    async def responder_pulsacion(self, pulsacion_id, texto="", alerta=False):
         self.respuestas.append((pulsacion_id, texto))
+        self.alertas.append(alerta)
+        return True, ""
+
+    async def registrar_comandos(self, comandos):
+        self.comandos = comandos
         return True, ""
 
     async def registrar_webhook(self, url):

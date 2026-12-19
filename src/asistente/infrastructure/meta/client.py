@@ -187,6 +187,19 @@ class MetaClient:
         self._cache_publicaciones[clave] = (monotonic() + (300 if publicacion else 30), publicacion)
         return publicacion
 
+    async def comprobar(self) -> str:
+        """Lectura mínima de la cuenta: vacío si Meta responde; si no, un código corto."""
+        try:
+            respuesta = await self._http.get(
+                f"{self._base()}/{self.cuenta.account_id}", params=self._params({"fields": "id"}),
+                headers={"Authorization": f"Bearer {self.cuenta.access_token}"}, follow_redirects=False, timeout=5.0,
+            )
+        except httpx.TimeoutException:
+            return "timeout"
+        except Exception:
+            return "error_transporte"
+        return "" if respuesta.is_success else f"http_{respuesta.status_code}"
+
     # Si Meta rechaza algún campo (400), se reintenta con menos: lo mínimo es el ID y el enlace.
     _CAMPOS_PUBLICACION = (
         ("id", "caption", "permalink", "timestamp", "media_type"),

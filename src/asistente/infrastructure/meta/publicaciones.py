@@ -2,7 +2,7 @@
 
 Estados: pendiente (todavía sin aviso) → avisando (alguien reclamó el envío; solo esa persona manda el aviso) →
 preguntada (aviso enviado, espera una decisión) → etiquetada (con vínculos) o sin_vinculo. Una publicación
-etiquetada o sin vínculo se puede volver a editar desde el panel.
+etiquetada o sin vínculo se puede reabrir (vuelve a preguntada) para corregirla.
 """
 
 import asyncio
@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 from sqlalchemy import (
-    JSON, BigInteger, Column, DateTime, Integer, MetaData, String, Table, Text, inspect, select, text,
+    JSON, BigInteger, Column, DateTime, Integer, MetaData, String, Table, Text, and_, func, inspect, or_, select, text,
 )
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -43,6 +43,8 @@ publicaciones = Table(
     Column("actualizado_por", String(80), nullable=False, default=""),
 )
 _ABIERTOS = ("preguntada", "avisando")
+_POR_DECIDIR = ("preguntada", "pendiente")
+MAX_EPIGRAFE = 300
 TIPOS = ("programas", "seminarios", "eventos")
 
 
@@ -97,7 +99,7 @@ class PublicacionStore:
         try:
             async with self._lock, self._engine.begin() as conn:
                 await conn.execute(publicaciones.insert().values(
-                    publicacion_id=publicacion_id, enlace=enlace, epigrafe=epigrafe[:300], fecha=fecha, estado=estado,
+                    publicacion_id=publicacion_id, enlace=enlace, epigrafe=epigrafe[:MAX_EPIGRAFE], fecha=fecha, estado=estado,
                     creado_en=ahora, actualizado_en=ahora, actualizado_por="", programas=[], seminarios=[],
                     eventos=[], sugerido_programas=[], sugerido_seminarios=[], sugerido_eventos=[]))
         except IntegrityError:
@@ -130,7 +132,7 @@ class PublicacionStore:
         """Guarda lo que se va a mostrar, antes de enviarlo, para que un toque rápido confirme exactamente eso."""
         await self._actualizar([publicaciones.c.publicacion_id == publicacion_id], {
             "sugerido_programas": sugerido["programas"], "sugerido_seminarios": sugerido["seminarios"],
-            "sugerido_eventos": sugerido["eventos"], "enlace": enlace, "epigrafe": epigrafe[:300]})
+            "sugerido_eventos": sugerido["eventos"], "enlace": enlace, "epigrafe": epigrafe[:MAX_EPIGRAFE]})
 
     async def avisada(self, publicacion_id: str, mensaje_id: int) -> None:
         """Guarda el mensaje de Telegram; avisando → preguntada si nadie decidió entretanto."""
@@ -159,7 +161,51 @@ class PublicacionStore:
         c = publicaciones.c
         return await self._actualizar([c.publicacion_id == publicacion_id, c.estado.in_(_ABIERTOS),
                                        c.intento == intento], {
-            "estado": "sin_vinculo", "actualizado_por": quien[:80]})
+            **{t: [] for t in TIPOS}, "estado": "sin_vinculo", "actualizado_por": quien[:80]})
+
+    async def marcar(self, publicacion_id: str, intento: int, sugerido: dict[str, list[int]]) -> bool:
+        """Cambia lo que se va a confirmar; solo con el aviso abierto y si el botón es del último aviso."""
+        c = publicaciones.c
+        return await self._actualizar([c.publicacion_id == publicacion_id, c.estado.in_(_ABIERTOS), c.intento == intento],
+                                      {f"sugerido_{t}": sugerido[t] for t in TIPOS})
+
+    async def reabrir(self, publicacion_id: str, intento: int, mensaje_id: int | None) -> bool:
+        """Una decisión ya tomada vuelve a preguntada, con sus vínculos como punto de partida."""
+        c = publicaciones.c
+        return await self._actualizar([c.publicacion_id == publicacion_id, c.estado.in_(("etiquetada", "sin_vinculo")),
+                                       c.intento == intento], {
+            **{f"sugerido_{t}": c[t] for t in TIPOS}, "estado": "preguntada", "intento": c.intento + 1,
+            "mensaje_id": mensaje_id})
+
+    async def reponer(self, publicacion_id: str) -> None:
+        """preguntada → pendiente, para volver a mandar el aviso."""
+        await self._actualizar([publicaciones.c.publicacion_id == publicacion_id,
+                                publicaciones.c.estado == "preguntada"], {"estado": "pendiente"})
+
+    async def por_mensaje(self, mensaje_id: int) -> dict | None:
+        await self.inicializar()
+        async with self._engine.connect() as conn:
+            fila = (await conn.execute(select(publicaciones).where(
+                publicaciones.c.mensaje_id == mensaje_id))).mappings().first()
+            return dict(fila) if fila else None
+
+    async def contar_por_decidir(self) -> int:
+        await self.inicializar()
+        async with self._engine.connect() as conn:
+            return await conn.scalar(select(func.count()).where(publicaciones.c.estado.in_(_POR_DECIDIR)))
+
+    async def siguiente_por_decidir(self, despues_de: str = "") -> dict | None:
+        """La más nueva que espera una decisión; con `despues_de`, la que le sigue aunque aquella ya esté resuelta."""
+        anterior = await self.obtener(despues_de) if despues_de else None
+        c = publicaciones.c
+        consulta = select(publicaciones).where(c.estado.in_(_POR_DECIDIR)).order_by(
+            c.creado_en.desc(), c.publicacion_id.desc()).limit(1)
+        if anterior:
+            consulta = consulta.where(or_(c.creado_en < anterior["creado_en"], and_(
+                c.creado_en == anterior["creado_en"], c.publicacion_id < despues_de)))
+        async with self._engine.connect() as conn:
+            fila = (await conn.execute(consulta)).mappings().first()
+            return dict(fila) if fila else None
 
     async def guardar(self, publicacion_id: str, vinculos: dict[str, list[int]], quien: str) -> bool:
         """Edición desde el panel: desde cualquier estado. Sin ningún vínculo queda «sin_vinculo»."""

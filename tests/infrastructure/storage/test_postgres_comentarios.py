@@ -64,6 +64,7 @@ async def test_un_envio_reservado_pasa_a_revision_al_recuperar(prefijo):
     store = ComentarioStore(URL)
     try:
         await store.guardar([_comentario(prefijo)])
+        await store.marcar(f"{prefijo}-1", "processing", "")
         await store.preparar(f"{prefijo}-1", "p", "q")
         assert await store.reservar(f"{prefijo}-1", "privado")
         await store.recuperar_interrumpidos()
