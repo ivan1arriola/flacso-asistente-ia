@@ -218,7 +218,9 @@ class ComentarioStore:
             return bool(await conn.scalar(select(func.count()).select_from(comentarios).where(
                 comentarios.c.user_id == user_id, comentarios.c.publicacion_id == publicacion_id,
                 comentarios.c.comentario_id != excepto,
-                comentarios.c.status.in_(["prepared", "done", "simulated", "review"]),
+                or_(comentarios.c.status.in_(["prepared", "done", "simulated", "review"]),
+                    # Se moderó después de escribirle: la persona ya recibió (o pudo recibir) su mensaje.
+                    comentarios.c.privado_status.in_(["sending", "sent", "simulated", "uncertain"])),
             )))
 
     async def preparar(
@@ -226,12 +228,41 @@ class ComentarioStore:
         guardar_sesion: Callable[[AsyncConnection], Awaitable[None]] | None = None,
     ) -> None:
         async with self._lock, self._engine.begin() as conn:
-            if guardar_sesion is not None:
-                await guardar_sesion(conn)
-            await conn.execute(comentarios.update().where(
-                comentarios.c.comentario_id == comentario_id
+            # Si alguien lo ocultó mientras se armaba la respuesta, ya no está en «processing» y no se contesta.
+            r = await conn.execute(comentarios.update().where(
+                comentarios.c.comentario_id == comentario_id, comentarios.c.status == "processing"
             ).values(status="prepared", privado=privado, publico=publico,
                      privado_status="pending", publico_status="pending"))
+            if r.rowcount == 1 and guardar_sesion is not None:
+                await guardar_sesion(conn)
+
+    async def retirar_de_la_cola(self, comentario_id: str) -> str:
+        """Para ocultarlo sin que salga una respuesta. Devuelve a qué estado volver si no se oculta («» = no estaba en cola)."""
+        async with self._lock, self._engine.begin() as conn:
+            antes = await conn.scalar(select(comentarios.c.status).where(comentarios.c.comentario_id == comentario_id))
+            if antes not in ("pending", "processing", "prepared"):
+                return ""
+            r = await conn.execute(comentarios.update().where(
+                comentarios.c.comentario_id == comentario_id, comentarios.c.status == antes
+            ).values(status="moderation", codigo="hiding"))
+            if r.rowcount != 1:
+                return ""
+            return "prepared" if antes == "prepared" else "pending"
+
+    async def marcar_moderado(self, comentario_id: str, codigo: str) -> None:
+        """Anota la decisión sin pisar que el comentario ya se había atendido."""
+        async with self._lock, self._engine.begin() as conn:
+            await conn.execute(comentarios.update().where(
+                comentarios.c.comentario_id == comentario_id, comentarios.c.status == "moderation"
+            ).values(codigo=codigo))
+
+    async def devolver_a_la_cola(self, comentario_id: str) -> None:
+        """Una falsa alarma sigue su curso, salvo que ya se le haya escrito a la persona."""
+        async with self._lock, self._engine.begin() as conn:
+            await conn.execute(comentarios.update().where(
+                comentarios.c.comentario_id == comentario_id, comentarios.c.status.in_(("moderation", "processing")),
+                comentarios.c.privado_status.in_(("", "pending")),
+            ).values(status="pending", codigo="moderation_cleared"))
 
     async def siguiente_preparado(self) -> tuple[ComentarioMeta, dict] | None:
         await self.inicializar()
@@ -247,7 +278,7 @@ class ComentarioStore:
         columna = comentarios.c[f"{parte}_status"]
         async with self._lock, self._engine.begin() as conn:
             r = await conn.execute(comentarios.update().where(
-                comentarios.c.comentario_id == comentario_id, columna == "pending"
+                comentarios.c.comentario_id == comentario_id, columna == "pending", comentarios.c.status == "prepared"
             ).values({f"{parte}_status": "sending"}))
             return r.rowcount == 1
 

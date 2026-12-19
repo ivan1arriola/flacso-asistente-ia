@@ -392,7 +392,7 @@ AHORA = datetime(2026, 11, 20, 12, tzinfo=UTC)
 
 def _cfg(**cambios):
     base = dict(_env_file=None, meta_instagram_enabled=True, meta_instagram_access_token="tok",
-                telegram_bot_token=TOKEN, telegram_chat_id="-100123")
+                telegram_bot_token=TOKEN, telegram_chat_id="-100123", telegram_usuarios_autorizados="42")
     return Settings(**{**base, **cambios})
 
 
@@ -403,6 +403,7 @@ def _cfg(**cambios):
     (dict(meta_instagram_enabled=False), True, AHORA, "Sin token de Instagram"),
     ({}, False, AHORA, "Webhook de Telegram sin registrar (http_401)"),
     ({}, None, AHORA, "Webhook de Telegram sin registrar (todavía no se intentó)"),
+    (dict(telegram_usuarios_autorizados=""), True, AHORA, "No hay usuarios de Telegram autorizados"),
     ({}, True, None, "No llegan comentarios hace 24 h: revisá la suscripción «comments» en la app de Meta."),
     ({}, True, AHORA - timedelta(hours=25), "No llegan comentarios hace 24 h"),
     ({}, True, AHORA - timedelta(hours=23), "activa"),

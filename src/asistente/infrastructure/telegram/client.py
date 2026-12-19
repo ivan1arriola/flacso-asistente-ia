@@ -62,6 +62,8 @@ class TelegramClient:
                 resultado = datos.get("result")
                 return (resultado if isinstance(resultado, dict) else {}), ""
             return None, "respuesta_invalida"
+        if isinstance(datos, dict) and "message is not modified" in str(datos.get("description", "")):
+            return {}, ""  # el mensaje ya estaba como se pidió (dos toques seguidos)
         codigo = datos.get("error_code") if isinstance(datos, dict) else None
         return None, f"http_{respuesta.status_code}" + (f":{codigo}" if isinstance(codigo, int) else "")
 
@@ -90,10 +92,18 @@ class TelegramClient:
         })
         return motivo == "", motivo
 
-    async def responder_pulsacion(self, pulsacion_id: str, texto: str = "") -> tuple[bool, str]:
-        """Apaga el «cargando» del botón y, si hay texto, lo muestra un momento a quien pulsó."""
+    async def responder_pulsacion(self, pulsacion_id: str, texto: str = "", alerta: bool = False) -> tuple[bool, str]:
+        """Apaga el «cargando» del botón y, si hay texto, lo muestra un momento (o en una ventana, con `alerta`)."""
         _, motivo = await self._llamar("answerCallbackQuery", {
-            "callback_query_id": pulsacion_id, "text": texto[:190],
+            "callback_query_id": pulsacion_id, "text": texto[:190], "show_alert": alerta,
+        })
+        return motivo == "", motivo
+
+    async def registrar_comandos(self, comandos: dict[str, str]) -> tuple[bool, str]:
+        """Los comandos que Telegram ofrece en el menú del chat configurado."""
+        _, motivo = await self._llamar("setMyCommands", {
+            "commands": [{"command": c, "description": d} for c, d in comandos.items()],
+            "scope": {"type": "chat", "chat_id": self.chat_id},
         })
         return motivo == "", motivo
 

@@ -18,7 +18,7 @@ from asistente.application.clasificacion_publicaciones import clasificar_publica
 from asistente.application.comentarios import Vinculos
 from asistente.domain.busqueda import contiene_titulo, palabras_clave, puntaje_clave
 from asistente.domain.programas import Categoria
-from asistente.infrastructure.meta.publicaciones import TIPOS, PublicacionStore
+from asistente.infrastructure.meta.publicaciones import MAX_EPIGRAFE, TIPOS, PublicacionStore
 from asistente.interfaces.meta.moderacion import Resultado
 
 log = logging.getLogger(__name__)
@@ -30,6 +30,8 @@ ANTIGUEDAD = timedelta(days=30)
 MAX_AVISOS = 10
 PAUSA_AVISOS = 1.5  # Telegram admite unos 20 mensajes por minuto en un grupo
 _UMBRAL_EVENTO = 0.75
+SIN_AVISO = "Ese aviso ya no sirve. Usá /pendientes."
+SIN_ELEGIR = "Primero elegí a qué corresponde."
 REEMPLAZADO = "Ese aviso fue reemplazado por uno más nuevo."
 # Instagram: media id numérico; Facebook: «{página}_{publicación}». Con 40 caracteres «p:c:<id>:<intento>»
 # (intento de hasta 9) cabe de sobra en los 64 bytes de callback_data.
@@ -49,6 +51,16 @@ class Sugerencia:
 
 def es_media_id(valor: str) -> bool:
     return bool(_ID.fullmatch(valor or ""))
+
+
+def sugerido_de(fila: dict) -> dict[str, list[int]]:
+    return {t: list(fila[f"sugerido_{t}"]) for t in TIPOS}
+
+
+def es_de_otro_aviso(fila: dict, intento: int | None, mensaje_id: int | None) -> bool:
+    """El botón no es del aviso vigente. Con «avisando» todavía no se guardó el mensaje nuevo: alcanza el intento."""
+    return fila["intento"] != intento or bool(
+        mensaje_id and fila["estado"] == "preguntada" and fila["mensaje_id"] != mensaje_id)
 
 
 class _AvisoRechazado(Exception):
@@ -90,6 +102,7 @@ class Publicaciones:
     ultimo_error: str = ""  # el último fallo de Graph o Telegram, para mostrarlo en el panel
     facebook: object | None = None  # MetaClient de la Página: obtener_publicacion de ids «página_publicación»
     anuncios: object | None = None  # ResolutorAnuncios con cuenta publicitaria: listar_publicaciones de los anuncios activos
+    candado: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)  # elegir, confirmar y corregir, de a uno
     _en_curso: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
     _tareas: set = field(default_factory=set, init=False)
     _diaria: asyncio.Task | None = field(default=None, init=False)
@@ -218,29 +231,58 @@ class Publicaciones:
             (*(p.nombre for p in programas), *(f"{e.titulo} (evento)" for e in eventos)),
         )
 
-    def _botones(self, publicacion_id: str, intento: int, hay_sugerencia: bool) -> list[list[tuple[str, str]]]:
-        fila = [("✅ Confirmar sugerencia", f"{PREFIJO}:c:{publicacion_id}:{intento}")] if hay_sugerencia else []
-        fila.append(("∅ Sin vínculo", f"{PREFIJO}:n:{publicacion_id}:{intento}"))
-        return [fila]
+    def botones(self, publicacion_id: str, intento: int, hay_sugerencia: bool) -> list[list[tuple[str, str]]]:
+        confirmar = [[("✅ Confirmar", f"{PREFIJO}:c:{publicacion_id}:{intento}")]] if hay_sugerencia else []
+        return [*confirmar, [("🔎 Elegir", f"{PREFIJO}:e:{publicacion_id}:{intento}"),
+                             ("∅ Sin vínculo", f"{PREFIJO}:n:{publicacion_id}:{intento}")]]
 
-    async def avisar(self, publicacion_id: str) -> bool:
+    async def fila_siguiente(self, publicacion_id: str) -> list[list[tuple[str, str]]]:
+        """Botón para seguir con la próxima publicación, si después de esta queda alguna."""
+        if await self.store.siguiente_por_decidir(publicacion_id) is None:
+            return []
+        return [[("⏭ Siguiente publicación", f"{PREFIJO}:s:{publicacion_id}")]]
+
+    async def enviar_siguiente(self, despues_de: str = "") -> str:
+        """Vuelve a mandar el próximo aviso pendiente y cierra el anterior. Devuelve qué decir a quien lo pidió."""
+        async with self.candado:
+            fila = await self.store.siguiente_por_decidir(despues_de)
+            if fila is None:
+                return "No quedan más publicaciones pendientes."
+            publicacion_id = fila["publicacion_id"]
+            await self.store.reponer(publicacion_id)
+            if not await self.avisar(publicacion_id, con_siguiente=True):
+                return "No pude mandar esa publicación. Probá de nuevo con /pendientes."
+            if fila["mensaje_id"]:
+                await self._cerrar_aviso(fila, f"⚠️ {REEMPLAZADO}", fila["mensaje_id"], con_botones=False)
+            return ""
+
+    async def avisar(self, publicacion_id: str, con_siguiente: bool = False) -> bool:
         """Manda el aviso si logra reclamar la publicación. Si algo falla, vuelve a «pendiente»."""
         if not await self.store.reclamar(publicacion_id):
             return False
         try:
             fila = await self.store.obtener(publicacion_id)
             epigrafe, enlace, intento = fila["epigrafe"], fila["enlace"], fila["intento"]
-            if not epigrafe or not enlace:
+            # Lo guardado se corta en MAX_EPIGRAFE: el nombre del programa puede estar más adelante.
+            if len(epigrafe) < MAX_EPIGRAFE and epigrafe and enlace:
+                completo = epigrafe
+            else:
                 publicacion = await self._cliente(publicacion_id).obtener_publicacion(publicacion_id)
-                if publicacion is not None:
-                    epigrafe = epigrafe or " ".join(publicacion.titulo.split())
-                    enlace = enlace or publicacion.permalink
-            sugerencia = await self.sugerir(epigrafe)
-            await self.store.sugerir(publicacion_id, sugerencia.como_dict(), enlace, epigrafe)
-            sugerido = " · ".join(sugerencia.nombres) or "ningún programa, seminario ni evento"
-            texto = (f"📌 Publicación nueva\n«{epigrafe[:300] or 'sin epígrafe'}»\n{enlace}\n\nSugerido: {sugerido}")
-            mensaje_id, motivo = await self.telegram.enviar_con_botones(
-                texto, self._botones(publicacion_id, intento, bool(sugerencia.nombres)))
+                completo = (" ".join(publicacion.titulo.split()) if publicacion else "") or epigrafe
+                epigrafe = epigrafe or completo
+                enlace = enlace or (publicacion.permalink if publicacion else "")
+            sugerido = sugerido_de(fila)
+            if any(sugerido.values()):  # ya había algo elegido o sugerido: volver a avisar no lo pierde
+                nombres = await self.nombres(sugerido)
+            else:
+                sugerencia = await self.sugerir(completo)
+                sugerido, nombres = sugerencia.como_dict(), " · ".join(sugerencia.nombres)
+            await self.store.sugerir(publicacion_id, sugerido, enlace, epigrafe)
+            texto = self.texto_aviso(epigrafe, enlace, nombres, "📌 Publicación pendiente" if con_siguiente else "📌 Publicación nueva")
+            botones = self.botones(publicacion_id, intento, bool(nombres))
+            if con_siguiente:
+                botones += await self.fila_siguiente(publicacion_id)
+            mensaje_id, motivo = await self.telegram.enviar_con_botones(texto, botones)
             if mensaje_id is None:
                 raise _AvisoRechazado(motivo)
         except Exception as exc:
@@ -259,7 +301,11 @@ class Publicaciones:
 
     # --- Decisiones (Telegram y panel) ---------------------------------------------------------------
 
-    async def _nombres(self, fila: dict) -> str:
+    def texto_aviso(self, epigrafe: str, enlace: str, nombres: str, titulo: str = "📌 Publicación") -> str:
+        return (f"{titulo}\n«{epigrafe[:MAX_EPIGRAFE] or 'sin epígrafe'}»\n{enlace}\n\n"
+                f"Sugerido: {nombres or 'ningún programa, seminario ni evento'}")
+
+    async def nombres(self, fila: dict) -> str:
         """Títulos de lo vinculado; si el sitio no responde, los ids."""
         try:
             catalogo = await self.catalogo.listar()
@@ -274,23 +320,29 @@ class Publicaciones:
         nombres += [next((f"{e.titulo} (evento)" for e in proximos if e.id == i), f"evento #{i}") for i in fila["eventos"]]
         return " · ".join(nombres)
 
-    async def _cerrar_aviso(self, fila: dict, linea: str, mensaje_id: int | None = None) -> None:
+    async def _cerrar_aviso(self, fila: dict, linea: str, mensaje_id: int | None = None, con_botones: bool = True) -> None:
         mensaje_id = mensaje_id or fila["mensaje_id"]
         if not mensaje_id:
             return
         texto = f"📌 «{fila['epigrafe'][:200] or 'sin epígrafe'}»\n{fila['enlace']}\n\n{linea}"
-        ok, motivo = await self.telegram.editar(mensaje_id, texto, None)
+        botones = None
+        if con_botones:
+            corregir = ("✏️ Corregir", f"{PREFIJO}:r:{fila['publicacion_id']}:{fila['intento']}")
+            botones = [[corregir], *await self.fila_siguiente(fila["publicacion_id"])]
+        ok, motivo = await self.telegram.editar(mensaje_id, texto, botones)
         if not ok:
             log.warning("No se pudo actualizar el aviso de la publicación (%s)", motivo)
 
     async def _linea_resuelta(self, fila: dict) -> str:
         quien = fila["actualizado_por"]
-        nombres = await self._nombres(fila) if fila["estado"] == "etiquetada" else ""
+        nombres = await self.nombres(fila) if fila["estado"] == "etiquetada" else ""
         return f"✅ Vinculada por {quien}: {nombres}" if nombres else f"∅ Sin vínculo, marcada por {quien}."
 
     async def _decidir(self, aplicar, publicacion_id: str, quien: str, intento: int | None, mensaje_id: int | None,
                        linea: Callable[[dict], Awaitable[str]], hecho: str) -> Resultado:
-        if await aplicar(publicacion_id, quien, intento):
+        fila = await self.store.obtener(publicacion_id)
+        vigente = fila is not None and not es_de_otro_aviso(fila, intento, mensaje_id)
+        if vigente and await aplicar(publicacion_id, quien, intento):
             fila = await self.store.obtener(publicacion_id)
             await self._cerrar_aviso(fila, await linea(fila), mensaje_id)
             return Resultado(True, hecho)
@@ -298,24 +350,32 @@ class Publicaciones:
         if fila and fila["estado"] in ("preguntada", "avisando"):
             # Sigue abierta: el botón es de un aviso anterior. Ese mensaje se cierra, si sabemos cuál es.
             if mensaje_id and mensaje_id != fila["mensaje_id"]:
-                await self._cerrar_aviso(fila, f"⚠️ {REEMPLAZADO}", mensaje_id)
+                await self._cerrar_aviso(fila, f"⚠️ {REEMPLAZADO}", mensaje_id, con_botones=False)
             return Resultado(False, REEMPLAZADO)
+        if fila and fila["estado"] == "pendiente":
+            return Resultado(False, SIN_AVISO)
         return Resultado(False, "Esa publicación ya fue resuelta o no existe.")
 
     async def confirmar(self, publicacion_id: str, quien: str, intento: int | None,
                         mensaje_id: int | None = None) -> Resultado:
         async def linea(fila):
-            return f"✅ Vinculada por {quien}: {await self._nombres(fila)}"
+            return f"✅ Vinculada por {quien}: {await self.nombres(fila)}"
 
-        return await self._decidir(self.store.confirmar, publicacion_id, quien, intento, mensaje_id, linea, "Vinculada.")
+        async with self.candado:
+            fila = await self.store.obtener(publicacion_id)
+            if (fila and fila["estado"] in ("preguntada", "avisando") and not es_de_otro_aviso(fila, intento, mensaje_id)
+                    and not any(sugerido_de(fila).values())):
+                return Resultado(False, SIN_ELEGIR)
+            return await self._decidir(self.store.confirmar, publicacion_id, quien, intento, mensaje_id, linea, "Vinculada.")
 
     async def descartar(self, publicacion_id: str, quien: str, intento: int | None,
                         mensaje_id: int | None = None) -> Resultado:
         async def linea(fila):
             return f"∅ Sin vínculo, marcada por {quien}."
 
-        return await self._decidir(self.store.descartar, publicacion_id, quien, intento, mensaje_id, linea,
-                                   "Marcada sin vínculo.")
+        async with self.candado:
+            return await self._decidir(self.store.descartar, publicacion_id, quien, intento, mensaje_id, linea,
+                                       "Marcada sin vínculo.")
 
     # --- Uso de las etiquetas ------------------------------------------------------------------------
 

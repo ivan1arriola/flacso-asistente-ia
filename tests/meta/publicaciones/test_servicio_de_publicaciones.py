@@ -262,21 +262,20 @@ async def test_sugerir_con_solo_los_eventos_caidos_conserva_los_programas(constr
 # --- Aviso -------------------------------------------------------------------------------------------
 
 
-async def test_avisar_con_sugerencia_muestra_epigrafe_enlace_sugerido_y_dos_botones(construir):
+async def test_avisar_con_sugerencia_muestra_epigrafe_enlace_sugerido_y_botones(construir):
     e = construir(instagram=InstagramFalso([publicacion(111, f"Abrimos {MAESTRIA} y {CHARLA}")]))
     await e.servicio.buscar_nuevas()
     texto, botones = e.telegram.mensajes[0]
     assert texto.startswith("📌 Publicación nueva\n«Abrimos ") and "https://www.instagram.com/p/COD111/" in texto
     assert f"Sugerido: {MAESTRIA} · {CHARLA} (evento)" in texto
-    assert botones == [[("✅ Confirmar sugerencia", "p:c:111:1"), ("∅ Sin vínculo", "p:n:111:1")]]
-    assert all(len(d.encode()) <= 64 for _, d in botones[0])
+    assert botones == [[("✅ Confirmar", "p:c:111:1")], [("🔎 Elegir", "p:e:111:1"), ("∅ Sin vínculo", "p:n:111:1")]]
 
 
 async def test_avisar_sin_sugerencia_no_ofrece_confirmar(construir):
     e = construir(instagram=InstagramFalso([publicacion(111, "Un saludo cualquiera")]))
     await e.servicio.buscar_nuevas()
     texto, [fila] = e.telegram.mensajes[0]
-    assert "ningún programa, seminario ni evento" in texto and [t for t, _ in fila][0] == "∅ Sin vínculo"
+    assert "ningún programa, seminario ni evento" in texto and [t for t, _ in fila] == ["🔎 Elegir", "∅ Sin vínculo"]
 
 
 async def test_avisar_con_wordpress_caido_avisa_igual_pero_sin_sugerencia(construir):
@@ -326,11 +325,11 @@ async def test_confirmar_aplica_lo_que_mostro_el_aviso_aunque_wordpress_cambie_d
     assert (fila["programas"], fila["eventos"], fila["estado"]) == ([1], [50], "etiquetada")
 
 
-async def test_confirmar_edita_el_aviso_con_quien_lo_hizo_y_sin_botones(construir):
+async def test_confirmar_edita_el_aviso_con_quien_lo_hizo_y_permite_corregir(construir):
     e = await armar_aviso(construir)
     await e.servicio.confirmar("111", "ana", 1)
     [(mensaje_id, texto, botones)] = e.telegram.ediciones
-    assert mensaje_id == 1001 and botones is None
+    assert mensaje_id == 1001 and botones == [[("✏️ Corregir", "p:r:111:1")]]
     assert f"✅ Vinculada por ana: {MAESTRIA} · {CHARLA} (evento)" in texto
 
 
@@ -463,7 +462,8 @@ async def test_avisar_si_se_resolvio_en_el_panel_mientras_se_enviaba_cierra_el_a
     assert await e.servicio.avisar("111") is True
     assert (await e.store.obtener("111"))["estado"] == "etiquetada"
     mensaje_id, texto, botones = e.telegram.ediciones[-1]
-    assert mensaje_id == 1001 and "✅ Vinculada por ana:" in texto and "Ya resuelta" not in texto and botones is None
+    assert mensaje_id == 1001 and "✅ Vinculada por ana:" in texto and "Ya resuelta" not in texto
+    assert botones == [[("✏️ Corregir", "p:r:111:1")]]
 
 
 async def test_vinculos_con_un_evento_que_ya_paso_lo_descarta(construir):
@@ -564,8 +564,8 @@ async def test_pulsar_un_boton_sin_intento_se_rechaza_como_aviso_reemplazado(con
 
 async def test_el_callback_data_mas_largo_entra_en_64_bytes(construir):
     e = construir()
-    botones = e.servicio._botones("9" * 40, 999_999_999, True)
-    assert max(len(d.encode()) for _, d in botones[0]) <= 64
+    botones = e.servicio.botones("9" * 40, 999_999_999, True)
+    assert max(len(d.encode()) for fila in botones for _, d in fila) <= 64
 
 
 async def test_una_publicacion_de_facebook_se_consulta_con_el_cliente_de_la_pagina(tmp_path):

@@ -278,6 +278,16 @@ y la IA de Gemini) y los manda a un chat de Telegram **con tres botones**: 🙈 
    Aplicá y usá **«Enviar mensaje de prueba»**.
 4. En el bloque de **Instagram** activá «Moderar comentarios» (requiere comentarios activos y lo anterior; la clave de Gemini es opcional).
 
+**Qué se puede hacer desde Telegram** (solo usuarios autorizados; a los demás el bot les muestra su ID para pedir el alta en el panel)
+- `/pendientes`: cuenta lo que espera una decisión y lo muestra de a uno, con «Siguiente». Al volver a mandar un aviso, el anterior
+  queda sin botones.
+- `/publicaciones`: busca publicaciones nuevas. `/estado`: Gemini, Meta, botones de Telegram y pendientes (solo lectura). `/ayuda`.
+- **Vincular una publicación**: «Confirmar» acepta lo sugerido. «Elegir» permite marcar uno o varios posgrados, seminarios o eventos.
+  También se puede responder al aviso con parte del nombre o la sigla. Nada queda vinculado hasta tocar «Confirmar».
+- **Cambiar de idea**: «Corregir» reabre una publicación ya resuelta; hasta confirmarla de nuevo, el asistente no usa su vínculo.
+  «Ocultar igual» oculta un comentario marcado como falsa alarma o vuelto a mostrar; no retira una respuesta ya enviada.
+  Eliminar no se puede deshacer.
+
 **Seguridad**: las pulsaciones llegan a `POST /telegram/webhook`, que exige el secreto que Telegram devuelve en cada llamada (derivado del
 token, no se configura). Las acciones exigen el chat configurado y un usuario autorizado. Las decisiones de Telegram quedan asociadas al ID del operador. Cada comentario se decide una sola vez aunque haya varias pulsaciones.
 El token no se registra en logs (el registro de URLs de `httpx` se silencia). El texto del comentario se guarda con correos y teléfonos
