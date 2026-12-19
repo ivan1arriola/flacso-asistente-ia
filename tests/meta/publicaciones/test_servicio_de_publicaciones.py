@@ -129,7 +129,7 @@ async def test_la_tarea_diaria_busca_cuando_le_toca_y_vuelve_a_dormir(construir)
 
     async def dos_vueltas():
         while len(dormidas) < 2:
-            await asyncio.sleep(0)
+            await asyncio.sleep(0.01)  # con 0 le quita CPU al hilo de SQLite
 
     await asyncio.wait_for(dos_vueltas(), 2)
     assert e.instagram.pedidos == 1 and len(e.telegram.mensajes) == 1 and dormidas[0] == 24 * 3600
