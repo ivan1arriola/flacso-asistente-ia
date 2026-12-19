@@ -8,6 +8,7 @@ from time import monotonic
 from typing import Any
 import httpx
 
+from asistente.infrastructure.meta.errores import ErrorMeta, codigo_de
 from asistente.infrastructure.meta.models import MetaCuenta, PublicacionMeta, ResultadoEnvio
 from asistente.infrastructure.meta.publicaciones import codigo_de_publicacion
 from asistente.interfaces.presentacion import (
@@ -69,65 +70,21 @@ class MetaClient:
 
         Meta no permite ocultar los comentarios de la propia cuenta ni los de transmisiones en vivo.
         """
-        url = f"{self._base()}/{comentario_id}"
-        headers = {"Authorization": f"Bearer {self.cuenta.access_token}"}
         parametro = "is_hidden" if self.cuenta.channel == "messenger" else "hide"
-        try:
-            respuesta = await self._http.post(
-                url, params=self._params({parametro: "true" if ocultar else "false"}),
-                headers=headers, follow_redirects=False,
-            )
-        except httpx.TimeoutException:
-            return ResultadoEnvio(estado="incierta", codigo="timeout")
-        except Exception:
-            return ResultadoEnvio(estado="incierta", codigo="error_transporte")
-        if respuesta.is_success:
-            try:
-                if respuesta.json().get("success") is True:
-                    return ResultadoEnvio(estado="enviada")
-            except Exception:
-                pass
-            return ResultadoEnvio(estado="incierta", codigo="2xx_sin_success")
-        if 400 <= respuesta.status_code < 500:
-            codigo = f"http_{respuesta.status_code}"
-            try:
-                interno = respuesta.json().get("error", {}).get("code")
-                if isinstance(interno, int) and not isinstance(interno, bool):
-                    codigo += f":{interno}"
-            except Exception:
-                pass
-            return ResultadoEnvio(estado="rechazada", codigo=codigo)
-        return ResultadoEnvio(estado="incierta", codigo=f"http_{respuesta.status_code}")
+        return await self._cambiar_comentario("POST", comentario_id, {parametro: "true" if ocultar else "false"})
 
     async def eliminar_comentario(self, comentario_id: str) -> ResultadoEnvio:
         """Elimina un comentario de forma definitiva. Solo se usa tras una decisión humana confirmada."""
-        headers = {"Authorization": f"Bearer {self.cuenta.access_token}"}
+        return await self._cambiar_comentario("DELETE", comentario_id)
+
+    async def _cambiar_comentario(self, metodo: str, comentario_id: str, extra: dict | None = None) -> ResultadoEnvio:
         try:
-            respuesta = await self._http.delete(
-                f"{self._base()}/{comentario_id}", params=self._params(), headers=headers,
-                follow_redirects=False,
-            )
-        except httpx.TimeoutException:
-            return ResultadoEnvio(estado="incierta", codigo="timeout")
-        except Exception:
-            return ResultadoEnvio(estado="incierta", codigo="error_transporte")
-        if respuesta.is_success:
-            try:
-                if respuesta.json().get("success") is True:
-                    return ResultadoEnvio(estado="enviada")
-            except Exception:
-                pass
-            return ResultadoEnvio(estado="incierta", codigo="2xx_sin_success")
-        if 400 <= respuesta.status_code < 500:
-            codigo = f"http_{respuesta.status_code}"
-            try:
-                interno = respuesta.json().get("error", {}).get("code")
-                if isinstance(interno, int) and not isinstance(interno, bool):
-                    codigo += f":{interno}"
-            except Exception:
-                pass
-            return ResultadoEnvio(estado="rechazada", codigo=codigo)
-        return ResultadoEnvio(estado="incierta", codigo=f"http_{respuesta.status_code}")
+            datos = await self._pedir(metodo, f"{self._base()}/{comentario_id}", params=self._params(extra))
+            if datos.get("success") is not True:
+                raise ErrorMeta("2xx_sin_success")
+        except ErrorMeta as error:
+            return error.resultado
+        return ResultadoEnvio(estado="enviada")
 
     async def detalle_comentario(self, comentario_id: str, publicacion_id: str) -> tuple[str, str]:
         """(usuario, enlace de la publicación) para el aviso a quien modera. Mejor esfuerzo: vacío si falla."""
@@ -198,7 +155,7 @@ class MetaClient:
             return "timeout"
         except Exception:
             return "error_transporte"
-        return "" if respuesta.is_success else f"http_{respuesta.status_code}"
+        return "" if respuesta.is_success else codigo_de(respuesta)
 
     # Si Meta rechaza algún campo (400), se reintenta con menos: lo mínimo es el ID y el enlace.
     _CAMPOS_PUBLICACION = (
@@ -279,46 +236,34 @@ class MetaClient:
         host = "graph.instagram.com" if self.cuenta.channel == "instagram" else "graph.facebook.com"
         return f"https://{host}/{self.cuenta.api_version}"
 
-    async def _post(self, url: str, body: dict[str, Any], campo_id: str) -> ResultadoEnvio:
-        headers = {
-            "Authorization": f"Bearer {self.cuenta.access_token}",
-            "Content-Type": "application/json",
-        }
+    async def _pedir(self, metodo: str, url: str, **kw: Any) -> dict[str, Any]:
+        """Pedido que cambia algo en Meta. Lanza `ErrorMeta` si lo rechaza o no se sabe si se aplicó."""
         try:
-            response = await self._http.post(
-                url, params=self._params(), json=body, headers=headers, follow_redirects=False,
+            respuesta = await self._http.request(
+                metodo, url, headers={"Authorization": f"Bearer {self.cuenta.access_token}"},
+                follow_redirects=False, **kw,
             )
-        except httpx.TimeoutException:
-            return ResultadoEnvio(estado="incierta", codigo="timeout")
-        except httpx.RequestError:
-            return ResultadoEnvio(estado="incierta", codigo="error_transporte")
-        except Exception:
-            return ResultadoEnvio(estado="incierta", codigo="error_transporte")
+        except httpx.TimeoutException as exc:
+            raise ErrorMeta("timeout") from exc
+        except Exception as exc:
+            raise ErrorMeta("error_transporte") from exc
+        if not respuesta.is_success:
+            raise ErrorMeta(codigo_de(respuesta), rechazo=400 <= respuesta.status_code < 500)
+        try:
+            datos = respuesta.json()
+        except ValueError:
+            return {}
+        return datos if isinstance(datos, dict) else {}
 
-        if response.is_success:
-            try:
-                data = response.json()
-                if isinstance(data, dict) and isinstance(data.get(campo_id), str) and data[campo_id].strip():
-                    return ResultadoEnvio(
-                        estado="enviada",
-                        message_id=str(data[campo_id]),
-                    )
-            except Exception:
-                pass
-            return ResultadoEnvio(estado="incierta", codigo=f"2xx_sin_{campo_id}")
-
-        if 400 <= response.status_code < 500:
-            codigo = f"http_{response.status_code}"
-            try:
-                err_info = response.json().get("error", {})
-                subcode = err_info.get("error_subcode") or err_info.get("code")
-                if isinstance(subcode, int) and not isinstance(subcode, bool):
-                    codigo = f"http_{response.status_code}:{subcode}"
-            except Exception:
-                pass
-            return ResultadoEnvio(estado="rechazada", codigo=codigo)
-
-        return ResultadoEnvio(estado="incierta", codigo=f"http_{response.status_code}")
+    async def _post(self, url: str, body: dict[str, Any], campo_id: str) -> ResultadoEnvio:
+        try:
+            datos = await self._pedir("POST", url, params=self._params(), json=body)
+            message_id = datos.get(campo_id)
+            if not isinstance(message_id, str) or not message_id.strip():
+                raise ErrorMeta(f"2xx_sin_{campo_id}")
+        except ErrorMeta as error:
+            return error.resultado
+        return ResultadoEnvio(estado="enviada", message_id=message_id)
 
     def _construir_body(self, user_id: str, mensaje: Mensaje) -> dict[str, Any]:
         """Convierte los mensajes presentados al formato Graph correspondiente."""

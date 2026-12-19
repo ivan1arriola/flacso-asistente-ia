@@ -1,10 +1,11 @@
 """Resumen del servicio para el comando /estado de Telegram. Solo lee; no incluye secretos ni datos de personas."""
 
 import asyncio
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-_NOMBRE = {"instagram": "Instagram", "messenger": "Facebook"}
+from asistente.infrastructure.meta.errores import explicar
+from asistente.interfaces.meta.rechazos import NOMBRE_RED as _NOMBRE
 
 
 async def _dato(consulta, por_defecto="sin datos"):
@@ -29,7 +30,7 @@ async def resumen_estado(runtime, *, enviar: bool, zona: ZoneInfo) -> str:
     canales = list(runtime.clientes.items())
     codigos = await asyncio.gather(*(_dato(c.comprobar(), "error") for _, c in canales))
     lineas = ["Estado del asistente", "", linea_ia]
-    lineas += [f"✅ {_NOMBRE.get(canal, canal)} responde" if not codigo else f"❌ {_NOMBRE.get(canal, canal)}: {codigo}"
+    lineas += [f"✅ {_NOMBRE.get(canal, canal)} responde" if not codigo else f"❌ {_NOMBRE.get(canal, canal)}: {codigo}. {explicar(codigo)}".rstrip()
                for (canal, _), codigo in zip(canales, codigos, strict=True)]
     lineas.append("✅ Telegram: botones registrados" if runtime.webhook_telegram_ok
                   else f"❌ Telegram: botones sin registrar ({runtime.webhook_telegram_motivo or 'sin intento'})")
@@ -38,6 +39,9 @@ async def resumen_estado(runtime, *, enviar: bool, zona: ZoneInfo) -> str:
     if runtime.comentarios is not None:
         ultimo = await _dato(runtime.comentarios.ultimo_recibido())
         lineas.append(f"Último comentario: {ultimo if isinstance(ultimo, str) else _hora(ultimo, zona)}")
+        rechazadas = await _dato(runtime.comentarios.rechazadas(datetime.now(UTC) - timedelta(days=7)), {})
+        lineas += [f"⚠️ {_NOMBRE.get(canal, canal)} rechazó {n} respuestas a comentarios en los últimos 7 días"
+                   for canal, n in rechazadas.items()]
     mensajes = await _dato(runtime.store.recuentos())
     lineas.append(f"Mensajes para revisar: {mensajes if isinstance(mensajes, str) else mensajes.get('review', 0)}")
     if runtime.decisiones is not None:

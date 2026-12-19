@@ -31,6 +31,7 @@ from asistente.infrastructure.meta.publicaciones import codigo_de_publicacion
 from asistente.infrastructure.meta.store import MetaEventStore
 from asistente.infrastructure.storage.sql import SqlSessionStore
 from asistente.interfaces.atribucion import atribuir_respuesta
+from asistente.interfaces.meta.rechazos import VigiaRechazos
 from asistente.interfaces.presentacion import (
     Mensaje, MensajeBotones, MensajeLista, MensajeRespuestasRapidas, MensajeTexto, presentador_de,
 )
@@ -239,9 +240,11 @@ class ConsumidorMeta:
                  disparadores: RepositorioDisparadores | None = None,
                  programas: ProgramasRepository | None = None,
                  sesiones: SqlSessionStore | None = None, publicaciones=None,
-                 cuentas: frozenset[tuple[str, str]] | None = None, anuncios=None):
+                 cuentas: frozenset[tuple[str, str]] | None = None, anuncios=None,
+                 vigia: VigiaRechazos | None = None):
         self.cuentas = cuentas  # (canal, id de cuenta) del runtime actual; None = sin filtro
         self.chat, self.store, self.clientes = chat, store, clientes
+        self.vigia = vigia or VigiaRechazos()
         self.enviar, self.ahora, self.pausa = enviar, ahora, pausa
         self._tarea = None
         self._recuperacion_pendiente = False
@@ -491,13 +494,15 @@ class ConsumidorMeta:
             try:
                 cliente = self.clientes[evento.channel]
                 resultado = await cliente.enviar(evento.user_id, decodificar(parte['mensaje']))
-            except Exception:
+            except Exception as exc:
                 # Una excepción local después de reservar no prueba que Meta no recibió el envío.
+                log.warning('Falló el envío de un mensaje (%s)', type(exc).__name__)
                 await self.store.resultado_parte(evento.key, parte['parte'], 'incierta')
                 return
             await self.store.resultado_parte(
                 evento.key, parte['parte'], resultado.estado, resultado.message_id,
             )
+            await self.vigia.registrar(evento.channel, 'un mensaje directo', resultado)
             if resultado.estado != 'enviada':
                 return
 

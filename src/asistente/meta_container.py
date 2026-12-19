@@ -18,6 +18,7 @@ from asistente.infrastructure.meta.comentarios import ComentarioStore, Disparado
 from asistente.infrastructure.meta.models import MetaCuenta
 from asistente.infrastructure.meta.store import MetaEventStore
 from asistente.interfaces.meta.comentarios import ConsumidorComentarios
+from asistente.interfaces.meta.rechazos import VigiaRechazos
 from asistente.interfaces.meta.worker import ConsumidorMeta
 from asistente.infrastructure.wordpress.programas import WordPressProgramasRepository
 
@@ -166,11 +167,12 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
             facebook=clientes.get('messenger'),
             anuncios=resolutor_anuncios if resolutor_anuncios and resolutor_anuncios.cuenta_publicitaria else None,
         )
+    vigia = VigiaRechazos()  # compartido: un solo aviso por red, sea por comentarios o por mensajes
     cuentas_runtime = frozenset((canal, c.account_id) for canal, c in cuentas.items())
     consumidor = ConsumidorMeta(app.agent, store, clientes, enviar=settings.meta_send_enabled,
                                procesamiento_timeout=settings.meta_processing_timeout_seconds,
                                disparadores=disparadores, programas=catalogo_publicaciones, sesiones=app.store,
-                               publicaciones=publicaciones, cuentas=cuentas_runtime, anuncios=resolutor_anuncios)
+                               publicaciones=publicaciones, cuentas=cuentas_runtime, anuncios=resolutor_anuncios, vigia=vigia)
     runtime = MetaRuntime(app, store, cuentas, clientes, consumidor,
                           disparadores=disparadores, publicaciones=publicaciones)
     if publicaciones is not None:
@@ -231,10 +233,12 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
             sesiones=app.store,
             enviar=settings.meta_send_enabled, ventana_horas=settings.meta_comentarios_ventana_horas,
             procesamiento_timeout=settings.meta_processing_timeout_seconds, moderacion=moderacion,
-            cuentas=cuentas_runtime,
+            cuentas=cuentas_runtime, vigia=vigia,
         )
     # El webhook de Telegram sirve a la moderación y a las publicaciones: existe si alguna de las dos está activa.
     telegram = telegram_publicaciones if publicaciones is not None else telegram_moderacion
+    if (canal_avisos := avisos or telegram) is not None:
+        vigia.avisar = canal_avisos.enviar
     if telegram is not None:
         from asistente.interfaces.meta.estado import resumen_estado
         from asistente.interfaces.meta.telegram import DespachadorTelegram

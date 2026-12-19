@@ -12,6 +12,8 @@ from dataclasses import dataclass
 
 from asistente.application.moderacion import ClasificadorModeracion
 from asistente.domain.moderacion import NOMBRES_CATEGORIA, Veredicto, es_sospechoso
+from asistente.infrastructure.meta.errores import explicar
+from asistente.infrastructure.meta.models import ResultadoEnvio
 
 log = logging.getLogger(__name__)
 
@@ -27,6 +29,11 @@ _LINEA = {
 def dato(accion: str, comentario_id: str) -> str:
     """callback_data de un botón: «m:<acción>:<comentario>» (Telegram admite hasta 64 bytes)."""
     return f"{PREFIJO}:{accion}:{comentario_id}"
+
+
+def _motivo(resultado: ResultadoEnvio) -> str:
+    codigo = resultado.codigo or resultado.estado
+    return f"({codigo}). {explicar(codigo)}".rstrip()
 
 
 def texto_no_autorizado(usuario_id: str) -> str:
@@ -119,7 +126,7 @@ class DecisionesModeracion:
                 sigue = "Sigue visible." if resultado.estado == "rechazada" else "Puede haberse ocultado: revisalo en la red."
                 if en_cola:
                     await self._comentarios.marcar(comentario_id, en_cola, "")
-            return Resultado(False, f"{await self._red(comentario_id)} no lo pudo {nota} ({resultado.codigo or resultado.estado}). {sigue}")
+            return Resultado(False, f"{await self._red(comentario_id)} no lo pudo {nota} {_motivo(resultado)} {sigue}")
         await self._store.transicion(comentario_id, "procesando", destino, quien)
         if cambio_de_idea:
             await self._comentarios.marcar_moderado(comentario_id, "hidden")
@@ -141,9 +148,8 @@ class DecisionesModeracion:
             if accion == "eliminar":
                 return await cliente.eliminar_comentario(comentario_id), "eliminado", "eliminar"
             return await cliente.ocultar_comentario(comentario_id), "oculto", "ocultar"
-        except Exception:
-            from asistente.infrastructure.meta.models import ResultadoEnvio
-
+        except Exception as exc:
+            log.warning("Falló una acción de moderación (%s)", type(exc).__name__)
             return ResultadoEnvio("incierta", codigo="error_local"), "oculto", "procesar"
 
     async def _reintentar_aviso(self, fila: dict) -> Resultado:
@@ -167,10 +173,11 @@ class DecisionesModeracion:
             return Resultado(False, "Ese comentario no está oculto.")
         try:
             r = await (await self._cliente(fila["comentario_id"])).ocultar_comentario(fila["comentario_id"], False)
-        except Exception:
+        except Exception as exc:
+            log.warning("Falló volver a mostrar un comentario (%s)", type(exc).__name__)
             return Resultado(False, f"No se pudo consultar a {await self._red(fila['comentario_id'])}.")
         if r.estado != "enviada":
-            return Resultado(False, f"{await self._red(fila['comentario_id'])} no lo volvió a mostrar ({r.codigo or r.estado}).")
+            return Resultado(False, f"{await self._red(fila['comentario_id'])} no lo volvió a mostrar {_motivo(r)}")
         await self._store.transicion(fila["comentario_id"], "oculto", "mostrado", quien)
         await self._comentarios.marcar_moderado(fila["comentario_id"], "shown")
         await self._cerrar_aviso(fila, "mostrado", quien)
@@ -243,8 +250,8 @@ class DecisionesModeracion:
         usuario_id = str(usuario.get("id", ""))
         pulsacion_id = str(pulsacion.get("id", ""))
 
-        async def responder(texto: str = "") -> None:
-            await self._telegram.responder_pulsacion(pulsacion_id, texto)
+        async def responder(texto: str = "", alerta: bool = False) -> None:
+            await self._telegram.responder_pulsacion(pulsacion_id, texto, alerta=alerta)
 
         if usuario_id not in self._autorizados:
             await self._telegram.responder_pulsacion(pulsacion_id, texto_no_autorizado(usuario_id), alerta=True)
@@ -281,7 +288,7 @@ class DecisionesModeracion:
             await responder()
             return
         resultado = await self.aplicar(comentario_id, traduccion[accion], f"telegram:{usuario_id}")
-        await responder(resultado.mensaje)
+        await responder(resultado.mensaje, alerta=not resultado.ok)  # un fallo se lee en una ventana, no al pasar
 
 
 class Moderacion:

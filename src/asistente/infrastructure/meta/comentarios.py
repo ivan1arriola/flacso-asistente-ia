@@ -282,13 +282,13 @@ class ComentarioStore:
             ).values({f"{parte}_status": "sending"}))
             return r.rowcount == 1
 
-    async def resultado(self, comentario_id: str, parte: str, estado: str) -> None:
+    async def resultado(self, comentario_id: str, parte: str, estado: str, codigo: str = "") -> None:
         """`parte` es «privado» o «publico». Un rechazo o una duda del privado pasan a revisión."""
         status = _ESTADOS[estado]
         async with self._lock, self._engine.begin() as conn:
             valores: dict[str, Any] = {f"{parte}_status": status}
             if status in ("rejected", "uncertain"):
-                valores.update(status="review", codigo=f"{parte}_{status}")
+                valores.update(status="review", codigo=f"{parte}_{status}{f':{codigo}' if codigo else ''}"[:64])
             elif parte == "publico":
                 valores.update(status="simulated" if status == "simulated" else "done", **_SIN_CUERPOS)
             await conn.execute(comentarios.update().where(
@@ -333,6 +333,15 @@ class ComentarioStore:
         async with self._engine.connect() as conn:
             fecha = await conn.scalar(select(func.max(comentarios.c.occurred_at)))
         return fecha if fecha is None or fecha.tzinfo else fecha.replace(tzinfo=UTC)
+
+    async def rechazadas(self, desde: datetime) -> dict[str, int]:
+        """Cuántas respuestas rechazó Meta en cada red desde esa fecha."""
+        await self.inicializar()
+        c = comentarios.c
+        async with self._engine.connect() as conn:
+            return dict((await conn.execute(select(c.channel, func.count()).where(
+                or_(c.privado_status == "rejected", c.publico_status == "rejected"), c.occurred_at >= desde,
+            ).group_by(c.channel))).all())
 
     async def recuentos(self) -> dict[str, int]:
         await self.inicializar()

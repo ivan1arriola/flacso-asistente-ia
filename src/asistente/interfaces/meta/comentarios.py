@@ -13,6 +13,7 @@ from asistente.application.formato import dividir_mensajes
 from asistente.application.respuesta import Respuesta
 from asistente.application.respuestas import vistas
 from asistente.interfaces.atribucion import atribuir_respuesta
+from asistente.interfaces.meta.rechazos import VigiaRechazos
 
 log = logging.getLogger(__name__)
 
@@ -39,10 +40,11 @@ class ConsumidorComentarios:
     def __init__(self, atender: AtenderComentario, store: ComentarioStore, clientes: dict, *,
                  sesiones: SqlSessionStore, enviar: bool = False, ahora=lambda: datetime.now(UTC), pausa: float = 0.25,
                  procesamiento_timeout: float = 180, ventana_horas: float = 24, moderacion=None,
-                 cuentas: frozenset[tuple[str, str]] | None = None):
+                 cuentas: frozenset[tuple[str, str]] | None = None, vigia: VigiaRechazos | None = None):
         self.cuentas = cuentas  # (canal, id de cuenta) del runtime actual; None = sin filtro
         self.atender, self.store, self.clientes = atender, store, clientes
         self.sesiones = sesiones
+        self.vigia = vigia or VigiaRechazos()
         self.moderacion = moderacion  # opcional: oculta lo hostil antes de atender
         self.enviar, self.ahora, self.pausa = enviar, ahora, pausa
         self.procesamiento_timeout = procesamiento_timeout
@@ -135,11 +137,13 @@ class ConsumidorComentarios:
                 cliente = self.clientes[comentario.channel]
                 enviar = cliente.responder_privado if parte == "privado" else cliente.responder_publico
                 resultado = await enviar(comentario.comentario_id, texto)
-            except Exception:
+            except Exception as exc:
                 # Una excepción local después de reservar no prueba que Meta no recibió el envío.
+                log.warning("Falló el envío de una respuesta a un comentario (%s)", type(exc).__name__)
                 await self.store.resultado(comentario.comentario_id, parte, "incierta")
                 return
-            await self.store.resultado(comentario.comentario_id, parte, resultado.estado)
+            await self.store.resultado(comentario.comentario_id, parte, resultado.estado, resultado.codigo)
+            await self.vigia.registrar(comentario.channel, "una respuesta a un comentario", resultado)
             if resultado.estado != "enviada":
                 return
 
