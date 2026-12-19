@@ -13,6 +13,7 @@ from asistente.interfaces.meta.moderacion import dato, texto_no_autorizado
 
 log = logging.getLogger(__name__)
 _INTENTO = re.compile(r"[0-9]{1,9}")
+TEXTO_FALLO = "Algo falló y no pude completarlo. Mirá con /pendientes cómo quedó antes de repetirlo."
 _COMANDO = re.compile(r"/([a-z]+)(?:@\w+)?")
 COMANDOS = {
     "pendientes": "Ver lo que espera una decisión",
@@ -53,10 +54,21 @@ class DespachadorTelegram:
         return usuario_id in self._autorizados
 
     async def desde_telegram(self, actualizacion: dict) -> None:
-        if isinstance(actualizacion.get("callback_query"), dict):
-            await self._pulsacion(actualizacion)
-        elif isinstance(actualizacion.get("message"), dict):
-            await self._mensaje(actualizacion["message"])
+        pulsacion, mensaje = actualizacion.get("callback_query"), actualizacion.get("message")
+        try:
+            if isinstance(pulsacion, dict):
+                await self._pulsacion(actualizacion)
+            elif isinstance(mensaje, dict):
+                await self._mensaje(mensaje)
+        except Exception as exc:  # p. ej. la base caída: que el botón no quede girando sin explicación
+            log.warning("Falló un control de Telegram (%s)", type(exc).__name__)
+            origen = (pulsacion.get("message") or {}) if isinstance(pulsacion, dict) else mensaje
+            if str((origen.get("chat") or {}).get("id", "")) != self._telegram.chat_id:
+                return
+            if isinstance(pulsacion, dict):
+                await self._telegram.responder_pulsacion(str(pulsacion.get("id", "")), TEXTO_FALLO, alerta=True)
+            else:
+                await self._telegram.enviar(TEXTO_FALLO)
 
     async def _pulsacion(self, actualizacion: dict) -> None:
         pulsacion = actualizacion["callback_query"]

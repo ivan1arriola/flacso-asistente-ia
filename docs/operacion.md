@@ -312,6 +312,10 @@ en foco (p. ej. su modalidad) en lugar de la ficha general. Un pedido genérico 
 
 - Permisos del token de la Página: `pages_manage_metadata`, `pages_show_list`, `pages_read_engagement`,
   `pages_manage_engagement` (responder, ocultar y eliminar comentarios) y `pages_messaging` (Private Reply).
+- **Si Meta rechaza un pedido por el token o sus permisos** (`http_403:200`, `http_403:10`, `http_401:190`), el asistente avisa por
+  Telegram, una vez por red y de nuevo a las 24 h si sigue. Revisar los permisos en el depurador de tokens de Meta, generar otro token
+  con una persona que pueda moderar la Página y cargarlo en el panel. `/estado` cuenta las respuestas a comentarios rechazadas en
+  los últimos 7 días, y el motivo queda en la revisión del comentario (`privado_rejected:http_403:200`). **Esas respuestas no se reenvían solas.**
 - Suscribir la Página al campo `feed`: `POST /{page-id}/subscribed_apps?subscribed_fields=feed` (junto con los campos de
   mensajería que ya tenga). Sin eso el webhook no recibe comentarios.
 - **Sin verificar con una Página real:** que los comentarios de anuncios lleguen por `feed` en esta cuenta y que `from.id` coincida

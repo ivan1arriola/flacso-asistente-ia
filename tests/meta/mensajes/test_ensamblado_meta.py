@@ -117,6 +117,9 @@ async def test_runtime_completo_arma_comentarios_moderacion_publicaciones_y_tele
         assert runtime.webhook_telegram == "https://asistente.example.org/telegram/webhook"
         assert runtime.despachador is not None
         assert runtime.aplicacion.salud.avisar is not None  # con Telegram, la salud de la IA avisa
+        assert runtime.consumidor.vigia.avisar is not None  # y también los rechazos de Meta
+        if runtime.consumidor_comentarios is not None:
+            assert runtime.consumidor_comentarios.vigia is runtime.consumidor.vigia
     finally:
         await runtime.close()
 

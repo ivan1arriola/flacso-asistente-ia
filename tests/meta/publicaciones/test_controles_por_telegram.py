@@ -456,7 +456,8 @@ def _runtime(ia=None, **cambios):
     base = dict(
         aplicacion=SimpleNamespace(salud=SimpleNamespace(estado=lambda: ia) if ia else None),
         clientes={"instagram": SimpleNamespace(comprobar=dar("")), "messenger": SimpleNamespace(comprobar=dar("http_401"))},
-        webhook_telegram_ok=True, webhook_telegram_motivo="", comentarios=SimpleNamespace(ultimo_recibido=dar(AHORA)),
+        webhook_telegram_ok=True, webhook_telegram_motivo="", comentarios=SimpleNamespace(
+            ultimo_recibido=dar(AHORA), rechazadas=lambda desde: dar({"messenger": 32})()),
         store=SimpleNamespace(recuentos=dar({"review": 2})), decisiones=SimpleNamespace(contar_pendientes=dar(6)),
         publicaciones=SimpleNamespace(store=SimpleNamespace(contar_por_decidir=dar(49)), ultimo_error="Instagram (timeout)"))
     return SimpleNamespace(**{**base, **cambios}), dar
@@ -465,7 +466,7 @@ def _runtime(ia=None, **cambios):
 async def test_el_estado_resume_todo_con_la_hora_de_montevideo():
     runtime, _ = _runtime(EstadoIA(True))
     texto = await resumen_estado(runtime, enviar=True, zona=ZoneInfo("America/Montevideo"))
-    for parte in ("✅ Gemini responde", "✅ Instagram responde", "❌ Facebook: http_401", "botones registrados",
+    for parte in ("✅ Gemini responde", "✅ Instagram responde", "❌ Facebook: http_401. El token venció", "⚠️ Facebook rechazó 32 respuestas", "botones registrados",
                   "Respuestas reales activas", "Último comentario: 20/11 09:00", "Mensajes para revisar: 2",
                   "Comentarios por decidir: 6", "Publicaciones por vincular: 49", "⚠️ Publicaciones: Instagram (timeout)"):
         assert parte in texto
