@@ -131,7 +131,7 @@ async def test_responder_la_pulsacion_y_registrar_el_webhook_con_el_secreto():
     telegram = _telegram(manejador)
     await telegram.responder_pulsacion("cb1", "Listo")
     await telegram.registrar_webhook("https://ia.ejemplo.uy/telegram/webhook")
-    assert pedidos[0] == ("answerCallbackQuery", {"callback_query_id": "cb1", "text": "Listo"})
+    assert pedidos[0] == ("answerCallbackQuery", {"callback_query_id": "cb1", "text": "Listo", "show_alert": False})
     metodo, cuerpo = pedidos[1]
     assert metodo == "setWebhook" and cuerpo["url"] == "https://ia.ejemplo.uy/telegram/webhook"
     assert cuerpo["allowed_updates"] == ["callback_query", "message"] and cuerpo["secret_token"] == secreto_de_webhook(TOKEN)

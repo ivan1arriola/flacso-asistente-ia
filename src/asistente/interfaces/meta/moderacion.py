@@ -6,6 +6,7 @@ comentario oculto puede volver a mostrarse. Si falla el evaluador, el comentario
 si falla el aviso, queda «aviso_fallido» a la espera de un reintento o de una decisión desde el panel.
 """
 
+import asyncio
 import logging
 from dataclasses import dataclass
 
@@ -26,6 +27,12 @@ _LINEA = {
 def dato(accion: str, comentario_id: str) -> str:
     """callback_data de un botón: «m:<acción>:<comentario>» (Telegram admite hasta 64 bytes)."""
     return f"{PREFIJO}:{accion}:{comentario_id}"
+
+
+def texto_no_autorizado(usuario_id: str) -> str:
+    """Qué hacer para poder decidir. Cabe en la ventana de Telegram (200 caracteres)."""
+    return (f"No estás autorizado/a para decidir. Tu ID de Telegram es {usuario_id}. "
+            "Un administrador puede agregarlo en el panel: Configuración, Telegram.")
 
 
 TEXTO_ENSAYO_NO_ELIMINA = "En modo ensayo no se elimina en Instagram."  # eliminar no se deshace: solo con envíos reales
@@ -56,6 +63,7 @@ class DecisionesModeracion:
         self._store, self._comentarios, self._instagram, self._facebook = store, comentarios, instagram, facebook
         self._telegram = telegram
         self._autorizados = usuarios_autorizados
+        self._reenvio = asyncio.Lock()
         self._permite_eliminar = permite_eliminar  # False en ensayo: solo acciones reversibles
 
     @property
@@ -75,7 +83,7 @@ class DecisionesModeracion:
     # --- Decisiones --------------------------------------------------------------------------------
 
     async def aplicar(self, comentario_id: str, accion: str, quien: str) -> Resultado:
-        """`accion`: ocultar, eliminar, falsa_alarma o mostrar."""
+        """`accion`: ocultar, eliminar, falsa_alarma, mostrar u ocultar_igual (cambiar de idea tras no ocultar)."""
         fila = await self._store.obtener(comentario_id)
         if fila is None:
             return Resultado(False, "No hay un aviso de moderación para ese comentario.")
@@ -85,22 +93,38 @@ class DecisionesModeracion:
             return await self._reintentar_aviso(fila)
         if accion == "eliminar" and not self._permite_eliminar:
             return Resultado(False, TEXTO_ENSAYO_NO_ELIMINA)
-        origen = "aviso_fallido" if fila["estado"] == "aviso_fallido" else "pendiente"
+        cambio_de_idea, en_cola = accion == "ocultar_igual", ""
+        if cambio_de_idea:
+            if fila["estado"] not in ("falsa_alarma", "mostrado"):
+                return Resultado(False, "Ese comentario no está para volver a ocultar.")
+            origen, accion = fila["estado"], "ocultar"
+        else:
+            origen = "aviso_fallido" if fila["estado"] == "aviso_fallido" else "pendiente"
         if not await self._store.transicion(comentario_id, origen, "procesando"):
             return Resultado(False, "Ese comentario ya fue resuelto o se está resolviendo.")
 
         if accion == "falsa_alarma":
             await self._store.transicion(comentario_id, "procesando", "falsa_alarma", quien)
-            await self._comentarios.marcar(comentario_id, "pending", "moderation_cleared")  # vuelve al flujo normal
+            await self._comentarios.devolver_a_la_cola(comentario_id)  # vuelve al flujo normal
             await self._cerrar_aviso(fila, "falsa_alarma", quien)
             return Resultado(True, "Marcado como falsa alarma.")
 
+        if cambio_de_idea:  # puede estar en plena respuesta automática: primero se frena
+            en_cola = await self._comentarios.retirar_de_la_cola(comentario_id)
         resultado, destino, nota = await self._actuar(accion, comentario_id)
         if resultado.estado != "enviada":
-            await self._store.transicion(comentario_id, "procesando", origen)  # se puede reintentar
-            return Resultado(False, f"{await self._red(comentario_id)} no lo pudo {nota} ({resultado.codigo or resultado.estado}). Sigue pendiente.")
+            await self._store.transicion(comentario_id, "procesando", origen, fila["decidido_por"])  # se puede reintentar
+            sigue = "Sigue pendiente."
+            if cambio_de_idea:
+                sigue = "Sigue visible." if resultado.estado == "rechazada" else "Puede haberse ocultado: revisalo en la red."
+                if en_cola:
+                    await self._comentarios.marcar(comentario_id, en_cola, "")
+            return Resultado(False, f"{await self._red(comentario_id)} no lo pudo {nota} ({resultado.codigo or resultado.estado}). {sigue}")
         await self._store.transicion(comentario_id, "procesando", destino, quien)
-        await self._comentarios.marcar(comentario_id, "moderation", {"oculto": "hidden", "eliminado": "deleted"}[destino])
+        if cambio_de_idea:
+            await self._comentarios.marcar_moderado(comentario_id, "hidden")
+        else:
+            await self._comentarios.marcar(comentario_id, "moderation", {"oculto": "hidden", "eliminado": "deleted"}[destino])
         await self._cerrar_aviso(fila, destino, quien)
         return Resultado(True, "Comentario oculto." if destino == "oculto" else "Comentario eliminado.")
 
@@ -128,7 +152,8 @@ class DecisionesModeracion:
             return Resultado(False, "Telegram no está configurado.")
         if not await self._store.transicion(comentario_id, "aviso_fallido", "procesando"):
             return Resultado(False, "Ese aviso ya no está pendiente de reenvío.")
-        mensaje_id, motivo = await self._telegram.enviar_con_botones(fila["aviso"], _botones_decision(comentario_id, self._permite_eliminar))
+        mensaje_id, motivo = await self._telegram.enviar_con_botones(
+            fila["aviso"], _botones_decision(comentario_id, self._permite_eliminar) + await self._fila_siguiente(comentario_id))
         if mensaje_id is None:
             await self._store.transicion(comentario_id, "procesando", "aviso_fallido")
             return Resultado(False, f"Telegram no aceptó el aviso ({motivo}).")
@@ -147,19 +172,60 @@ class DecisionesModeracion:
         if r.estado != "enviada":
             return Resultado(False, f"{await self._red(fila['comentario_id'])} no lo volvió a mostrar ({r.codigo or r.estado}).")
         await self._store.transicion(fila["comentario_id"], "oculto", "mostrado", quien)
-        await self._comentarios.marcar(fila["comentario_id"], "moderation", "shown")
+        await self._comentarios.marcar_moderado(fila["comentario_id"], "shown")
         await self._cerrar_aviso(fila, "mostrado", quien)
         return Resultado(True, "El comentario se volvió a mostrar.")
 
     async def _cerrar_aviso(self, fila: dict, estado: str, quien: str) -> None:
-        """Deja el mensaje de Telegram con lo decidido; si quedó oculto, con un botón para deshacerlo."""
+        """Deja el mensaje de Telegram con lo decidido y, salvo si se eliminó, un botón para cambiar de idea."""
         if self._telegram is None or not fila.get("mensaje_id"):
             return
         texto = f"{fila['aviso']}\n\n{_LINEA[estado].format(quien=quien)}"
-        botones = [[("👁 Mostrar de nuevo", dato("m", fila["comentario_id"]))]] if estado == "oculto" else None
-        ok, motivo = await self._telegram.editar(fila["mensaje_id"], texto, botones)
+        botones = []
+        if estado == "oculto":
+            botones = [[("👁 Mostrar de nuevo", dato("m", fila["comentario_id"]))]]
+        elif estado in ("falsa_alarma", "mostrado"):
+            botones = [[("🙈 Ocultar igual", dato("hi", fila["comentario_id"]))]]
+        botones += await self._fila_siguiente(fila["comentario_id"])
+        ok, motivo = await self._telegram.editar(fila["mensaje_id"], texto, botones or None)
         if not ok:
             log.warning("No se pudo actualizar el mensaje de Telegram (%s)", motivo)
+
+    # --- Pendientes ----------------------------------------------------------------------------------
+
+    async def contar_pendientes(self) -> int:
+        return await self._store.contar_por_decidir()
+
+    async def _fila_siguiente(self, comentario_id: str) -> list[list[tuple[str, str]]]:
+        """Botón para seguir con el próximo comentario, si después de este queda alguno."""
+        if await self._store.siguiente_por_decidir(comentario_id) is None:
+            return []
+        return [[("⏭ Siguiente comentario", dato("n", comentario_id))]]
+
+    async def enviar_siguiente(self, despues_de: str = "") -> str:
+        """Vuelve a mandar el próximo pendiente con sus botones; el aviso anterior se cierra. Devuelve qué decir."""
+        async with self._reenvio:
+            return await self._enviar_siguiente(despues_de)
+
+    async def _enviar_siguiente(self, despues_de: str) -> str:
+        fila = await self._store.siguiente_por_decidir(despues_de)
+        if fila is None:
+            return "No quedan más comentarios pendientes."
+        comentario_id = fila["comentario_id"]
+        if fila["estado"] == "aviso_fallido":
+            resultado = await self._reintentar_aviso(fila)
+            return "" if resultado.ok else resultado.mensaje
+        botones = _botones_decision(comentario_id, self._permite_eliminar) + await self._fila_siguiente(comentario_id)
+        mensaje_id, motivo = await self._telegram.enviar_con_botones(fila["aviso"], botones)
+        if mensaje_id is None:
+            return f"Telegram no aceptó el aviso ({motivo})."
+        await self._store.fijar_mensaje(comentario_id, mensaje_id)
+        if fila["mensaje_id"]:
+            ok, motivo = await self._telegram.editar(
+                fila["mensaje_id"], f"{fila['aviso']}\n\n⬇️ Este aviso se volvió a mandar más abajo.", None)
+            if not ok:
+                log.warning("No se pudo cerrar el aviso anterior (%s)", motivo)
+        return ""
 
     # --- Pulsaciones de Telegram ---------------------------------------------------------------------
 
@@ -181,7 +247,7 @@ class DecisionesModeracion:
             await self._telegram.responder_pulsacion(pulsacion_id, texto)
 
         if usuario_id not in self._autorizados:
-            await responder("No estás autorizado/a para decidir.")
+            await self._telegram.responder_pulsacion(pulsacion_id, texto_no_autorizado(usuario_id), alerta=True)
             return
         partes = str(pulsacion.get("data", "")).split(":", 2)
         if len(partes) != 3 or partes[0] != PREFIJO or not partes[2]:
@@ -189,6 +255,9 @@ class DecisionesModeracion:
             return
         accion, comentario_id = partes[1], partes[2]
 
+        if accion == "n":
+            await responder(await self.enviar_siguiente("" if comentario_id == "0" else comentario_id))
+            return
         if accion == "e" and not self._permite_eliminar:
             await responder(TEXTO_ENSAYO_NO_ELIMINA)
             return
@@ -202,11 +271,12 @@ class DecisionesModeracion:
                     fila["mensaje_id"], f"{fila['aviso']}\n\n⚠️ Eliminar es definitivo y no se puede deshacer. ¿Confirmás?",
                     _botones_confirmar(comentario_id))
             else:
-                await self._telegram.editar(fila["mensaje_id"], fila["aviso"], _botones_decision(comentario_id, self._permite_eliminar))
+                await self._telegram.editar(fila["mensaje_id"], fila["aviso"], _botones_decision(comentario_id, self._permite_eliminar)
+                                            + await self._fila_siguiente(comentario_id))
             await responder()
             return
 
-        traduccion = {"h": "ocultar", "ec": "eliminar", "f": "falsa_alarma", "m": "mostrar"}
+        traduccion = {"h": "ocultar", "ec": "eliminar", "f": "falsa_alarma", "m": "mostrar", "hi": "ocultar_igual"}
         if accion not in traduccion:
             await responder()
             return

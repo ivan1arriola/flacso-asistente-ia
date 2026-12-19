@@ -351,6 +351,9 @@ def diagnostico_moderacion(actual, webhook_ok: bool | None, motivo_webhook: str,
         return "Sin token de Instagram: no se podría ocultar ni eliminar nada."
     if webhook_ok is not True:
         return f"Webhook de Telegram sin registrar ({motivo_webhook or 'todavía no se intentó'}): los botones no responderían."
+    if not actual.operadores_telegram:
+        return ("No hay usuarios de Telegram autorizados: los botones no van a funcionar. "
+                "Cargá su ID en Configuración, bloque Telegram.")
     if ultimo_comentario is None or ahora - ultimo_comentario > timedelta(hours=24):
         return "No llegan comentarios hace 24 h: revisá la suscripción «comments» en la app de Meta."
     return "activa"

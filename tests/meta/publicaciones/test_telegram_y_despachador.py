@@ -11,6 +11,7 @@ from asistente import meta_container
 from asistente.config import Settings
 from asistente.infrastructure.telegram.client import TelegramClient
 from asistente.interfaces.meta.http import create_app
+from asistente.interfaces.meta.moderacion import texto_no_autorizado
 from asistente.interfaces.meta.telegram import DespachadorTelegram
 from dobles_publicaciones import CHAT, MAESTRIA, TOKEN, InstagramFalso, TelegramFalso, armar_servicio, cerrar, publicacion
 
@@ -117,7 +118,7 @@ async def test_una_pulsacion_de_otro_chat_se_ignora_sin_responder(mundo):
 async def test_una_pulsacion_de_un_usuario_no_autorizado_responde_no_autorizado(mundo, dato, autorizados):
     d = DespachadorTelegram(mundo.telegram, autorizados, mundo.decisiones, mundo.servicio)
     await d.desde_telegram(_pulsacion(dato))
-    assert mundo.telegram.respuestas == [("cb1", "No estás autorizado/a para decidir.")]
+    assert mundo.telegram.respuestas == [("cb1", texto_no_autorizado("42"))] and mundo.telegram.alertas == [True]
     assert mundo.decisiones.recibidas == [] and (await mundo.store.obtener("111")) is None
 
 
@@ -172,7 +173,7 @@ async def test_el_comando_con_una_busqueda_en_curso_responde_que_ya_hay_una(mund
 async def test_el_comando_de_un_usuario_no_autorizado_responde_no_autorizado(mundo, autorizados):
     d = DespachadorTelegram(mundo.telegram, autorizados, mundo.decisiones, mundo.servicio)
     await d.desde_telegram(_mensaje("/publicaciones"))
-    assert mundo.telegram.textos == ["No autorizado."] and mundo.instagram.pedidos == 0
+    assert mundo.telegram.textos == [texto_no_autorizado("42")] and mundo.instagram.pedidos == 0
 
 
 async def test_el_comando_enviado_en_nombre_de_un_chat_no_se_autoriza(mundo):
@@ -233,7 +234,11 @@ async def test_con_moderacion_apagada_y_publicaciones_activas_el_webhook_se_regi
         registrados.append(destino)
         return True, ""
 
+    async def comandos(self, _):
+        return True, ""
+
     monkeypatch.setattr(TelegramClient, "registrar_webhook", registrar)
+    monkeypatch.setattr(TelegramClient, "registrar_comandos", comandos)
     monkeypatch.setattr(meta_container, "build_application", lambda _: SimpleNamespace(
         agent=None, start=noop, close=noop, store=None, api=None))
     settings = Settings(

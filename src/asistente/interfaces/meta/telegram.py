@@ -7,18 +7,32 @@ import logging
 import re
 
 from asistente.interfaces.meta import publicaciones as pub
+from asistente.interfaces.meta.menu_publicaciones import MenuPublicaciones
 from asistente.interfaces.meta.moderacion import PREFIJO as PREFIJO_MODERACION
+from asistente.interfaces.meta.moderacion import dato, texto_no_autorizado
 
 log = logging.getLogger(__name__)
 _INTENTO = re.compile(r"[0-9]{1,9}")
-_COMANDO = re.compile(r"/publicaciones(?:@\w+)?")
+_COMANDO = re.compile(r"/([a-z]+)(?:@\w+)?")
+COMANDOS = {
+    "pendientes": "Ver lo que espera una decisión",
+    "publicaciones": "Buscar publicaciones nuevas",
+    "estado": "Ver si el asistente está funcionando",
+    "ayuda": "Ver qué se puede hacer desde acá",
+}
+AYUDA = "\n".join([
+    "Qué podés hacer desde acá:", "", *(f"/{c}: {d.lower()}" for c, d in COMANDOS.items()), "",
+    "Para vincular una publicación, tocá «Elegir» o respondé a su aviso con parte del nombre del programa.",
+])
 
 
 class DespachadorTelegram:
     def __init__(self, telegram, usuarios_autorizados: frozenset[str] = frozenset(), decisiones=None,
-                 publicaciones: pub.Publicaciones | None = None) -> None:
+                 publicaciones: pub.Publicaciones | None = None, estado=None) -> None:
         self._telegram, self._autorizados = telegram, usuarios_autorizados
         self._decisiones, self._publicaciones = decisiones, publicaciones
+        self._estado = estado  # función que arma el texto de /estado
+        self._menu = MenuPublicaciones(publicaciones) if publicaciones is not None else None
 
     @property
     def secreto(self) -> str:
@@ -28,6 +42,9 @@ class DespachadorTelegram:
         ok, motivo = await self._telegram.registrar_webhook(url)
         if ok:
             log.info("Webhook de Telegram registrado")
+            con_menu, motivo_menu = await self._telegram.registrar_comandos(COMANDOS)
+            if not con_menu:
+                log.warning("No se pudo registrar el menú de comandos de Telegram (%s)", motivo_menu)
         else:
             log.warning("No se pudo registrar el webhook de Telegram (%s): los botones no van a responder", motivo)
         return ok, motivo
@@ -51,7 +68,7 @@ class DespachadorTelegram:
         pulsacion_id = str(pulsacion.get("id", ""))
         prefijo = str(pulsacion.get("data", "")).split(":", 1)[0]
         if (self._autorizados or prefijo in (PREFIJO_MODERACION, pub.PREFIJO)) and not self._autorizado(usuario_id):
-            await self._telegram.responder_pulsacion(pulsacion_id, "No estás autorizado/a para decidir.")
+            await self._telegram.responder_pulsacion(pulsacion_id, texto_no_autorizado(usuario_id), alerta=True)
             return
         if prefijo == PREFIJO_MODERACION and self._decisiones is not None:
             await self._decisiones.desde_telegram(actualizacion)
@@ -63,25 +80,67 @@ class DespachadorTelegram:
             await self._telegram.responder_pulsacion(pulsacion_id, "")
 
     async def _decidir_publicacion(self, pulsacion: dict, usuario_id: str, pulsacion_id: str, mensaje_id) -> None:
-        partes = str(pulsacion.get("data", "")).split(":")
+        datos = str(pulsacion.get("data", ""))
+        partes = datos.split(":")
+        mensaje_id = mensaje_id if isinstance(mensaje_id, int) else None
+        if len(partes) == 3 and partes[1] == "s" and pub.es_media_id(partes[2]):
+            respuesta = await self._publicaciones.enviar_siguiente("" if partes[2] == "0" else partes[2])
+            await self._telegram.responder_pulsacion(pulsacion_id, respuesta)
+            return
+        if (respuesta := await self._menu.pulsar(datos, mensaje_id)) is not None:
+            await self._telegram.responder_pulsacion(pulsacion_id, respuesta)
+            return
         if (len(partes) not in (3, 4) or partes[1] not in ("c", "n") or not pub.es_media_id(partes[2])
                 or (len(partes) == 4 and not _INTENTO.fullmatch(partes[3]))):
             await self._telegram.responder_pulsacion(pulsacion_id, "")
             return
         accion = self._publicaciones.confirmar if partes[1] == "c" else self._publicaciones.descartar
         intento = int(partes[3]) if len(partes) == 4 else None  # sin intento: botón de un aviso anterior a esta versión
-        resultado = await accion(partes[2], f"telegram:{usuario_id}", intento, mensaje_id if isinstance(mensaje_id, int) else None)
+        resultado = await accion(partes[2], f"telegram:{usuario_id}", intento, mensaje_id)
         await self._telegram.responder_pulsacion(pulsacion_id, resultado.mensaje)
 
     async def _mensaje(self, mensaje: dict) -> None:
         if str((mensaje.get("chat") or {}).get("id", "")) != self._telegram.chat_id:
             return
-        palabras = str(mensaje.get("text") or "").split()
-        if not palabras or not _COMANDO.fullmatch(palabras[0]) or self._publicaciones is None:
+        texto = str(mensaje.get("text") or "")
+        palabras = texto.split()
+        comando = _COMANDO.fullmatch(palabras[0]) if palabras else None
+        nombre = "ayuda" if comando and comando[1] == "start" else comando[1] if comando else ""
+        respondido = (mensaje.get("reply_to_message") or {}).get("message_id")
+        es_busqueda = bool(palabras) and comando is None and isinstance(respondido, int) and self._menu is not None
+        if not es_busqueda and (nombre not in COMANDOS or (nombre == "publicaciones" and self._publicaciones is None)):
             return
-        if mensaje.get("sender_chat") or not self._autorizado(str((mensaje.get("from") or {}).get("id", ""))):
+        usuario_id = str((mensaje.get("from") or {}).get("id", ""))
+        if mensaje.get("sender_chat"):
             await self._telegram.enviar("No autorizado.")
-            return
+        elif not self._autorizado(usuario_id):
+            await self._telegram.enviar(texto_no_autorizado(usuario_id))
+        elif es_busqueda:
+            if respuesta := await self._menu.buscar(respondido, texto):
+                await self._telegram.enviar(respuesta)
+        elif nombre == "publicaciones":
+            await self._buscar_publicaciones()
+        elif nombre == "pendientes":
+            await self._pendientes()
+        elif nombre == "estado" and self._estado is not None:
+            await self._telegram.enviar(await self._estado())
+        else:
+            await self._telegram.enviar(AYUDA)
+
+    async def _pendientes(self) -> None:
+        comentarios = await self._decisiones.contar_pendientes() if self._decisiones is not None else 0
+        publicaciones = await self._publicaciones.store.contar_por_decidir() if self._publicaciones is not None else 0
+        botones = []
+        if comentarios:
+            botones.append([(f"💬 Comentarios ({comentarios})", dato("n", "0"))])
+        if publicaciones:
+            botones.append([(f"📌 Publicaciones ({publicaciones})", f"{pub.PREFIJO}:s:0")])
+        if botones:
+            await self._telegram.enviar_con_botones("Esto espera una decisión. Se muestra de a uno.", botones)
+        else:
+            await self._telegram.enviar("No hay nada pendiente.")
+
+    async def _buscar_publicaciones(self) -> None:
         if self._publicaciones.ocupado:
             await self._telegram.enviar("Ya hay una búsqueda de publicaciones en curso.")
             return
