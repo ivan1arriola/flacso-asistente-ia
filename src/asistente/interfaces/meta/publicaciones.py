@@ -248,13 +248,39 @@ class Publicaciones:
             fila = await self.store.siguiente_por_decidir(despues_de)
             if fila is None:
                 return "No quedan más publicaciones pendientes."
-            publicacion_id = fila["publicacion_id"]
-            await self.store.reponer(publicacion_id)
-            if not await self.avisar(publicacion_id, con_siguiente=True):
-                return "No pude mandar esa publicación. Probá de nuevo con /pendientes."
-            if fila["mensaje_id"]:
-                await self._cerrar_aviso(fila, f"⚠️ {REEMPLAZADO}", fila["mensaje_id"], con_botones=False)
-            return ""
+            return await self._reenviar(fila)
+
+    async def _reenviar(self, fila: dict) -> str:
+        await self.store.reponer(fila["publicacion_id"])
+        if not await self.avisar(fila["publicacion_id"], con_siguiente=True):
+            return "No pude mandar esa publicación. Probá de nuevo con /pendientes."
+        if fila["mensaje_id"]:
+            await self._cerrar_aviso(fila, f"⚠️ {REEMPLAZADO}", fila["mensaje_id"], con_botones=False)
+        return ""
+
+    async def abrir(self, publicacion_id: str) -> str:
+        """Manda la publicación a Telegram para vincularla. Una ya resuelta se muestra como está, sin reabrirla."""
+        async with self.candado:
+            fila = await self.store.obtener(publicacion_id)
+            if fila is None:
+                return "No encontré esa publicación."
+            if fila["estado"] not in ("etiquetada", "sin_vinculo"):
+                return await self._reenviar(fila)
+            texto = self._texto_resuelta(fila, await self._linea_resuelta(fila))
+            mensaje_id, motivo = await self.telegram.enviar_con_botones(texto, [[self._boton_corregir(fila)]])
+            return "" if mensaje_id is not None else f"Telegram no aceptó el mensaje ({motivo})."
+
+    async def abrir_enlace(self, codigo: str) -> str:
+        """Abre la publicación de un enlace de Instagram; si no estaba guardada, la busca entre las de la cuenta."""
+        fila = await self.store.por_codigo(codigo)
+        if fila:
+            return await self.abrir(fila["publicacion_id"])
+        publicacion = await self.instagram.obtener_publicacion(codigo, por_codigo=True)
+        if publicacion is None or not es_media_id(publicacion.id):
+            return "No encontré esa publicación entre las últimas de la cuenta de Instagram."
+        await self.store.insertar(publicacion.id, publicacion.permalink, " ".join(publicacion.titulo.split()),
+                                  _fecha(publicacion.fecha))
+        return await self.abrir(publicacion.id)
 
     async def avisar(self, publicacion_id: str, con_siguiente: bool = False) -> bool:
         """Manda el aviso si logra reclamar la publicación. Si algo falla, vuelve a «pendiente»."""
@@ -320,21 +346,30 @@ class Publicaciones:
         nombres += [next((f"{e.titulo} (evento)" for e in proximos if e.id == i), f"evento #{i}") for i in fila["eventos"]]
         return " · ".join(nombres)
 
+    @staticmethod
+    def _texto_resuelta(fila: dict, linea: str) -> str:
+        return f"📌 «{fila['epigrafe'][:200] or 'sin epígrafe'}»\n{fila['enlace']}\n\n{linea}"
+
+    @staticmethod
+    def _boton_corregir(fila: dict) -> tuple[str, str]:
+        rotulo = "🔎 Vincular" if fila["estado"] == "sin_vinculo" else "✏️ Corregir"
+        return rotulo, f"{PREFIJO}:r:{fila['publicacion_id']}:{fila['intento']}"
+
     async def _cerrar_aviso(self, fila: dict, linea: str, mensaje_id: int | None = None, con_botones: bool = True) -> None:
         mensaje_id = mensaje_id or fila["mensaje_id"]
         if not mensaje_id:
             return
-        texto = f"📌 «{fila['epigrafe'][:200] or 'sin epígrafe'}»\n{fila['enlace']}\n\n{linea}"
         botones = None
         if con_botones:
-            corregir = ("✏️ Corregir", f"{PREFIJO}:r:{fila['publicacion_id']}:{fila['intento']}")
-            botones = [[corregir], *await self.fila_siguiente(fila["publicacion_id"])]
-        ok, motivo = await self.telegram.editar(mensaje_id, texto, botones)
+            botones = [[self._boton_corregir(fila)], *await self.fila_siguiente(fila["publicacion_id"])]
+        ok, motivo = await self.telegram.editar(mensaje_id, self._texto_resuelta(fila, linea), botones)
         if not ok:
             log.warning("No se pudo actualizar el aviso de la publicación (%s)", motivo)
 
     async def _linea_resuelta(self, fila: dict) -> str:
         quien = fila["actualizado_por"]
+        if not quien:
+            return "∅ Sin vínculo: era vieja cuando se encontró y no se preguntó por ella."
         nombres = await self.nombres(fila) if fila["estado"] == "etiquetada" else ""
         return f"✅ Vinculada por {quien}: {nombres}" if nombres else f"∅ Sin vínculo, marcada por {quien}."
 

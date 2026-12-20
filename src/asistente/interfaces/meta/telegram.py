@@ -7,6 +7,7 @@ import logging
 import re
 
 from asistente.interfaces.meta import publicaciones as pub
+from asistente.interfaces.meta.lista_publicaciones import ListaPublicaciones, codigo_en
 from asistente.interfaces.meta.menu_publicaciones import MenuPublicaciones
 from asistente.interfaces.meta.moderacion import PREFIJO as PREFIJO_MODERACION
 from asistente.interfaces.meta.moderacion import dato, texto_no_autorizado
@@ -17,6 +18,7 @@ TEXTO_FALLO = "Algo falló y no pude completarlo. Mirá con /pendientes cómo qu
 _COMANDO = re.compile(r"/([a-z]+)(?:@\w+)?")
 COMANDOS = {
     "pendientes": "Ver lo que espera una decisión",
+    "ver": "Ver todas las publicaciones y vincularlas a mano",
     "publicaciones": "Buscar publicaciones nuevas",
     "estado": "Ver si el asistente está funcionando",
     "ayuda": "Ver qué se puede hacer desde acá",
@@ -24,6 +26,7 @@ COMANDOS = {
 AYUDA = "\n".join([
     "Qué podés hacer desde acá:", "", *(f"/{c}: {d.lower()}" for c, d in COMANDOS.items()), "",
     "Para vincular una publicación, tocá «Elegir» o respondé a su aviso con parte del nombre del programa.",
+    "Para abrir una en particular, pegá su enlace de Instagram.",
 ])
 
 
@@ -34,6 +37,7 @@ class DespachadorTelegram:
         self._decisiones, self._publicaciones = decisiones, publicaciones
         self._estado = estado  # función que arma el texto de /estado
         self._menu = MenuPublicaciones(publicaciones) if publicaciones is not None else None
+        self._lista = ListaPublicaciones(publicaciones) if publicaciones is not None else None
 
     @property
     def secreto(self) -> str:
@@ -99,9 +103,10 @@ class DespachadorTelegram:
             respuesta = await self._publicaciones.enviar_siguiente("" if partes[2] == "0" else partes[2])
             await self._telegram.responder_pulsacion(pulsacion_id, respuesta)
             return
-        if (respuesta := await self._menu.pulsar(datos, mensaje_id)) is not None:
-            await self._telegram.responder_pulsacion(pulsacion_id, respuesta)
-            return
+        for parte in (self._menu, self._lista):
+            if (respuesta := await parte.pulsar(datos, mensaje_id)) is not None:
+                await self._telegram.responder_pulsacion(pulsacion_id, respuesta)
+                return
         if (len(partes) not in (3, 4) or partes[1] not in ("c", "n") or not pub.es_media_id(partes[2])
                 or (len(partes) == 4 and not _INTENTO.fullmatch(partes[3]))):
             await self._telegram.responder_pulsacion(pulsacion_id, "")
@@ -119,19 +124,26 @@ class DespachadorTelegram:
         comando = _COMANDO.fullmatch(palabras[0]) if palabras else None
         nombre = "ayuda" if comando and comando[1] == "start" else comando[1] if comando else ""
         respondido = (mensaje.get("reply_to_message") or {}).get("message_id")
+        codigo = codigo_en(texto) if comando is None and self._publicaciones is not None else ""
         es_busqueda = bool(palabras) and comando is None and isinstance(respondido, int) and self._menu is not None
-        if not es_busqueda and (nombre not in COMANDOS or (nombre == "publicaciones" and self._publicaciones is None)):
+        if not codigo and not es_busqueda and (
+                nombre not in COMANDOS or (nombre in ("publicaciones", "ver") and self._publicaciones is None)):
             return
         usuario_id = str((mensaje.get("from") or {}).get("id", ""))
         if mensaje.get("sender_chat"):
             await self._telegram.enviar("No autorizado.")
         elif not self._autorizado(usuario_id):
             await self._telegram.enviar(texto_no_autorizado(usuario_id))
+        elif codigo:
+            if respuesta := await self._publicaciones.abrir_enlace(codigo):
+                await self._telegram.enviar(respuesta)
         elif es_busqueda:
             if respuesta := await self._menu.buscar(respondido, texto):
                 await self._telegram.enviar(respuesta)
         elif nombre == "publicaciones":
             await self._buscar_publicaciones()
+        elif nombre == "ver":
+            await self._lista.enviar()
         elif nombre == "pendientes":
             await self._pendientes()
         elif nombre == "estado" and self._estado is not None:
