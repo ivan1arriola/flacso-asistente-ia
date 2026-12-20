@@ -64,7 +64,7 @@ class MenuPublicaciones:
             if fila["estado"] == "pendiente":
                 return SIN_AVISO
             if fila["estado"] not in ("preguntada", "avisando"):
-                return f"{RESUELTA} Para cambiarla, tocá «Corregir»."
+                return f"{RESUELTA} Para cambiarla, tocá el botón de su mensaje."
             candidatos, fallas = [], []
             for letra in _TIPO:
                 try:
@@ -96,7 +96,9 @@ class MenuPublicaciones:
         if not await self._s.store.reabrir(publicacion_id, intento, mensaje_id):
             return "Esa publicación ya cambió. Usá /pendientes."
         fila = await self._s.store.obtener(publicacion_id)
-        if await self._resumen(fila, mensaje_id):
+        # Sin nada vinculado solo queda elegir: se ahorra un toque.
+        hay = any(sugerido_de(fila).values())
+        if await (self._resumen(fila, mensaje_id) if hay else self._editar(fila, mensaje_id, self._categorias(fila))):
             return "La reabrí, pero no pude actualizar el mensaje. Usá /pendientes."
         return "Reabierta. Hasta que confirmes, el asistente no usa su vínculo."
 

@@ -281,6 +281,9 @@ y la IA de Gemini) y los manda a un chat de Telegram **con tres botones**: 🙈 
 **Qué se puede hacer desde Telegram** (solo usuarios autorizados; a los demás el bot les muestra su ID para pedir el alta en el panel)
 - `/pendientes`: cuenta lo que espera una decisión y lo muestra de a uno, con «Siguiente». Al volver a mandar un aviso, el anterior
   queda sin botones.
+- `/ver`: lista todas las publicaciones (pendientes, vinculadas y sin vínculo), de a 8. Un número abre la publicación; una ya resuelta se
+  muestra como está y solo se reabre con «Vincular» o «Corregir». Pegar un enlace de Instagram abre esa publicación; si no estaba
+  guardada, se busca entre las últimas 50 de la cuenta. Las de Facebook aparecen en la lista, pero no se abren por enlace.
 - `/publicaciones`: busca publicaciones nuevas. `/estado`: Gemini, Meta, botones de Telegram y pendientes (solo lectura). `/ayuda`.
 - **Vincular una publicación**: «Confirmar» acepta lo sugerido. «Elegir» permite marcar uno o varios posgrados, seminarios o eventos.
   También se puede responder al aviso con parte del nombre o la sigla. Nada queda vinculado hasta tocar «Confirmar».

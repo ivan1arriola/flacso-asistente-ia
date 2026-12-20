@@ -194,6 +194,29 @@ class PublicacionStore:
         async with self._engine.connect() as conn:
             return await conn.scalar(select(func.count()).where(publicaciones.c.estado.in_(_POR_DECIDIR)))
 
+    async def contar_por_estado(self) -> dict[str, int]:
+        await self.inicializar()
+        c = publicaciones.c
+        async with self._engine.connect() as conn:
+            return {e: n for e, n in await conn.execute(select(c.estado, func.count()).group_by(c.estado))}
+
+    async def pagina(self, estados: tuple[str, ...], desde: int, cantidad: int) -> list[dict]:
+        """Las publicadas más recientemente primero; sin fecha de publicación cuenta la de alta."""
+        await self.inicializar()
+        c = publicaciones.c
+        consulta = select(publicaciones).where(c.estado.in_(estados)).order_by(
+            func.coalesce(c.fecha, c.creado_en).desc(), c.publicacion_id.desc()).offset(desde).limit(cantidad)
+        async with self._engine.connect() as conn:
+            return [dict(f) for f in (await conn.execute(consulta)).mappings()]
+
+    async def por_codigo(self, codigo: str) -> dict | None:
+        """La publicación cuyo enlace lleva ese código de Instagram (distingue mayúsculas)."""
+        await self.inicializar()
+        consulta = select(publicaciones).where(publicaciones.c.enlace.contains(codigo, autoescape=True))
+        async with self._engine.connect() as conn:
+            filas = (await conn.execute(consulta)).mappings().all()
+        return next((dict(f) for f in filas if codigo_de_publicacion(f["enlace"], solo_enlace=True) == codigo), None)
+
     async def siguiente_por_decidir(self, despues_de: str = "") -> dict | None:
         """La más nueva que espera una decisión; con `despues_de`, la que le sigue aunque aquella ya esté resuelta."""
         anterior = await self.obtener(despues_de) if despues_de else None
