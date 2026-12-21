@@ -16,43 +16,72 @@
   document.addEventListener("click", function (ev) {
     var btn = ev.target.closest(".btn-cerrar-alerta");
     if (btn) {
-      var alerta = btn.closest(".alerta, .alerta-envios, .aviso-info");
+      var alerta = btn.closest(".alerta, .aviso-info");
       if (alerta) {
         alerta.remove();
       }
     }
   });
 
+  // Secretos: «Reemplazar» abre el campo; «Cancelar» lo vuelve a cerrar y descarta lo escrito.
+  var editarSecreto = function (boton, abrir) {
+    var control = document.getElementById(boton.getAttribute("aria-controls"));
+    var opciones = boton.closest(".campo-config").querySelector(".campo-opciones");
+    control.disabled = control.hidden = !abrir;
+    if (!abrir) control.value = "";
+    boton.firstElementChild.textContent = abrir ? "Cancelar" : boton.dataset.editarConfig;
+    if (opciones) {
+      opciones.hidden = !abrir;
+      opciones.querySelectorAll("input").forEach(function (casilla) {
+        casilla.disabled = !abrir;
+        if (!abrir) casilla.checked = false;
+      });
+    }
+    (abrir ? control : boton).focus();
+  };
+
   document.addEventListener("click", function (ev) {
     var boton = ev.target.closest("[data-editar-config]");
     if (!boton) return;
-
     var control = document.getElementById(boton.getAttribute("aria-controls"));
-    var opciones = boton.closest(".campo-config").querySelector(".campo-opciones");
-    var editar = control.disabled;
-    control.disabled = !editar;
-    boton.firstElementChild.textContent = editar ? "Cancelar" : boton.dataset.editarConfig;
-
-    if (opciones) {
-      opciones.hidden = !editar;
-      opciones.querySelectorAll("input").forEach(function (casilla) {
-        casilla.disabled = !editar;
-        if (!editar) casilla.checked = casilla.defaultChecked;
-      });
-    }
-
-    if (editar) {
-      control.focus();
-      return;
-    }
-    if (control instanceof HTMLSelectElement) {
-      var opcion = control.querySelector("option[selected]");
-      control.selectedIndex = opcion ? opcion.index : 0;
-    } else {
-      control.value = control.defaultValue;
-    }
-    boton.focus();
+    editarSecreto(boton, control.disabled);
+    contarCambios();
   });
+
+  // Configuración: la barra «Guardar» aparece solo cuando algo difiere de lo cargado.
+  var formConfig = document.querySelector("form[data-config]");
+  var contarCambios = function () {
+    if (!formConfig) return;
+    var n = 0;
+    Array.prototype.forEach.call(formConfig.elements, function (el) {
+      if (el.disabled || !el.name || el.name === "csrf" || el.name === "confirmar" || el.name === "confirmacion") return;
+      if (el.type === "checkbox") {
+        if (el.checked !== el.defaultChecked) n++;
+      } else if (el.tagName === "SELECT") {
+        var inicial = Array.prototype.findIndex.call(el.options, function (o) { return o.defaultSelected; });
+        if (el.selectedIndex !== Math.max(inicial, 0)) n++;
+      } else if (el.tagName === "INPUT" && el.value !== el.defaultValue) {
+        n++;
+      }
+    });
+    var barra = formConfig.querySelector("[data-barra-guardar]");
+    barra.hidden = n === 0;
+    barra.querySelector("[data-contador]").textContent = n === 1 ? "1 cambio sin guardar" : n + " cambios sin guardar";
+  };
+  if (formConfig) {
+    formConfig.addEventListener("input", contarCambios);
+    formConfig.addEventListener("change", contarCambios);
+    formConfig.addEventListener("reset", function () {
+      window.setTimeout(function () {
+        formConfig.querySelectorAll("[data-editar-config]").forEach(function (boton) {
+          var control = document.getElementById(boton.getAttribute("aria-controls"));
+          if (!control.disabled) editarSecreto(boton, false);
+        });
+        contarCambios();
+      }, 0);
+    });
+    contarCambios();
+  }
 
   // Probar chat: manda el mensaje al bot en modo prueba y dibuja la respuesta.
   var chat = document.getElementById("chat-ventana");

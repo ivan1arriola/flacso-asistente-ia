@@ -300,8 +300,9 @@ async def test_configuracion_cuando_se_arma_ordena_los_grupos_y_explica_cada_aju
     zona = pagina.split("<legend>Zona de riesgo</legend>")[1].split("</fieldset>")[0]
     assert 'name="v__meta_send_enabled"' in zona and 'name="confirmacion"' in zona
     avanzado = pagina.split("<legend>Avanzado</legend>")[1].split("</fieldset>")[0]
-    assert "Sesión sin actividad (días)" in avanzado and 'name="v__session_idle_ttl_seconds" value="180"' in avanzado
-    assert 'aria-describedby="estado-freno_mensajes ayuda-freno_mensajes"' in pagina
+    assert "Sesión sin actividad</label>" in avanzado and 'name="v__session_idle_ttl_seconds" value="180"' in avanzado
+    assert re.search(r'name="v__session_idle_ttl_seconds"[^>]*><span class="campo-unidad">días</span>', avanzado)
+    assert 'aria-describedby="ayuda-freno_mensajes"' in pagina
     for variable in EDITABLES:
         assert f'name="v__{variable}"' in pagina
 

@@ -221,7 +221,8 @@ def _aviso_estado(sesion: SesionVista, seccion: str) -> str:
         lineas.append(("aviso", f"<strong>En pausa{desde}.</strong> No se contesta ningún mensaje.",
                        _form_pausa(sesion, seccion, "reanudar") if admin else ""))
     elif e.envios:
-        lineas.append(("ok", "<strong>Respondiendo</strong>", _form_pausa(sesion, seccion, "pausar") if admin else ""))
+        lineas.append(("ok", "<strong>Respondiendo</strong> · envíos reales",
+                       _form_pausa(sesion, seccion, "pausar") if admin else ""))
     if not e.envios:
         lineas.append(("aviso", "<strong>Modo prueba:</strong> no se envía nada · "
                        '<a href="/admin/configuracion">Ver «Envíos reales»</a>',
@@ -766,65 +767,69 @@ def _valor_config_lectura(valor: str, secreto: bool) -> str:
     return _estado_valor_config(definido, secreto)
 
 
-def _control_config(c: CampoConfig) -> str:
+def _control_config(c: CampoConfig, ayuda: bool) -> str:
+    """Los secretos arrancan ocultos y bloqueados (se abren con «Reemplazar»); el resto se edita directo."""
     nombre = f"v__{c.variable}"
     ident = f"cfg-{c.variable}"
-    ayuda = f" ayuda-{c.variable}" if _AYUDA_CONFIG.get(c.variable) else ""
-    descripcion = f'aria-describedby="estado-{c.variable}{ayuda}"'
+    descripcion = f' aria-describedby="ayuda-{c.variable}"' if ayuda else ""
     if c.tipo == "secreto":
         return (
-            f'<input id="{ident}" type="password" name="{nombre}" autocomplete="new-password" '
-            f'{descripcion} disabled>'
+            f'<input id="{ident}" type="password" name="{nombre}" autocomplete="new-password"{descripcion} '
+            'placeholder="Valor nuevo" disabled hidden>'
         )
     if c.tipo in ("bool", "opcion"):
         valores = (("true", "Sí"), ("false", "No")) if c.tipo == "bool" else tuple((o, o) for o in c.opciones)
         opciones = "".join(
             f'<option value="{_esc(v)}"{" selected" if v == c.valor else ""}>{_esc(t)}</option>' for v, t in valores
         )
-        return f'<select id="{ident}" name="{nombre}" {descripcion} disabled>{opciones}</select>'
+        return f'<select id="{ident}" name="{nombre}"{descripcion}>{opciones}</select>'
     modo = ' inputmode="decimal"' if c.tipo == "numero" else ""
     return (f'<input id="{ident}" type="text" name="{nombre}" value="{_esc(c.valor)}"{modo} '
-            f'autocomplete="off" {descripcion} disabled>')
+            f'autocomplete="off"{descripcion}>')
 
 
 def _campo_config(c: CampoConfig, valores: dict[str, str] | None = None) -> str:
+    """Una fila: etiqueta y ayuda a la izquierda, control a la derecha. El nombre técnico solo queda en el title."""
     etiqueta = _ETIQUETAS_CONFIG.get(c.variable, c.variable)
-    if c.unidad:
-        etiqueta += f" ({c.unidad}s)"
     variable = _esc(c.variable)
     secreto = c.tipo == "secreto"
     definido = _valor_config_definido(c.valor, secreto)
-    accion = "Redefinir" if definido else "Definir"
     ayuda = _AYUDA_CONFIG.get(c.variable, "").format_map(valores or {})
     if c.defecto != "" and not secreto:
         defecto = {"true": "Sí", "false": "No"}.get(c.defecto) if c.tipo == "bool" else _con_unidad(c.defecto, c.unidad)
         ayuda += f" Por defecto: {defecto}."
-    opciones = []
-    if secreto and definido:
-        opciones.append(
-            '<span class="ayuda-campo">Dejá el campo vacío para conservarlo.</span>'
+    ayuda = ayuda.strip()
+    control = _control_config(c, bool(ayuda))
+    extra = ""
+    if secreto:
+        accion = "Reemplazar" if definido else "Cargar"
+        control = (
+            f'<span class="estado-tag{" estado-activo" if definido else ""}" id="estado-{variable}">'
+            f'{"Configurado" if definido else "Sin configurar"}</span>'
+            f'<button type="button" class="btn-secundario btn-chico" data-editar-config="{accion}" '
+            f'aria-controls="cfg-{variable}"><span>{accion}</span>'
+            f'<span class="visualmente-oculto"> {_esc(etiqueta)}</span></button>{control}'
+        )
+        borrar = (
             f'<label class="casilla"><input type="checkbox" name="borrar__{variable}" value="si" disabled>'
-            "Dejar el valor sin definir</label>"
+            "Dejarlo sin configurar</label>" if definido else ""
         )
+        extra = (f'<div class="campo-opciones" hidden><span class="ayuda-campo">'
+                 f'{"Al guardar, el valor nuevo reemplaza al actual." if definido else "Se guarda al tocar «Guardar»."}'
+                 f'</span>{borrar}</div>')
+    elif c.unidad:
+        control += f'<span class="campo-unidad">{_esc(c.unidad)}s</span>'
     if c.origen == "panel":
-        opciones.append(
-            f'<label class="casilla"><input type="checkbox" name="restaurar__{variable}" value="si" disabled>'
-            "Usar el valor de la configuración base</label>"
-        )
-    acciones = f'<div class="campo-opciones" hidden>{"".join(opciones)}</div>' if opciones else ""
+        extra += (f'<label class="casilla"><input type="checkbox" name="restaurar__{variable}" value="si">'
+                  "Cambiado en el panel · volver al valor base</label>")
     return (
         '<div class="campo-config">'
-        f'<label for="cfg-{variable}">'
-        f'<span class="etiqueta-nombre">{_esc(etiqueta)}</span>'
-        f'<span class="ayuda-campo"><code>{_esc(c.variable.upper())}</code></span></label>'
-        + (f'<p class="ayuda-campo" id="ayuda-{variable}">{_esc(ayuda.strip())}</p>' if ayuda.strip() else "")
-        + f'<div class="campo-estado" id="estado-{variable}">'
-        f'{_estado_valor_config(definido, secreto)}'
-        f' <span>{_origen_config(c)}</span></div>'
-        f'<div class="campo-entrada">{_control_config(c)}'
-        f'<button type="button" class="btn-secundario" data-editar-config="{accion}" aria-controls="cfg-{variable}">'
-        f'<span>{accion}</span><span class="visualmente-oculto"> {_esc(etiqueta)}</span></button></div>'
-        f'{acciones}'
+        '<div class="campo-textos">'
+        f'<label for="cfg-{variable}" class="etiqueta-nombre" title="{_esc(c.variable.upper())}">{_esc(etiqueta)}</label>'
+        + (f'<p class="ayuda-campo" id="ayuda-{variable}">{_esc(ayuda)}</p>' if ayuda else "")
+        + '</div>'
+        f'<div class="campo-entrada">{control}</div>'
+        f'{extra}'
         "</div>"
     )
 
@@ -840,31 +845,9 @@ def vista_configuracion(
     ia=None,
 ) -> str:
     """Configuración: un admin la cambia (se aplica sin reiniciar); los demás la ven."""
-    envios = any(c.variable == "meta_send_enabled" and c.valor == "true" for c in campos)
+    # El estado (respondiendo, pausa, modo prueba) ya lo da el aviso fijo de _marco: acá no se repite.
     partes = [_banner_ia(ia)] if ia is not None and ia.ok is False else []
-    if envios:
-        partes.append(
-            '<div class="alerta-envios" role="status">'
-            f'<span class="alerta-icono">{_svg_alerta_peligro()}</span>'
-            '<div class="alerta-contenido">'
-            "<strong>Envíos reales activados:</strong> el bot manda mensajes y registra pedidos de más información de verdad."
-            '</div>'
-            '<button type="button" class="btn-cerrar-alerta" aria-label="Cerrar aviso">&times;</button>'
-            '</div>'
-        )
     if editable:
-        partes.append(
-            '<div class="aviso-info" role="status">'
-            f'<span class="alerta-icono">{_svg_info()}</span>'
-            '<div class="alerta-contenido">'
-            "Los cambios se validan y se aplican sin reiniciar el servicio. Si cambiás Gemini, se prueba la conexión. "
-            "Los valores del panel tienen prioridad sobre la configuración base (variables del servidor y valores predeterminados). "
-            "<strong>Guardar reinicia la recepción de mensajes y comentarios.</strong> "
-            "Los mensajes en curso pasan a revisión si no terminan en 30 segundos."
-            '</div>'
-            '<button type="button" class="btn-cerrar-alerta" aria-label="Cerrar aviso">&times;</button>'
-            '</div>'
-        )
         grupos: dict[str, list[CampoConfig]] = {g: [] for g in GRUPOS}
         for c in campos:
             grupos.setdefault(c.grupo, []).append(c)
@@ -877,7 +860,6 @@ def vista_configuracion(
             '<fieldset class="panel-config canal-en-proceso" aria-disabled="true">'
             '<legend>WhatsApp</legend>'
             '<details class="config-desplegable"><summary class="seccion-cabecera">'
-            f'<div class="seccion-icono">{_svg_icono_seccion("WhatsApp")}</div>'
             '<div class="seccion-textos">'
             '<h2 class="seccion-titulo">WhatsApp</h2>'
             f'<p class="seccion-subtitulo">{_esc(_SUBTITULOS_CONFIG["WhatsApp"])}</p>'
@@ -895,7 +877,6 @@ def vista_configuracion(
                 continue
             cabecera = (
                 '<summary class="seccion-cabecera">'
-                f'<div class="seccion-icono">{_svg_icono_seccion(grupo)}</div>'
                 '<div class="seccion-textos">'
                 f'<h2 class="seccion-titulo">{_esc(grupo)}</h2>'
                 f'<p class="seccion-subtitulo">{_esc(_SUBTITULOS_CONFIG.get(grupo, ""))}</p>'
@@ -917,7 +898,7 @@ def vista_configuracion(
                 )
             if grupo == GRUPOS[0]:
                 extra = (
-                    '<div class="campo-config"><label class="casilla"><input type="checkbox" name="confirmar" value="si"> '
+                    '<div class="campo-nota"><label class="casilla"><input type="checkbox" name="confirmar" value="si"> '
                     "Confirmo que se vuelve a contestar</label>"
                     '<span class="ayuda-campo">Tildala solo si cambiás «Pausar todas las respuestas» de Sí a No.</span></div>'
                 )
@@ -946,13 +927,19 @@ def vista_configuracion(
             if grupo == "Facebook (Messenger)":
                 bloques.append(whatsapp)
 
+        # Sin JS la barra queda siempre visible; admin.js la oculta hasta que haya un cambio.
         partes.append(
-            '<form method="post" action="/admin/configuracion">'
+            '<form method="post" action="/admin/configuracion" class="form-config" data-config>'
             f'<input type="hidden" name="csrf" value="{_esc(sesion.csrf)}">'
             f'{"".join(bloques)}'
-            '<div class="acciones-formulario">'
-            f'<button type="submit" class="btn-guardar">{_svg_guardar()}<span>Aplicar cambios</span></button>'
-            '</div>'
+            '<div class="barra-guardar" data-barra-guardar role="region" aria-label="Guardar cambios">'
+            '<p><strong data-contador>Cambios sin guardar</strong> '
+            '<span class="texto-suave">Se aplican sin reiniciar. Guardar reinicia la recepción de mensajes y comentarios: '
+            "lo que siga en curso a los 30 segundos pasa a revisión.</span></p>"
+            '<div class="barra-guardar-botones">'
+            '<button type="reset" class="btn-secundario">Descartar</button>'
+            f'<button type="submit" class="btn-guardar">{_svg_guardar()}<span>Guardar</span></button>'
+            '</div></div>'
             "</form>"
         )
     else:
@@ -997,16 +984,15 @@ def vista_configuracion(
         for variable, valor, nota in fijas
     )
     partes.append(
-        '<section class="panel-config">'
-        '<div class="seccion-cabecera">'
-        f'<div class="seccion-icono">{_svg_icono_seccion("Solo por SSH")}</div>'
+        '<section class="panel-config"><details class="config-desplegable">'
+        '<summary class="seccion-cabecera">'
         '<div class="seccion-textos">'
         '<h2 class="seccion-titulo">Solo por SSH</h2>'
         f'<p class="seccion-subtitulo">{_esc(_SUBTITULOS_CONFIG["Solo por SSH"])}</p>'
         '</div>'
-        '</div>'
+        '</summary>'
         '<table class="tabla-responsiva"><thead><tr><th>Variable</th><th>Valor actual</th><th>Nota</th></tr></thead>'
-        f"<tbody>{filas_fijas}</tbody></table></section>"
+        f"<tbody>{filas_fijas}</tbody></table></details></section>"
     )
 
     if historial:
@@ -1020,16 +1006,15 @@ def vista_configuracion(
             for h in historial
         )
         partes.append(
-            '<section class="panel-config">'
-            '<div class="seccion-cabecera">'
-            f'<div class="seccion-icono">{_svg_icono_seccion("Últimos cambios")}</div>'
+            '<section class="panel-config"><details class="config-desplegable">'
+            '<summary class="seccion-cabecera">'
             '<div class="seccion-textos">'
             '<h2 class="seccion-titulo">Últimos cambios</h2>'
             f'<p class="seccion-subtitulo">{_esc(_SUBTITULOS_CONFIG["Últimos cambios"])}</p>'
             '</div>'
-            '</div>'
+            '</summary>'
             '<table class="tabla-responsiva"><thead><tr><th>Fecha (UTC)</th><th>Usuario</th><th>Variable</th>'
-            f"<th>Acción</th></tr></thead><tbody>{filas_historial}</tbody></table></section>"
+            f"<th>Acción</th></tr></thead><tbody>{filas_historial}</tbody></table></details></section>"
         )
     return _marco(
         sesion,

@@ -770,29 +770,50 @@ fieldset.panel-config > legend {
   font-size: 0.88rem;
 }
 
+.form-config {
+  max-width: 880px;
+}
+
+/* Un ajuste por fila: textos a la izquierda, control a la derecha; en el celular se apilan. */
 .campos-config {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px 20px;
-}
-
-@media (max-width: 960px) {
-  .campos-config {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 640px) {
-  .campos-config {
-    grid-template-columns: 1fr;
-  }
 }
 
 .campo-config {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(200px, 300px);
+  column-gap: 24px;
+  row-gap: 6px;
+  align-items: start;
+  padding: 14px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.campo-config:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.campo-config > .casilla,
+.campo-config > .campo-opciones {
+  grid-column: 2;
+}
+
+@media (max-width: 640px) {
+  .campo-config {
+    grid-template-columns: 1fr;
+  }
+  .campo-config > .casilla,
+  .campo-config > .campo-opciones {
+    grid-column: 1;
+  }
+}
+
+.campo-textos {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 0;
+  gap: 2px;
+  min-width: 0;
 }
 
 .campo-config label {
@@ -800,25 +821,79 @@ fieldset.panel-config > legend {
   cursor: pointer;
 }
 
-.campo-estado {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  font-size: 0.82rem;
-  color: var(--text-muted);
-}
-
 .campo-entrada {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
 }
 
-.campo-entrada > button {
-  min-height: 44px;
-  padding-inline: 10px;
-  font-size: 0.82rem;
+.campo-entrada > input {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+/* Sí/No, opciones y números: ancho fijo, así la columna de controles queda alineada. */
+.campo-config .campo-entrada > select,
+.campo-config .campo-entrada > input[inputmode="decimal"] {
+  flex: 0 0 120px;
+  width: 120px;
+}
+
+.campo-nota {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.form-config ~ .panel-config {
+  max-width: 880px;
+}
+
+.form-config .panel-config {
+  padding: 16px 20px;
+  margin-bottom: 12px;
+}
+
+.campo-unidad {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+/* Aparece solo con cambios (admin.js); queda pegada abajo mientras se edita. */
+.barra-guardar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-top: 8px;
+  padding: 12px 16px;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.25);
+}
+
+.barra-guardar[hidden] {
+  display: none;
+}
+
+.barra-guardar p {
+  margin: 0;
+  flex: 1 1 280px;
+  font-size: 0.88rem;
+}
+
+.barra-guardar-botones {
+  display: flex;
+  gap: 8px;
 }
 
 .etiqueta-nombre {
@@ -830,13 +905,6 @@ fieldset.panel-config > legend {
 .campo-config .ayuda-campo {
   display: block;
   margin-top: 1px;
-}
-
-.campo-config .ayuda-campo code {
-  font-size: 0.76rem;
-  color: var(--text-muted);
-  overflow-wrap: anywhere;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 .campo-config input[type="text"],
@@ -857,12 +925,6 @@ fieldset.panel-config > legend {
   border-color: #3b82f6;
   box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.25);
   outline: none;
-}
-
-.campo-config .campo-entrada > :disabled {
-  background: var(--surface-alt);
-  opacity: 1;
-  -webkit-text-fill-color: var(--text);
 }
 
 .campo-opciones {
@@ -935,31 +997,6 @@ label.casilla.casilla-peligro {
 
 .btn-guardar:active {
   transform: translateY(0);
-}
-
-.alerta-envios {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  background: var(--error-bg);
-  border: 1px solid var(--error-border);
-  color: var(--error-text);
-  padding: 12px 16px;
-  border-radius: 10px;
-  margin: 0 0 18px;
-  box-shadow: var(--shadow);
-}
-
-.alerta-envios .alerta-icono {
-  display: flex;
-  align-items: center;
-  color: #f87171;
-  flex-shrink: 0;
-}
-
-.alerta-envios .alerta-contenido {
-  flex: 1;
-  font-size: 0.92rem;
 }
 
 .btn-cerrar-alerta {
