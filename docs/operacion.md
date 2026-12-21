@@ -351,6 +351,10 @@ corresponde cada publicación. A los anuncios activos no se les aplica el corte 
 después con el token de la Página. Si falla, el barrido de Instagram sigue igual y el panel muestra «Anuncios (código)».
 Se eligió `ads_read` en lugar de `/{page-id}/ads_posts`, que exige `ads_management` (permite modificar campañas).
 
+### Permisos del token de la Página
+
+`/estado` consulta a Meta (`debug_token` del propio token) qué permisos tiene el token de la Página y avisa cuáles faltan y para qué sirven: `pages_messaging`, `pages_read_engagement`, `pages_manage_engagement` (responder, ocultar y eliminar comentarios), `pages_manage_metadata` y `pages_show_list`. También avisa si el token vence en menos de 7 días. Instagram no permite esta consulta. Si falta un permiso, generá un token nuevo con todos (mejor de un usuario del sistema, que no vence) y cargalo en el panel.
+
 ## Modo prueba
 
 Sin `FLACSO_INQUIRIES_TOKEN`, el proceso de pedir más información **no registra ninguna consulta ni

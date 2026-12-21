@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from asistente.infrastructure.meta.errores import explicar
+from asistente.infrastructure.meta.permisos import resumen as resumen_permisos
 from asistente.interfaces.meta.rechazos import NOMBRE_RED as _NOMBRE
 
 
@@ -20,6 +21,19 @@ def _hora(momento: datetime | None, zona: ZoneInfo) -> str:
     return momento.astimezone(zona).strftime("%d/%m %H:%M") if momento else "ninguno todavía"
 
 
+async def _permisos(canales) -> list[str]:
+    """Una línea por canal que permite consultar los permisos de su token (hoy, Facebook)."""
+    async def uno(canal, cliente):
+        consulta = getattr(cliente, "permisos", None)
+        if consulta is None:
+            return ""
+        permisos = await _dato(consulta(), None)
+        if permisos is None:
+            return ""  # Instagram, o una falla al consultar: no suma ruido
+        return resumen_permisos(canal, _NOMBRE.get(canal, canal), permisos, datetime.now(UTC))
+    return [linea for linea in await asyncio.gather(*(uno(c, cl) for c, cl in canales)) if linea]
+
+
 async def resumen_estado(runtime, *, enviar: bool, zona: ZoneInfo) -> str:
     salud = getattr(runtime.aplicacion, "salud", None)
     ia = salud.estado() if salud is not None else None
@@ -32,6 +46,7 @@ async def resumen_estado(runtime, *, enviar: bool, zona: ZoneInfo) -> str:
     lineas = ["Estado del asistente", "", linea_ia]
     lineas += [f"✅ {_NOMBRE.get(canal, canal)} responde" if not codigo else f"❌ {_NOMBRE.get(canal, canal)}: {codigo}. {explicar(codigo)}".rstrip()
                for (canal, _), codigo in zip(canales, codigos, strict=True)]
+    lineas += await _permisos(canales)
     lineas.append("✅ Telegram: botones registrados" if runtime.webhook_telegram_ok
                   else f"❌ Telegram: botones sin registrar ({runtime.webhook_telegram_motivo or 'sin intento'})")
     lineas.append("✅ Respuestas reales activas" if enviar else "⚠️ Modo ensayo: no responde a las personas")
