@@ -1,3 +1,4 @@
+import math
 import re
 from dataclasses import dataclass
 from functools import lru_cache
@@ -177,14 +178,20 @@ class Editable:
     grupo: str
     tipo: Literal["secreto", "texto", "bool", "numero", "opcion"]
     opciones: tuple[str, ...] = ()
+    # Presentación de tiempos: se guarda en segundos y el panel los muestra en `unidad` (singular), dividiendo por `factor`.
+    factor: float = 1.0
+    unidad: str = ""
 
 
 # Lo único que el panel puede cambiar. Quedan fuera DATABASE_URL, ADMIN_TOKEN, ADMIN_SESSION_SECRET, ENTORNO
 # y los datos institucionales (sitio, zona horaria, correo de inscripciones).
-_GEMINI, _META, _INSTAGRAM, _FACEBOOK, _TELEGRAM, _SERVIDOR, _INTERRUPTORES, _POLITICAS, _RIESGO = (
-    "Gemini", "Meta: datos comunes", "Instagram", "Facebook (Messenger)", "Telegram", "Servidor", "Envíos y límites",
-    "Límites y retención", "Zona de riesgo",
+_RESPUESTAS, _GEMINI, _META, _INSTAGRAM, _FACEBOOK, _TELEGRAM, _SERVIDOR, _RETENCION, _AVANZADO, _RIESGO = (
+    "Respuestas automáticas", "Gemini", "Meta: datos comunes", "Instagram", "Facebook (Messenger)", "Telegram",
+    "Servidor", "Retención de datos", "Avanzado", "Zona de riesgo",
 )
+# Orden en que el panel muestra los grupos.
+GRUPOS = (_RESPUESTAS, _INSTAGRAM, _FACEBOOK, _META, _TELEGRAM, _SERVIDOR, _GEMINI, _RETENCION, _AVANZADO, _RIESGO)
+_MIN, _HORA, _DIA = {"factor": 60.0, "unidad": "minuto"}, {"factor": 3600.0, "unidad": "hora"}, {"factor": 86400.0, "unidad": "día"}
 # Cambiarlas de verdad exige escribir CONFIRMAR (se valida en `ConfiguracionViva.aplicar`).
 RIESGO = ("meta_send_enabled", "retention_purge_enabled", "retention_expiration_enabled", "flacso_inquiries_token")
 EDITABLES: dict[str, Editable] = {
@@ -214,34 +221,62 @@ EDITABLES: dict[str, Editable] = {
     "telegram_chat_id": Editable(_TELEGRAM, "texto"),
     "telegram_usuarios_autorizados": Editable(_TELEGRAM, "texto"),
     "public_base_url": Editable(_SERVIDOR, "texto"),
-    "meta_review_retention_enabled": Editable(_INTERRUPTORES, "bool"),
-    "meta_review_retention_days": Editable(_INTERRUPTORES, "numero"),
-    "rate_limit_enabled": Editable(_INTERRUPTORES, "bool"),
-    "respuestas_pausadas": Editable(_INTERRUPTORES, "bool"),
-    "freno_mensajes": Editable(_INTERRUPTORES, "numero"),
-    "freno_minutos": Editable(_INTERRUPTORES, "numero"),
-    "freno_reanudar_minutos": Editable(_INTERRUPTORES, "numero"),
-    "deteccion_bots_enabled": Editable(_INTERRUPTORES, "bool"),
-    "rate_limit_window_seconds": Editable(_POLITICAS, "numero"),
-    "rate_limit_max_messages": Editable(_POLITICAS, "numero"),
-    "rate_limit_active_order_margin": Editable(_POLITICAS, "numero"),
-    "rate_limit_global_max_llm_calls": Editable(_POLITICAS, "numero"),
-    "rate_limit_max_queued_per_session": Editable(_POLITICAS, "numero"),
-    "session_options_ttl_seconds": Editable(_POLITICAS, "numero"),
-    "session_confirmation_ttl_seconds": Editable(_POLITICAS, "numero"),
-    "session_pending_order_ttl_seconds": Editable(_POLITICAS, "numero"),
-    "session_idle_ttl_seconds": Editable(_POLITICAS, "numero"),
-    "session_uncertain_reconciliation_ttl_seconds": Editable(_POLITICAS, "numero"),
-    "session_retention_days": Editable(_POLITICAS, "numero"),
-    "retention_purge_interval_seconds": Editable(_POLITICAS, "numero"),
-    "meta_comentarios_ventana_horas": Editable(_POLITICAS, "numero"),
-    "meta_max_pending_events": Editable(_POLITICAS, "numero"),
-    "meta_processing_timeout_seconds": Editable(_POLITICAS, "numero"),
+    "respuestas_pausadas": Editable(_RESPUESTAS, "bool"),
+    "rate_limit_enabled": Editable(_RESPUESTAS, "bool"),
+    "rate_limit_max_messages": Editable(_RESPUESTAS, "numero"),
+    "rate_limit_window_seconds": Editable(_RESPUESTAS, "numero", **_MIN),
+    "freno_mensajes": Editable(_RESPUESTAS, "numero"),
+    "freno_minutos": Editable(_RESPUESTAS, "numero", unidad="minuto"),
+    "freno_reanudar_minutos": Editable(_RESPUESTAS, "numero", unidad="minuto"),
+    "deteccion_bots_enabled": Editable(_RESPUESTAS, "bool"),
+    "meta_review_retention_enabled": Editable(_RETENCION, "bool"),
+    "meta_review_retention_days": Editable(_RETENCION, "numero", unidad="día"),
+    "session_retention_days": Editable(_RETENCION, "numero", unidad="día"),
+    "rate_limit_active_order_margin": Editable(_AVANZADO, "numero"),
+    "rate_limit_global_max_llm_calls": Editable(_AVANZADO, "numero"),
+    "rate_limit_max_queued_per_session": Editable(_AVANZADO, "numero"),
+    "session_options_ttl_seconds": Editable(_AVANZADO, "numero", **_MIN),
+    "session_confirmation_ttl_seconds": Editable(_AVANZADO, "numero", **_MIN),
+    "session_pending_order_ttl_seconds": Editable(_AVANZADO, "numero", **_HORA),
+    "session_idle_ttl_seconds": Editable(_AVANZADO, "numero", **_DIA),
+    "session_uncertain_reconciliation_ttl_seconds": Editable(_AVANZADO, "numero", **_DIA),
+    "retention_purge_interval_seconds": Editable(_AVANZADO, "numero", **_MIN),
+    "meta_comentarios_ventana_horas": Editable(_AVANZADO, "numero", unidad="hora"),
+    "meta_max_pending_events": Editable(_AVANZADO, "numero"),
+    "meta_processing_timeout_seconds": Editable(_AVANZADO, "numero", **_MIN),
     "meta_send_enabled": Editable(_RIESGO, "bool"),
     "retention_purge_enabled": Editable(_RIESGO, "bool"),
     "retention_expiration_enabled": Editable(_RIESGO, "bool"),
     "flacso_inquiries_token": Editable(_RIESGO, "secreto"),
 }
+
+
+def _num(x: float) -> str:
+    """Sin notación científica; hasta 3 decimales. Lanza ValueError si no es un número finito."""
+    if not math.isfinite(x):
+        raise ValueError("no finito")
+    return str(int(x)) if float(x).is_integer() else f"{x:.3f}".rstrip("0").rstrip(".")
+
+
+def a_pantalla(variable: str, valor: str) -> str:
+    """Un número guardado en segundos, en la unidad con que lo muestra el panel (minutos, horas, días)."""
+    e = EDITABLES[variable]
+    try:
+        return _num(round(float(valor) / e.factor, 3)) if e.tipo == "numero" else valor
+    except ValueError:
+        return valor
+
+
+def a_guardable(variable: str, texto: str) -> str:
+    """Lo escrito en el panel, de vuelta en segundos. Si no es un número queda igual: lo valida el ajuste."""
+    e = EDITABLES[variable]
+    if e.tipo != "numero":
+        return texto
+    try:
+        return _num(round(float(texto.replace(",", ".")) * e.factor, 3))
+    except ValueError:
+        # nan e inf son «números» para float(): se vacían para que el ajuste los rechace.
+        return "" if texto.strip().lower().lstrip("+-") in ("nan", "inf", "infinity") else texto
 
 
 def valor_visible(settings: Settings, variable: str) -> str:

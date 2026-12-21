@@ -124,7 +124,7 @@ aplicación ya cerrada.
 Los usuarios con rol `admin` pueden ajustar variables operativas directamente desde el panel sin recrear el contenedor:
 - **Gemini:** clave de API, modelo principal, modelo de respaldo y nivel de razonamiento. Se ejecuta una sonda mínima a Gemini antes de aplicar cualquier cambio; si Google rechaza la clave o el modelo, no se guarda nada y se mantiene la configuración anterior.
 - **Instagram y Facebook (Messenger):** cada canal tiene su bloque con su interruptor, ID de cuenta o página, token de acceso y secreto de la app. La versión de Graph y el token de verificación del webhook son comunes y están en «Meta: datos comunes». WhatsApp figura como «en proceso», sin campos.
-- **Envíos, límites y retención:** envíos reales, límites de frecuencia, tiempos de retención y expiración de sesiones.
+- **Respuestas automáticas, retención y avanzado:** pausa, límite por persona y freno de bucles arriba de todo; luego retención de datos y, plegados en «Avanzado», vigencias, tiempos de espera y capacidad. Los tiempos se muestran en minutos, horas o días (se siguen guardando en segundos) y cada ajuste trae su efecto y su valor por defecto. «Envíos reales» (modo prueba si está apagado) queda en la zona de riesgo.
 - **Registro institucional (`FLACSO_INQUIRIES_TOKEN`):** token para registrar pedidos de información reales que disparan correos en Mautic.
 - **Envíos reales (`META_SEND_ENABLED`):** solo un administrador puede encenderlo, marcando obligatoriamente una casilla de confirmación explícita.
 
@@ -315,6 +315,8 @@ Al silenciar una conversación llega **un aviso a Telegram**, sin textos ni dato
 2. Revisá con `/silenciadas`, de a una con «Siguiente», si el freno ya silenció la conversación. Si no, avisá a quien mantiene el sistema.
 3. Mandá `/reanudar` y confirmá. La pausa queda en el historial de cambios, como cualquier ajuste del panel.
 
+En el panel, el aviso de estado de cada pantalla muestra si el asistente está respondiendo, en pausa o en modo prueba, y trae «Pausar respuestas» (sin confirmar) y «Reanudar respuestas» (pide confirmar), solo para el rol `admin`. La pantalla `/admin/silenciadas` lista las conversaciones silenciadas (filtro por motivo) y permite reanudarlas o silenciarlas siempre.
+
 `/estado` muestra si hay pausa y cuántas conversaciones están silenciadas. «Envíos reales» (zona de riesgo) es el interruptor de modo prueba, no el freno: con él apagado el asistente sigue procesando y llamando a la IA.
 
 ## Comentarios de Facebook (Página y anuncios)
@@ -348,6 +350,10 @@ publicitaria (`GET /{act_id}/ads`, campo `creative{effective_object_story_id}`) 
 corresponde cada publicación. A los anuncios activos no se les aplica el corte de 30 días. El texto y el enlace se piden
 después con el token de la Página. Si falla, el barrido de Instagram sigue igual y el panel muestra «Anuncios (código)».
 Se eligió `ads_read` en lugar de `/{page-id}/ads_posts`, que exige `ads_management` (permite modificar campañas).
+
+### Permisos del token de la Página
+
+`/estado` consulta a Meta (`debug_token` del propio token) qué permisos tiene el token de la Página y avisa cuáles faltan y para qué sirven: `pages_messaging`, `pages_read_engagement`, `pages_manage_engagement` (responder, ocultar y eliminar comentarios), `pages_manage_metadata` y `pages_show_list`. También avisa si el token vence en menos de 7 días. Instagram no permite esta consulta. Si falta un permiso, generá un token nuevo con todos (mejor de un usuario del sistema, que no vence) y cargalo en el panel.
 
 ## Modo prueba
 
