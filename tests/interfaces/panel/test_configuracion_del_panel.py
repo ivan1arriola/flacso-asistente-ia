@@ -330,7 +330,7 @@ async def test_configuracion_cuando_se_activan_envios_sin_confirmar_se_rechaza(c
     con = await http.post("/admin/configuracion", data={
         "csrf": csrf, "v__meta_send_enabled": "true", "confirmacion": "CONFIRMAR"})
     assert "aviso" in _query(con) and config_panel.config.efectivos.meta_send_enabled is True
-    assert "Envíos reales activados" in (await http.get("/admin/configuracion")).text
+    assert "<strong>Respondiendo</strong> · envíos reales" in (await http.get("/admin/configuracion")).text
 
 
 async def test_configuracion_cuando_se_restaura_una_opcion_de_riesgo_exige_confirmar(config_panel):
@@ -414,33 +414,35 @@ async def test_pagina_cuando_hay_secretos_configurados_nunca_los_muestra(config_
     pagina = (await http.get("/admin/configuracion")).text
     for secreto in (TOKEN_CONSULTAS, CLAVE_GEMINI, TOKEN, "verificador-secreto"):
         assert secreto not in pagina
-    clave = pagina.split('id="estado-gemini_api_key">')[1].split('</div>', 1)[0]
-    assert "Definido · valor oculto" in clave and "Configuración base" in clave
-    token = pagina.split('id="estado-meta_verify_token">')[1].split('</div>', 1)[0]
-    assert "Definido · valor oculto" in token and "Guardado en el panel" in token
+    assert 'id="estado-gemini_api_key">Configurado</span>' in pagina
+    assert 'id="estado-meta_verify_token">Configurado</span>' in pagina
+    # Solo lo guardado en el panel ofrece volver al valor base.
+    assert 'name="restaurar__meta_verify_token"' in pagina and 'name="restaurar__gemini_api_key"' not in pagina
 
 
 async def test_pagina_distingue_valores_vacios_de_opciones_desactivadas(config_panel):
     http = config_panel.http
     await _csrf_config(http)
     pagina = (await http.get("/admin/configuracion")).text
-    for variable in ("gemini_fallback_model", "meta_messenger_access_token"):
-        assert f'id="estado-{variable}"><span class="estado-tag">Sin definir</span>' in pagina
-    assert 'id="estado-meta_send_enabled"><span class="estado-tag estado-activo">Definido</span>' in pagina
+    assert 'id="estado-meta_messenger_access_token">Sin configurar</span>' in pagina
+    assert re.search(r'<input id="cfg-gemini_fallback_model"[^>]* value=""', pagina)
     assert '<option value="false" selected>No</option>' in pagina
 
 
-async def test_la_configuracion_carga_los_campos_bloqueados_con_accion_por_valor(config_panel):
+async def test_la_configuracion_se_edita_directo_salvo_los_secretos(config_panel):
     http = config_panel.http
     await _csrf_config(http)
     pagina = (await http.get("/admin/configuracion")).text
-    for variable in EDITABLES:
+    for variable, e in EDITABLES.items():
         control = re.search(rf'<(?:input|select) id="cfg-{variable}"[^>]*>', pagina)
-        assert control and " disabled" in control.group()
-        assert f'aria-controls="cfg-{variable}"' in pagina
-    assert 'data-editar-config="Redefinir" aria-controls="cfg-gemini_api_key"' in pagina
-    assert 'data-editar-config="Definir" aria-controls="cfg-gemini_fallback_model"' in pagina
+        assert control, variable
+        secreto = e.tipo == "secreto"
+        assert (" disabled" in control.group()) is secreto, variable
+        assert (f'aria-controls="cfg-{variable}"' in pagina) is secreto, variable
+    assert 'data-editar-config="Reemplazar" aria-controls="cfg-gemini_api_key"' in pagina
+    assert 'data-editar-config="Cargar" aria-controls="cfg-meta_messenger_access_token"' in pagina
     assert 'name="borrar__gemini_api_key" value="si" disabled' in pagina
+    assert "GEMINI_MODEL</span>" not in pagina and 'title="GEMINI_MODEL"' in pagina
 
 
 async def test_pagina_cuando_se_arma_tiene_la_seccion_servidor_con_su_advertencia(config_panel):
@@ -480,7 +482,7 @@ async def test_pagina_cuando_se_arma_organiza_las_secciones_en_paneles_desplegab
     await _csrf_config(http)
     pagina = (await http.get("/admin/configuracion")).text
     assert '<details class="config-desplegable"' in pagina and '<summary class="seccion-cabecera"' in pagina
-    assert 'name="v__gemini_model"' in pagina and "Aplicar cambios" in pagina
+    assert 'name="v__gemini_model"' in pagina and "data-barra-guardar" in pagina
 
 
 async def test_pagina_cuando_hay_historial_lo_muestra_sin_valores(config_panel):
