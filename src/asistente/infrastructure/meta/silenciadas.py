@@ -143,5 +143,15 @@ class SilenciadasStore:
             ).order_by(silenciadas.c.id).limit(1))).mappings().first()
             return _fila(fila) if fila else None
 
+    async def listar(self, motivo: str | None = None, limite: int = 200) -> list[dict]:
+        """Las silenciadas hoy, la más reciente primero; `motivo` filtra por rafaga, bot o manual."""
+        await self.inicializar()
+        consulta = select(silenciadas).where(silenciadas.c.estado == "silenciada")
+        if motivo:
+            consulta = consulta.where(silenciadas.c.motivo == motivo)
+        async with self._engine.connect() as conn:
+            filas = (await conn.execute(consulta.order_by(silenciadas.c.desde.desc()).limit(limite))).mappings()
+            return [_fila(f) for f in filas]
+
     async def close(self) -> None:
         await self._engine.dispose()

@@ -10,7 +10,17 @@ from dataclasses import dataclass
 from datetime import timedelta
 from html import escape
 
-from asistente.config import RIESGO
+from asistente.application.deteccion_bot import describir
+from asistente.config import GRUPOS, RIESGO
+
+
+@dataclass(frozen=True)
+class EstadoPanel:
+    """Lo que dice el aviso de estado de arriba de cada pantalla."""
+    pausada: bool
+    desde: str        # «HH:MM» de la pausa, o "" si no se sabe
+    envios: bool      # False = modo prueba
+    silenciadas: int
 
 
 @dataclass(frozen=True)
@@ -18,6 +28,7 @@ class SesionVista:
     usuario: str
     rol: str          # "admin" | "editor"
     csrf: str         # va en un <input type="hidden" name="csrf"> de CADA formulario POST
+    estado: EstadoPanel | None = None
 
 
 def _esc(valor: object) -> str:
@@ -73,6 +84,8 @@ def _svg_icono_nav(clave: str, tamano: int = 16) -> str:
         )
     if clave == "usuarios":
         return base + '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>'
+    if clave == "silenciadas":
+        return base + '<path d="M11 5 6 9H2v6h4l5 4V5Z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>'
     if clave == "clave":
         return _svg_clave()
     return base + '<circle cx="12" cy="12" r="9"/></svg>'
@@ -90,11 +103,11 @@ def _svg_icono_seccion(grupo: str) -> str:
         return base + '<path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"/></svg>'
     if grupo == "WhatsApp":
         return base + '<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>'
-    if grupo in ("Envíos y límites", "Telegram"):
+    if grupo in ("Respuestas automáticas", "Telegram"):
         return base + '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>'
-    if grupo == "Límites y retención":
+    if grupo == "Retención de datos":
         return base + '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>'
-    if grupo == "Servidor":
+    if grupo in ("Servidor", "Avanzado"):
         return base + '<rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>'
     if grupo == "Zona de riesgo":
         return base + '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>'
@@ -178,6 +191,53 @@ def _banner_ia(ia) -> str:
     )
 
 
+_VOLVER = {"chat": "/admin/chat", "moderacion": "/admin/moderacion", "silenciadas": "/admin/silenciadas",
+           "configuracion": "/admin/configuracion", "usuarios": "/admin/usuarios"}
+
+
+def _form_pausa(sesion: SesionVista, seccion: str, accion: str) -> str:
+    reanudar = accion == "reanudar"
+    return (
+        '<form method="post" action="/admin/pausa" class="form-inline">'
+        f'<input type="hidden" name="csrf" value="{_esc(sesion.csrf)}">'
+        f'<input type="hidden" name="accion" value="{accion}">'
+        f'<input type="hidden" name="volver" value="{_esc(_VOLVER.get(seccion, "/admin/chat"))}">'
+        + ('<label class="casilla"><input type="checkbox" name="confirmar" value="si" required> '
+           "Confirmo que se vuelve a contestar</label>" if reanudar else "")
+        + f'<button type="submit" class="btn-chico {"btn-guardar" if reanudar else "btn-secundario"}">'
+        f'{"Reanudar respuestas" if reanudar else "Pausar respuestas"}</button></form>'
+    )
+
+
+def _aviso_estado(sesion: SesionVista, seccion: str) -> str:
+    """Una línea por estado, con el estado en palabras: el color solo acompaña. Solo un admin ve los botones."""
+    e = sesion.estado
+    if e is None:
+        return ""
+    admin = sesion.rol == "admin"
+    lineas = []
+    if e.pausada:
+        desde = f" desde las {_esc(e.desde)}" if e.desde else ""
+        lineas.append(("aviso", f"<strong>En pausa{desde}.</strong> No se contesta ningún mensaje.",
+                       _form_pausa(sesion, seccion, "reanudar") if admin else ""))
+    elif e.envios:
+        lineas.append(("ok", "<strong>Respondiendo</strong>", _form_pausa(sesion, seccion, "pausar") if admin else ""))
+    if not e.envios:
+        lineas.append(("aviso", "<strong>Modo prueba:</strong> no se envía nada · "
+                       '<a href="/admin/configuracion">Ver ajuste</a>',
+                       _form_pausa(sesion, seccion, "pausar") if admin and not e.pausada else ""))
+    if e.silenciadas:
+        n = e.silenciadas
+        lineas.append(("aviso", f"<strong>{n} conversaci{'ón silenciada' if n == 1 else 'ones silenciadas'}</strong> · "
+                       '<a href="/admin/silenciadas">Ver</a>', ""))
+    return (
+        '<div class="estado-asistente" role="status" aria-live="polite" aria-label="Estado del asistente">'
+        + "".join(f'<div class="estado-linea estado-{clase}"><span>{texto}</span>{acciones}</div>'
+                  for clase, texto, acciones in lineas)
+        + "</div>"
+    )
+
+
 def _documento(titulo: str, cuerpo: str) -> str:
     return (
         "<!doctype html>"
@@ -207,6 +267,8 @@ def _marco(
     items_nav = [
         ("chat", "/admin/chat", "Probar chat"),
         ("moderacion", "/admin/moderacion", "Moderación"),
+        ("silenciadas", "/admin/silenciadas",
+         f"Silenciadas ({sesion.estado.silenciadas})" if sesion.estado is not None else "Silenciadas"),
         ("configuracion", "/admin/configuracion", "Configuración"),
     ]
     if sesion.rol == "admin":
@@ -248,7 +310,8 @@ def _marco(
         "</div>"
         "</header>"
         '<main id="contenido-principal" class="contenedor">'
-        '<div class="encabezado-seccion-pagina">'
+        + _aviso_estado(sesion, seccion_activa)
+        + '<div class="encabezado-seccion-pagina">'
         f'<div class="icono-titulo-pagina">{_svg_icono_nav(seccion_activa, 26)}</div>'
         '<div class="textos-titulo-pagina">'
         f"<h1>{_esc(titulo)}</h1>"
@@ -450,6 +513,75 @@ def vista_chat(sesion: SesionVista, conversacion: str, listo: bool, motivo: str 
     return _marco(sesion, "chat", "Probar el chat", contenido)
 
 
+_MOTIVOS_SILENCIO = {"rafaga": "Ráfaga", "bot": "Parece un bot", "manual": "A mano"}
+_CANALES_SILENCIO = {"instagram": "Instagram", "messenger": "Facebook"}
+
+
+def _form_silenciada(sesion: SesionVista, fila: dict, accion: str, texto: str, clase: str, filtro: str, contexto: str) -> str:
+    return (
+        '<form method="post" action="/admin/silenciadas/accion" class="form-inline">'
+        f'<input type="hidden" name="csrf" value="{_esc(sesion.csrf)}">'
+        f'<input type="hidden" name="id" value="{fila["id"]}">'
+        f'<input type="hidden" name="episodio" value="{fila["episodio"]}">'
+        f'<input type="hidden" name="accion" value="{accion}">'
+        f'<input type="hidden" name="motivo" value="{_esc(filtro)}">'
+        f'<button type="submit" class="{clase} btn-chico">{texto}'
+        f'<span class="visualmente-oculto"> {_esc(contexto)}</span></button></form>'
+    )
+
+
+def vista_silenciadas(sesion: SesionVista, filas: list[dict], filtro: str, reanudar_minutos: float, zona,
+                      aviso: str = "", error: str = "") -> str:
+    """Conversaciones a las que el bot no contesta. Sin textos ni IDs de quien escribe."""
+    opciones = "".join(
+        f'<option value="{k}"{" selected" if k == filtro else ""}>{t}</option>'
+        for k, t in (("", "Todos"), *_MOTIVOS_SILENCIO.items())
+    )
+    cuerpo = []
+    for f in filas:
+        datos = f["senales"] or {}
+        senales = describir(datos.get("senales") or [])
+        if f["motivo"] == "rafaga" and datos.get("mensajes"):
+            senales = f"{datos['mensajes']} mensajes en {datos.get('minutos', 0):g} minutos"
+        canal = _CANALES_SILENCIO.get(f["channel"], f["channel"])
+        desde = f["desde"].astimezone(zona).strftime("%d/%m %H:%M")
+        acciones = ""
+        if sesion.rol == "admin":
+            contexto = f"conversación de {canal} desde {desde}"
+            acciones = (_form_silenciada(sesion, f, "r", "Reanudar", "btn-secundario", filtro, contexto)
+                        + ("" if f["permanente"] else
+                           _form_silenciada(sesion, f, "p", "Silenciar siempre", "btn-secundario", filtro, contexto)))
+        estado = ("Siempre", "estado-inactivo") if f["permanente"] else ("Vuelve sola", "estado-activo")
+        cuerpo.append(
+            "<tr>"
+            f'<td data-label="Canal">{_esc(canal)}</td>'
+            f'<td data-label="Motivo">{_esc(_MOTIVOS_SILENCIO.get(f["motivo"], f["motivo"]))}</td>'
+            f'<td data-label="Señales">{_esc(senales or "Sin señales")}</td>'
+            f'<td data-label="Desde">{_esc(desde)}</td>'
+            f'<td data-label="Estado"><span class="estado-tag {estado[1]}">{estado[0]}</span></td>'
+            + (f'<td data-label="Acciones">{acciones}</td>' if sesion.rol == "admin" else "")
+            + "</tr>"
+        )
+    columnas = 6 if sesion.rol == "admin" else 5
+    if not cuerpo:
+        vacio = ("No hay conversaciones silenciadas. El bot contesta a todos." if not filtro
+                 else "No hay conversaciones silenciadas por este motivo.")
+        cuerpo.append(f'<tr><td colspan="{columnas}" data-label="Estado">{vacio}</td></tr>')
+    contenido = (
+        '<form method="get" action="/admin/silenciadas" class="acciones-formulario">'
+        '<label for="filtro-motivo">Motivo</label>'
+        f'<select id="filtro-motivo" name="motivo">{opciones}</select>'
+        '<button type="submit" class="btn-secundario btn-chico">Filtrar</button></form>'
+        '<section class="panel"><table class="tabla-responsiva"><thead><tr><th>Canal</th><th>Motivo</th>'
+        "<th>Señales</th><th>Desde</th><th>Estado</th>" + ("<th>Acciones</th>" if sesion.rol == "admin" else "")
+        + f"</tr></thead><tbody>{''.join(cuerpo)}</tbody></table></section>"
+    )
+    return _marco(
+        sesion, "silenciadas", "Conversaciones silenciadas", contenido, aviso=aviso, error=error,
+        subtitulo=f"El bot no les contesta. Vuelven solas tras {reanudar_minutos:g} min sin mensajes, salvo las silenciadas siempre.",
+    )
+
+
 @dataclass(frozen=True)
 class CampoConfig:
     variable: str
@@ -458,79 +590,154 @@ class CampoConfig:
     valor: str  # para un secreto: «configurada» o «vacía», nunca el valor
     origen: str  # «panel» o «.env»
     opciones: tuple[str, ...] = ()
+    unidad: str = ""  # «minuto», «hora», «día»: el valor se muestra en esa unidad
+    defecto: str = ""  # valor por defecto, ya en la unidad de pantalla
 
 
 _ETIQUETAS_CONFIG = {
     "gemini_api_key": "Clave de Gemini",
     "gemini_model": "Modelo principal",
-    "gemini_fallback_model": "Modelo de respaldo (vacío = sin respaldo)",
+    "gemini_fallback_model": "Modelo de respaldo",
     "gemini_thinking_level": "Nivel de razonamiento",
-    "ia_redacta_respuestas": "La IA elige o redacta las respuestas informativas (fichas, preguntas frecuentes, convenios, eventos)",
-    "meta_graph_api_version": "Versión de Graph (vN.N)",
-    "meta_ads_access_token": "Token de anuncios (ads_read, solo lectura)",
-    "meta_ads_account_id": "Cuenta publicitaria (act_…) para el barrido de anuncios",
+    "ia_redacta_respuestas": "La IA redacta las respuestas informativas",
+    "meta_graph_api_version": "Versión de Graph",
+    "meta_ads_access_token": "Token de anuncios (solo lectura)",
+    "meta_ads_account_id": "Cuenta publicitaria",
     "meta_verify_token": "Token de verificación del webhook",
     "meta_instagram_account_id": "ID de la cuenta de Instagram",
     "meta_instagram_access_token": "Token de acceso de Instagram",
     "meta_instagram_app_secret": "Secreto de la app (Instagram)",
     "meta_messenger_page_id": "ID de la página de Facebook",
-    "meta_messenger_access_token": "Token de página (Messenger)",
-    "meta_messenger_app_secret": "Secreto de la app (Messenger)",
+    "meta_messenger_access_token": "Token de la página de Facebook",
+    "meta_messenger_app_secret": "Secreto de la app (Facebook)",
     "meta_instagram_enabled": "Recibir mensajes de Instagram",
-    "meta_messenger_enabled": "Recibir mensajes de Messenger",
+    "meta_messenger_enabled": "Recibir mensajes de Facebook",
     "meta_comentarios_enabled": "Atender comentarios de Instagram",
-    "meta_publicaciones_enabled": "Vincular publicaciones de Instagram (aviso por Telegram)",
-    "meta_send_enabled": "Envíos reales (DMs y registro de pedidos de más información)",
-    "meta_review_retention_enabled": "Purgar mensajes en revisión",
-    "meta_review_retention_days": "Días que se guarda un mensaje en revisión",
-    "rate_limit_enabled": "Límites de frecuencia",
-    "respuestas_pausadas": "Pausar todas las respuestas (el asistente deja de contestar y no se contesta después)",
-    "freno_mensajes": "Mensajes seguidos que silencian una conversación (por defecto 15)",
-    "freno_minutos": "Minutos en que se cuentan esos mensajes (por defecto 3)",
-    "freno_reanudar_minutos": "Minutos sin mensajes para volver a responder una conversación silenciada (por defecto 60)",
-    "deteccion_bots_enabled": "Silenciar conversaciones donde parece escribir otro bot",
+    "meta_publicaciones_enabled": "Vincular publicaciones de Instagram",
+    "meta_send_enabled": "Envíos reales (si está apagado, modo prueba: no se envía nada)",
+    "meta_review_retention_enabled": "Borrar mensajes en revisión",
+    "meta_review_retention_days": "Días que se guardan los mensajes en revisión",
+    "rate_limit_enabled": "Límite de mensajes por persona",
+    "respuestas_pausadas": "Pausar todas las respuestas",
+    "freno_mensajes": "Mensajes que silencian una conversación",
+    "freno_minutos": "Tiempo en que se cuentan esos mensajes",
+    "freno_reanudar_minutos": "Minutos sin mensajes para volver a contestar",
+    "deteccion_bots_enabled": "Detectar otros bots",
     "retention_expiration_enabled": "Expiración de sesiones",
     "retention_purge_enabled": "Purga automática",
-    "rate_limit_window_seconds": "Ventana de límites (segundos)",
-    "rate_limit_max_messages": "Mensajes por persona en la ventana",
-    "rate_limit_active_order_margin": "Margen con un pedido abierto",
+    "rate_limit_window_seconds": "Ventana del límite por persona",
+    "rate_limit_max_messages": "Mensajes por persona",
+    "rate_limit_active_order_margin": "Mensajes extra con un pedido abierto",
     "rate_limit_global_max_llm_calls": "Llamadas a la IA en la ventana (total)",
     "rate_limit_max_queued_per_session": "Mensajes en espera por conversación",
-    "session_options_ttl_seconds": "Vigencia de las opciones (segundos)",
-    "session_confirmation_ttl_seconds": "Vigencia del resumen a confirmar (segundos)",
-    "session_pending_order_ttl_seconds": "Pedido incompleto inactivo (segundos)",
-    "session_idle_ttl_seconds": "Sesión inactiva (segundos)",
-    "session_uncertain_reconciliation_ttl_seconds": "Conciliación de pedidos inciertos (segundos)",
-    "session_retention_days": "Purga tras días sin actividad",
-    "retention_purge_interval_seconds": "Intervalo de la purga (segundos)",
-    "meta_comentarios_ventana_horas": "Ventana para responder comentarios (horas)",
+    "session_options_ttl_seconds": "Vigencia de las opciones",
+    "session_confirmation_ttl_seconds": "Vigencia del resumen a confirmar",
+    "session_pending_order_ttl_seconds": "Pedido incompleto sin actividad",
+    "session_idle_ttl_seconds": "Sesión sin actividad",
+    "session_uncertain_reconciliation_ttl_seconds": "Plazo para pedidos de registro incierto",
+    "session_retention_days": "Días sin actividad antes de borrar una conversación",
+    "retention_purge_interval_seconds": "Cada cuánto corre la purga",
+    "meta_comentarios_ventana_horas": "Ventana para responder comentarios",
     "meta_max_pending_events": "Capacidad de la bandeja de entrada",
-    "meta_processing_timeout_seconds": "Tiempo máximo por mensaje (segundos)",
+    "meta_processing_timeout_seconds": "Tiempo máximo por mensaje",
     "flacso_inquiries_token": "Token del puente de pedidos de más información (WordPress)",
-    "meta_moderacion_enabled": "Moderar comentarios (avisar por Telegram con botones)",
-    "moderacion_palabras_extra": "Moderación: palabras extra a marcar (coma)",
-    "moderacion_palabras_permitidas": "Moderación: palabras que nunca se marcan (coma)",
+    "meta_moderacion_enabled": "Moderar comentarios",
+    "moderacion_palabras_extra": "Palabras extra a marcar",
+    "moderacion_palabras_permitidas": "Palabras que nunca se marcan",
     "telegram_bot_token": "Token del bot de Telegram",
-    "telegram_chat_id": "ID del chat o grupo de Telegram",
-    "telegram_usuarios_autorizados": "Usuarios de Telegram autorizados a operar (IDs separados por coma, vacío = solo avisos)",
-    "public_base_url": "Dirección pública del servicio (https://…)",
+    "telegram_chat_id": "Chat o grupo de Telegram",
+    "telegram_usuarios_autorizados": "Usuarios de Telegram autorizados",
+    "public_base_url": "Dirección pública del servicio",
+}
+
+# Una línea por ajuste con su efecto. `{variable}` pone el valor actual; `{variable_u}`, el valor con su unidad.
+_AYUDA_CONFIG = {
+    "gemini_api_key": "Sin ella el asistente no puede responder.",
+    "gemini_model": "El modelo de Gemini que contesta a las personas.",
+    "gemini_fallback_model": "Contesta si el principal no está disponible. Vacío: sin respaldo.",
+    "gemini_thinking_level": "Más alto razona más y tarda más en cada respuesta.",
+    "ia_redacta_respuestas": "Si está en No, se envían las respuestas prehechas (fichas, preguntas frecuentes, convenios, eventos). "
+                             "Si está en Sí, la IA puede redactar una nueva con esos datos y, si falla, se envía la prehecha.",
+    "meta_graph_api_version": "Con el formato vN.N. Tiene que ser una versión habilitada para la app en Meta.",
+    "meta_ads_access_token": "Permite saber de qué anuncio viene un chat. Es opcional.",
+    "meta_ads_account_id": "Con el formato act_123. Sus anuncios entran al barrido diario de publicaciones. Es opcional.",
+    "meta_verify_token": "Tiene que ser el mismo que cargaste en la app de Meta.",
+    "meta_instagram_account_id": "La cuenta que recibe y contesta los mensajes.",
+    "meta_instagram_access_token": "Sin él no se puede contestar ni ocultar comentarios en Instagram.",
+    "meta_instagram_app_secret": "Sirve para comprobar que los mensajes vienen de Meta.",
+    "meta_messenger_page_id": "La página que recibe y contesta los mensajes.",
+    "meta_messenger_access_token": "Sin él no se puede contestar ni ocultar comentarios en Facebook.",
+    "meta_messenger_app_secret": "Sirve para comprobar que los mensajes vienen de Meta.",
+    "meta_instagram_enabled": "En No, el asistente ignora los mensajes directos de Instagram.",
+    "meta_messenger_enabled": "En No, el asistente ignora los mensajes de Facebook.",
+    "meta_comentarios_enabled": "Contesta por mensaje privado a quien comenta con la palabra clave de una oferta.",
+    "meta_publicaciones_enabled": "Una vez por día revisa las publicaciones nuevas y pregunta por Telegram a qué oferta corresponden.",
+    "meta_send_enabled": "Apagado, el asistente procesa los mensajes pero no envía respuestas ni registra pedidos de más información. "
+                         "Encendido, contesta de verdad.",
+    "meta_review_retention_enabled": "En Sí, los mensajes que quedaron para revisar se borran pasado el plazo de abajo.",
+    "meta_review_retention_days": "Con el borrado encendido, un mensaje en revisión se borra a los {meta_review_retention_days} días.",
+    "rate_limit_enabled": "En Sí, cada persona tiene un tope de mensajes por ventana de tiempo (se define abajo).",
+    "respuestas_pausadas": "Freno de emergencia. En Sí, el asistente no contesta a nadie y esos mensajes no se contestan después. "
+                           "También se maneja desde el aviso de estado de cada pantalla.",
+    "freno_mensajes": "Si una conversación manda más de {freno_mensajes} mensajes en {freno_minutos_u}, "
+                      "el bot deja de contestarle y te avisa por Telegram.",
+    "freno_minutos": "Es el tiempo en que se cuentan los mensajes del ajuste anterior.",
+    "freno_reanudar_minutos": "Una conversación silenciada vuelve a recibir respuesta tras {freno_reanudar_minutos_u} sin mensajes, "
+                              "salvo las silenciadas siempre.",
+    "deteccion_bots_enabled": "En Sí, el bot deja de contestar cuando del otro lado parece escribir un bot "
+                              "(menús, respuestas automáticas, textos repetidos o devueltos).",
+    "retention_expiration_enabled": "En Sí, las sesiones vencen según los tiempos de Avanzado.",
+    "retention_purge_enabled": "En Sí, se borran de forma definitiva los datos vencidos según Retención de datos.",
+    "rate_limit_window_seconds": "Tiempo en que se cuentan los mensajes de cada persona.",
+    "rate_limit_max_messages": "Cada persona puede mandar hasta {rate_limit_max_messages} mensajes por {rate_limit_window_seconds_u}. "
+                               "Pasado el tope se le avisa una sola vez y no se contestan sus mensajes siguientes.",
+    "rate_limit_active_order_margin": "Mensajes que se permiten de más a quien está completando un pedido de más información.",
+    "rate_limit_global_max_llm_calls": "Tope de llamadas a Gemini de todo el asistente en la ventana del límite. Cuida la cuota.",
+    "rate_limit_max_queued_per_session": "Si una persona manda varios mensajes seguidos, se guardan hasta este número mientras se contesta el anterior.",
+    "session_options_ttl_seconds": "Pasado este tiempo, las opciones que se le mostraron a la persona dejan de valer.",
+    "session_confirmation_ttl_seconds": "Pasado este tiempo, un resumen sin confirmar deja de valer y hay que armarlo de nuevo.",
+    "session_pending_order_ttl_seconds": "Un pedido a medio completar se descarta tras este tiempo sin actividad.",
+    "session_idle_ttl_seconds": "Pasado este tiempo sin actividad, la sesión se considera vencida.",
+    "session_uncertain_reconciliation_ttl_seconds": "Plazo para comprobar un pedido cuyo registro quedó incierto.",
+    "session_retention_days": "Con la purga automática encendida, una conversación sin actividad se borra a los {session_retention_days} días.",
+    "retention_purge_interval_seconds": "Cada cuánto se buscan datos vencidos. Solo importa con la purga automática encendida.",
+    "meta_comentarios_ventana_horas": "Pasado este tiempo no se responde un comentario. Meta admite hasta 7 días.",
+    "meta_max_pending_events": "Tope de mensajes esperando ser procesados.",
+    "meta_processing_timeout_seconds": "Si procesar un mensaje tarda más que esto, pasa a revisión.",
+    "flacso_inquiries_token": "Lo comparte WordPress. Sin él, los pedidos de más información no se registran de verdad.",
+    "meta_moderacion_enabled": "Los comentarios sospechosos llegan a Telegram con botones. Nunca se oculta nada sin que alguien decida.",
+    "moderacion_palabras_extra": "Separadas por coma. Se suman a las que el sistema ya marca.",
+    "moderacion_palabras_permitidas": "Separadas por coma. Nunca se marcan, aunque el sistema las detecte.",
+    "telegram_bot_token": "Con él el asistente manda avisos y botones.",
+    "telegram_chat_id": "El chat o grupo adonde llegan los avisos.",
+    "telegram_usuarios_autorizados": "IDs separados por coma. Solo ellos pueden usar los botones. Vacío: solo se mandan avisos.",
+    "public_base_url": "Con el formato https://… La usan los enlaces de los avisos y tiene que coincidir con lo cargado en Meta y Telegram.",
 }
 
 
 _SUBTITULOS_CONFIG = {
-    "Gemini": "Configuración del modelo de IA principal.",
-    "Meta: datos comunes": "Parámetros compartidos de la API de Meta (Instagram, Facebook o Messenger).",
-    "Instagram": "Configuración del canal de Instagram.",
-    "Facebook (Messenger)": "Configuración del canal de Facebook Messenger.",
+    "Respuestas automáticas": "Pausa, límite por persona y freno de bucles y de otros bots.",
+    "Gemini": "El modelo de IA que redacta las respuestas.",
+    "Meta: datos comunes": "Parámetros compartidos de la API de Meta (Instagram y Facebook).",
+    "Instagram": "Mensajes, comentarios y publicaciones de Instagram.",
+    "Facebook (Messenger)": "Mensajes de la página de Facebook.",
     "WhatsApp": "Configuración del canal de WhatsApp.",
-    "Telegram": "Avisos al equipo cuando se oculta un comentario hostil.",
-    "Envíos y límites": "Reglas generales de envíos y control de uso.",
-    "Límites y retención": "Ventanas, cuotas y tiempos de retención del asistente.",
+    "Telegram": "Avisos al equipo y botones para decidir desde el chat.",
+    "Retención de datos": "Cuánto se guardan los mensajes y las conversaciones.",
+    "Avanzado": "Vigencias, tiempos de espera y capacidad. Casi nunca hace falta tocarlos.",
     "Servidor": "Cómo llega Internet a este servicio. Si se cambia, hay que actualizar también Meta y Telegram.",
     "Zona de riesgo": "Activan envíos reales o borran datos. Cambiarlas exige escribir CONFIRMAR.",
     "Solo por SSH": "Si se rompen, el servicio o el panel dejan de funcionar: se cambian en el .env del servidor.",
     "Últimos cambios": "Se registra quién cambió qué variable, nunca el valor.",
 }
+
+
+def _con_unidad(valor: str, unidad: str, plural_de: str = "") -> str:
+    """«3» → «3 minutos»; «1» → «1 minuto». Sin unidad, el valor tal cual. Con `plural_de`, solo « minutos» (para ese valor)."""
+    if not unidad:
+        return valor
+    sufijo = f" {unidad}{'' if (plural_de or valor) == '1' else 's'}"
+    return sufijo if plural_de else (valor + sufijo if valor else valor)
 
 
 def _valor_config_definido(valor: str, secreto: bool) -> bool:
@@ -558,7 +765,8 @@ def _valor_config_lectura(valor: str, secreto: bool) -> str:
 def _control_config(c: CampoConfig) -> str:
     nombre = f"v__{c.variable}"
     ident = f"cfg-{c.variable}"
-    descripcion = f'aria-describedby="estado-{c.variable}"'
+    ayuda = f" ayuda-{c.variable}" if _AYUDA_CONFIG.get(c.variable) else ""
+    descripcion = f'aria-describedby="estado-{c.variable}{ayuda}"'
     if c.tipo == "secreto":
         return (
             f'<input id="{ident}" type="password" name="{nombre}" autocomplete="new-password" '
@@ -575,12 +783,18 @@ def _control_config(c: CampoConfig) -> str:
             f'autocomplete="off" {descripcion} disabled>')
 
 
-def _campo_config(c: CampoConfig) -> str:
+def _campo_config(c: CampoConfig, valores: dict[str, str] | None = None) -> str:
     etiqueta = _ETIQUETAS_CONFIG.get(c.variable, c.variable)
+    if c.unidad:
+        etiqueta += f" ({c.unidad}s)"
     variable = _esc(c.variable)
     secreto = c.tipo == "secreto"
     definido = _valor_config_definido(c.valor, secreto)
     accion = "Redefinir" if definido else "Definir"
+    ayuda = _AYUDA_CONFIG.get(c.variable, "").format_map(valores or {})
+    if c.defecto != "" and not secreto:
+        defecto = {"true": "Sí", "false": "No"}.get(c.defecto) if c.tipo == "bool" else _con_unidad(c.defecto, c.unidad)
+        ayuda += f" Por defecto: {defecto}."
     opciones = []
     if secreto and definido:
         opciones.append(
@@ -599,7 +813,8 @@ def _campo_config(c: CampoConfig) -> str:
         f'<label for="cfg-{variable}">'
         f'<span class="etiqueta-nombre">{_esc(etiqueta)}</span>'
         f'<span class="ayuda-campo"><code>{_esc(c.variable.upper())}</code></span></label>'
-        f'<div class="campo-estado" id="estado-{variable}">'
+        + (f'<p class="ayuda-campo" id="ayuda-{variable}">{_esc(ayuda.strip())}</p>' if ayuda.strip() else "")
+        + f'<div class="campo-estado" id="estado-{variable}">'
         f'{_estado_valor_config(definido, secreto)}'
         f' <span>{_origen_config(c)}</span></div>'
         f'<div class="campo-entrada">{_control_config(c)}'
@@ -646,9 +861,13 @@ def vista_configuracion(
             '<button type="button" class="btn-cerrar-alerta" aria-label="Cerrar aviso">&times;</button>'
             '</div>'
         )
-        grupos: dict[str, list[CampoConfig]] = {}
+        grupos: dict[str, list[CampoConfig]] = {g: [] for g in GRUPOS}
         for c in campos:
             grupos.setdefault(c.grupo, []).append(c)
+        valores = {}
+        for c in campos:
+            valores[c.variable] = c.valor
+            valores[f"{c.variable}_u"] = _con_unidad(c.valor, c.unidad)
         # WhatsApp todavía no existe en el código: solo se anuncia, sin campos ni variables.
         whatsapp = (
             '<fieldset class="panel-config canal-en-proceso" aria-disabled="true">'
@@ -668,6 +887,8 @@ def vista_configuracion(
         )
         bloques = []
         for grupo, lista in grupos.items():
+            if not lista:
+                continue
             cabecera = (
                 '<summary class="seccion-cabecera">'
                 f'<div class="seccion-icono">{_svg_icono_seccion(grupo)}</div>'
@@ -706,9 +927,9 @@ def vista_configuracion(
             bloques.append(
                 f'<fieldset class="panel-config{" zona-riesgo" if grupo == "Zona de riesgo" else ""}">'
                 f'<legend>{_esc(grupo)}</legend>'
-                f'<details class="config-desplegable">'
+                f'<details class="config-desplegable"{" open" if grupo == GRUPOS[0] else ""}>'
                 f'{cabecera}'
-                f'<div class="campos-config">{"".join(_campo_config(c) for c in lista)}</div>'
+                f'<div class="campos-config">{"".join(_campo_config(c, valores) for c in lista)}</div>'
                 f'{extra}'
                 f'</details></fieldset>'
             )
@@ -736,7 +957,8 @@ def vista_configuracion(
         filas = "".join(
             "<tr>"
             f'<td data-label="Variable"><code>{_esc(c.variable)}</code></td>'
-            f'<td data-label="Valor actual">{_valor_config_lectura(c.valor, c.tipo == "secreto")}</td>'
+            f'<td data-label="Valor actual">{_valor_config_lectura(c.valor, c.tipo == "secreto")}'
+            f'{_esc(_con_unidad("", c.unidad, c.valor)) if c.unidad else ""}</td>'
             f'<td data-label="Origen">{_origen_config(c)}</td>'
             "</tr>"
             for c in campos

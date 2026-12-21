@@ -1012,3 +1012,42 @@ label.casilla.casilla-peligro {
 .zona-riesgo {
   border-color: var(--error-border);
 }
+
+/* Aviso de estado: una línea por estado, con el estado también en palabras. */
+.estado-asistente {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 20px;
+}
+
+.estado-linea {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.estado-linea.estado-ok {
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+  color: var(--ok-text);
+}
+
+.estado-linea.estado-aviso {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+  color: var(--warn-text);
+}
+
+.estado-linea a {
+  color: inherit;
+  font-weight: 600;
+}
+
+.estado-linea label.casilla {
+  margin: 0;
+}

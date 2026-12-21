@@ -124,7 +124,7 @@ aplicación ya cerrada.
 Los usuarios con rol `admin` pueden ajustar variables operativas directamente desde el panel sin recrear el contenedor:
 - **Gemini:** clave de API, modelo principal, modelo de respaldo y nivel de razonamiento. Se ejecuta una sonda mínima a Gemini antes de aplicar cualquier cambio; si Google rechaza la clave o el modelo, no se guarda nada y se mantiene la configuración anterior.
 - **Instagram y Facebook (Messenger):** cada canal tiene su bloque con su interruptor, ID de cuenta o página, token de acceso y secreto de la app. La versión de Graph y el token de verificación del webhook son comunes y están en «Meta: datos comunes». WhatsApp figura como «en proceso», sin campos.
-- **Envíos, límites y retención:** envíos reales, límites de frecuencia, tiempos de retención y expiración de sesiones.
+- **Respuestas automáticas, retención y avanzado:** pausa, límite por persona y freno de bucles arriba de todo; luego retención de datos y, plegados en «Avanzado», vigencias, tiempos de espera y capacidad. Los tiempos se muestran en minutos, horas o días (se siguen guardando en segundos) y cada ajuste trae su efecto y su valor por defecto. «Envíos reales» (modo prueba si está apagado) queda en la zona de riesgo.
 - **Registro institucional (`FLACSO_INQUIRIES_TOKEN`):** token para registrar pedidos de información reales que disparan correos en Mautic.
 - **Envíos reales (`META_SEND_ENABLED`):** solo un administrador puede encenderlo, marcando obligatoriamente una casilla de confirmación explícita.
 
@@ -314,6 +314,8 @@ Al silenciar una conversación llega **un aviso a Telegram**, sin textos ni dato
 1. Mandá `/pausa` al bot de Telegram y confirmá. El asistente deja de contestar mensajes y comentarios en todos los canales, y no usa la IA para responder. La moderación de comentarios sigue avisando por Telegram. Lo que llegue durante la pausa **no** se contesta después. Una confirmación de `/pausa` o `/reanudar` vence a los 15 minutos.
 2. Revisá con `/silenciadas`, de a una con «Siguiente», si el freno ya silenció la conversación. Si no, avisá a quien mantiene el sistema.
 3. Mandá `/reanudar` y confirmá. La pausa queda en el historial de cambios, como cualquier ajuste del panel.
+
+En el panel, el aviso de estado de cada pantalla muestra si el asistente está respondiendo, en pausa o en modo prueba, y trae «Pausar respuestas» (sin confirmar) y «Reanudar respuestas» (pide confirmar), solo para el rol `admin`. La pantalla `/admin/silenciadas` lista las conversaciones silenciadas (filtro por motivo) y permite reanudarlas o silenciarlas siempre.
 
 `/estado` muestra si hay pausa y cuántas conversaciones están silenciadas. «Envíos reales» (zona de riesgo) es el interruptor de modo prueba, no el freno: con él apagado el asistente sigue procesando y llamando a la IA.
 

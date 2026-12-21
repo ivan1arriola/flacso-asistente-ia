@@ -151,20 +151,25 @@ class Silenciadas:
         accion, id, episodio = partes[1], int(partes[2]), partes[3]
         if accion == "n":
             return await self.enviar_siguiente(id)
-        fila = await self.store.obtener(id)
-        if fila is None or episodio is None or fila["episodio"] != int(episodio):
+        if episodio is None:
             return "Ese aviso es viejo: la conversación ya se resolvió o se silenció de nuevo."
-        quien = f"telegram:{usuario_id}"
+        return (await self.decidir(accion, id, int(episodio), f"telegram:{usuario_id}", mensaje_id))[1]
+
+    async def decidir(self, accion: str, id: int, episodio: int, quien: str, mensaje_id: int | None = None) -> tuple[bool, str]:
+        """Reanuda («r») o silencia siempre («p») un episodio. Devuelve (se hizo, qué decir): lo usan Telegram y el panel."""
+        fila = await self.store.obtener(id)
+        if fila is None or fila["episodio"] != episodio:
+            return False, "Ese aviso es viejo: la conversación ya se resolvió o se silenció de nuevo."
         if accion == "r":
             if not await self.store.reanudar(id, fila["episodio"], quien, self._ahora()):
-                return "Ya estaba reanudada."
+                return False, "Ya estaba reanudada."
             self.detector.olvidar(fila["conversation_id"])  # si no, las señales viejas la silencian de nuevo
             fila = await self.store.obtener(id)
             await self._cerrar_aviso(mensaje_id, fila, f"▶️ Reanudada por {quien}.", await self._fila_siguiente(fila))
-            return "Reanudada."
+            return True, "Reanudada."
         if not await self.store.hacer_permanente(id, fila["episodio"]):
-            return "Ya estaba reanudada." if fila["estado"] == "reanudada" else "Ya estaba silenciada siempre."
+            return False, "Ya estaba reanudada." if fila["estado"] == "reanudada" else "Ya estaba silenciada siempre."
         fila = await self.store.obtener(id)
         botones = [[("▶️ Reanudar", f"{PREFIJO}:r:{id}:{fila['episodio']}")], *await self._fila_siguiente(fila)]
         await self._cerrar_aviso(mensaje_id, fila, f"🔇 Silenciada siempre por {quien}.", botones)
-        return "Silenciada siempre."
+        return True, "Silenciada siempre."

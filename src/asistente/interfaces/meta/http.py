@@ -60,7 +60,7 @@ def create_app(
                 await config.cerrar()
             elif app.state.runtime:
                 await app.state.runtime.close()
-            for nombre in ('admin_usuarios', 'admin_eventos', 'admin_comentarios', 'admin_moderacion'):
+            for nombre in ('admin_usuarios', 'admin_eventos', 'admin_comentarios', 'admin_moderacion', 'admin_silenciadas'):
                 propio = getattr(app.state, nombre, None)
                 if propio is not None:
                     await propio.close()

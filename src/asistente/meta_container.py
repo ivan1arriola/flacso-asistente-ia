@@ -179,7 +179,7 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
     silenciadas = Silenciadas(
         SilenciadasStore(settings.database_url), base_url=settings.public_base_url, zona=ZoneInfo(settings.timezone),
         mensajes=settings.freno_mensajes, minutos=settings.freno_minutos,
-        reanudar_minutos=settings.freno_reanudar_minutos, deteccion=settings.deteccion_bots_enabled,
+        reanudar_minutos=settings.freno_reanudar_minutos, deteccion=settings.deteccion_bots_enabled, enlace_panel=True,
     )
     consumidor = ConsumidorMeta(app.agent, store, clientes, enviar=settings.meta_send_enabled,
                                silenciadas=silenciadas, pausada=settings.respuestas_pausadas,

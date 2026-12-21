@@ -13,18 +13,21 @@ from datetime import UTC, datetime
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from html import escape
 from urllib.parse import parse_qs, urlencode
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from pydantic import SecretStr
 
-from asistente.config import EDITABLES, Settings, valor_visible
+from asistente.config import EDITABLES, Settings, a_guardable, a_pantalla, valor_visible
 from asistente.infrastructure.meta.admin_usuarios import MIN_CLAVE, AdminUsuarioStore, hash_clave, verificar_clave
 from asistente.infrastructure.meta.comentarios import ComentarioStore
+from asistente.infrastructure.meta.silenciadas import SilenciadasStore
 from asistente.infrastructure.meta.store import MetaEventStore
 from asistente.interfaces import admin_vistas
-from asistente.interfaces.admin_vistas import CampoConfig, SesionVista, vista_configuracion
+from asistente.interfaces.admin_vistas import CampoConfig, EstadoPanel, SesionVista, vista_configuracion
+from asistente.interfaces.meta.silenciadas import Silenciadas
 
 log = logging.getLogger(__name__)
 COOKIE = "admin_sesion"
@@ -81,6 +84,19 @@ def _hash(token: str, payload: str) -> str:
 def _pagina(titulo: str, contenido: str) -> HTMLResponse:
     # Página mínima para mensajes de bloqueo, sin pasar por las vistas.
     return HTMLResponse(f"<!doctype html><html lang='es'><meta charset='utf-8'><title>{escape(titulo)}</title><body><h1>{escape(titulo)}</h1>{contenido}</body></html>", headers={"Cache-Control": "no-store"})
+
+
+def _defecto(variable: str) -> str:
+    """El valor por defecto del ajuste, como se muestra en el panel."""
+    valor = Settings.model_fields[variable].default
+    return a_pantalla(variable, str(valor).lower() if isinstance(valor, bool) else str(valor))
+
+
+def _igual(variable: str, escrito: str, guardado: str) -> bool:
+    """Lo escrito en el panel (en su unidad) contra lo guardado (en segundos): sin cambios falsos por «60» y «60.0»."""
+    if EDITABLES[variable].tipo != "numero":
+        return escrito == guardado
+    return a_guardable(variable, escrito) == a_guardable(variable, a_pantalla(variable, guardado))
 
 
 def crear_router(settings: Settings) -> APIRouter:
@@ -151,13 +167,40 @@ def crear_router(settings: Settings) -> APIRouter:
             raise HTTPException(403)
         return actual
 
+    def servicio_silenciadas(request: Request) -> Silenciadas:
+        """El de la integración en marcha; si no hay, uno propio solo con el almacén (sin Telegram)."""
+        estado = request.app.state
+        propio = getattr(getattr(estado, "runtime", None), "silenciadas", None)
+        if propio is not None:
+            return propio
+        if getattr(estado, "admin_silenciadas", None) is None:
+            estado.admin_silenciadas = Silenciadas(SilenciadasStore(settings.database_url))
+        return estado.admin_silenciadas
+
+    async def estado_panel(request: Request) -> EstadoPanel:
+        actual, config = vigente(request), getattr(request.app.state, "config", None)
+        desde = ""
+        if actual.respuestas_pausadas and config is not None:
+            # El último cambio de la pausa en el historial; más viejo que los últimos 50 cambios: se omite la hora.
+            for h in await config.store.historial(50):
+                if h["variable"] == "respuestas_pausadas":
+                    fecha = h["fecha"] if h["fecha"].tzinfo else h["fecha"].replace(tzinfo=UTC)
+                    desde = fecha.astimezone(ZoneInfo(actual.timezone)).strftime("%H:%M")
+                    break
+        try:
+            silenciadas = await servicio_silenciadas(request).store.contar()
+        except Exception as exc:  # el aviso de estado nunca debe tumbar una pantalla
+            log.warning("No se pudo contar las conversaciones silenciadas (%s)", type(exc).__name__)
+            silenciadas = 0
+        return EstadoPanel(actual.respuestas_pausadas, desde, actual.meta_send_enabled, silenciadas)
+
     async def sesion_actual(request: Request) -> SesionVista:
         s = await exigir(request)
-        return SesionVista(s["usuario"], s["rol"], s["csrf"])
+        return SesionVista(s["usuario"], s["rol"], s["csrf"], await estado_panel(request))
 
     async def sesion_admin(request: Request) -> SesionVista:
         s = await exigir(request, "admin")
-        return SesionVista(s["usuario"], s["rol"], s["csrf"])
+        return SesionVista(s["usuario"], s["rol"], s["csrf"], await estado_panel(request))
 
     async def formulario(request: Request, rol: str | None = None):
         actual = await exigir(request, rol)
@@ -277,8 +320,9 @@ def crear_router(settings: Settings) -> APIRouter:
     async def configuracion(request: Request, aviso: str = "", error: str = "", s: SesionVista = Depends(sesion_actual)):
         actual, config = vigente(request), getattr(request.app.state, "config", None)
         campos = [
-            CampoConfig(k, e.grupo, e.tipo, valor_visible(actual, k),
-                        config.origen(k) if config else ".env", e.opciones)
+            CampoConfig(k, e.grupo, e.tipo, a_pantalla(k, valor_visible(actual, k)),
+                        config.origen(k) if config else ".env", e.opciones, e.unidad,
+                        _defecto(k) if e.tipo != "secreto" else "")
             for k, e in EDITABLES.items()
         ]
         enmascaradas = {"admin_token", "admin_session_secret", "database_url"}
@@ -308,11 +352,53 @@ def crear_router(settings: Settings) -> APIRouter:
                     valores[k] = ""
                 elif d.get(f"v__{k}", "").strip():
                     valores[k] = d[f"v__{k}"].strip()
-            elif f"v__{k}" in d and d[f"v__{k}"].strip() != valor_visible(actual, k):
-                valores[k] = d[f"v__{k}"].strip()
+            elif f"v__{k}" in d and not _igual(k, d[f"v__{k}"].strip(), valor_visible(actual, k)):
+                valores[k] = a_guardable(k, d[f"v__{k}"].strip())
         motivo = await config.aplicar(valores, restaurar, s["usuario"], d.get("confirmacion", ""))
         destino = RUTA + "/configuracion?" + urlencode({"error": motivo} if motivo else {"aviso": "Configuración aplicada."})
         return RedirectResponse(destino, status_code=303)
+
+    @router.post("/admin/pausa")
+    async def pausa(request: Request):
+        s, d = await formulario(request, "admin")
+        config = getattr(request.app.state, "config", None)
+        volver = d.get("volver", "")
+        volver = volver if volver in admin_vistas._VOLVER.values() else RUTA + "/chat"
+        accion = d.get("accion", "")
+        error = ""
+        if accion not in ("pausar", "reanudar"):
+            error = "Acción inválida."
+        elif accion == "reanudar" and d.get("confirmar") != "si":
+            error = "Para reanudar hay que confirmar."
+        elif config is None:
+            error = "No se puede pausar: la configuración del panel no está disponible."
+        else:
+            error = await config.fijar_pausa(accion == "pausar", s["usuario"]) or ""
+        if error:
+            return RedirectResponse(RUTA + "/configuracion?" + urlencode({"error": error}), status_code=303)
+        return RedirectResponse(volver, status_code=303)
+
+    @router.get("/admin/silenciadas")
+    async def silenciadas_get(request: Request, motivo: str = "", aviso: str = "", error: str = "",
+                              s: SesionVista = Depends(sesion_actual)):
+        servicio, actual = servicio_silenciadas(request), vigente(request)
+        motivo = motivo if motivo in ("rafaga", "bot", "manual") else ""
+        return HTMLResponse(admin_vistas.vista_silenciadas(
+            s, await servicio.store.listar(motivo or None), motivo, actual.freno_reanudar_minutos,
+            ZoneInfo(actual.timezone), aviso, error))
+
+    @router.post("/admin/silenciadas/accion")
+    async def silenciadas_accion(request: Request):
+        s, d = await formulario(request, "admin")
+        motivo = d.get("motivo", "")
+        destino = RUTA + "/silenciadas?" + (urlencode({"motivo": motivo}) + "&" if motivo else "")
+        if d.get("accion") not in ("r", "p") or not d.get("id", "").isdecimal() or not d.get("episodio", "").isdecimal():
+            return RedirectResponse(destino + urlencode({"error": "Acción inválida."}), status_code=303)
+        servicio = servicio_silenciadas(request)
+        hecho, texto = await servicio.decidir(
+            d["accion"], int(d["id"]), int(d["episodio"]), f"panel:{s['usuario']}",
+            (await servicio.store.obtener(int(d["id"])) or {}).get("mensaje_id"))
+        return RedirectResponse(destino + urlencode({"aviso" if hecho else "error": texto}), status_code=303)
 
     chat_lock = asyncio.Lock()
 
