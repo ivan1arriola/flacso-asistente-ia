@@ -100,9 +100,9 @@ class ConfiguracionViva:
                 return "No se pudo guardar el cambio. Probá de nuevo o hacelo desde el panel."
             self.ajustes = ajustes
             self._estado.settings = nuevos
-            consumidor = getattr(self._estado.runtime, "consumidor", None)
-            if consumidor is not None:
-                consumidor.pausada = pausada
+            for nombre in ("consumidor", "consumidor_comentarios"):
+                if (consumidor := getattr(self._estado.runtime, nombre, None)) is not None:
+                    consumidor.pausada = pausada
             log.info("Configuración cambiada por %s: respuestas_pausadas", usuario)
             return None
 

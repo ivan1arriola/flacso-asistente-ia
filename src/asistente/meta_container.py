@@ -246,13 +246,14 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
             sesiones=app.store,
             enviar=settings.meta_send_enabled, ventana_horas=settings.meta_comentarios_ventana_horas,
             procesamiento_timeout=settings.meta_processing_timeout_seconds, moderacion=moderacion,
-            cuentas=cuentas_runtime, vigia=vigia,
+            cuentas=cuentas_runtime, vigia=vigia, pausada=settings.respuestas_pausadas,
         )
     # El webhook de Telegram sirve a la moderación y a las publicaciones: existe si alguna de las dos está activa.
     telegram = telegram_publicaciones if publicaciones is not None else telegram_moderacion
     if (canal_avisos := avisos or telegram) is not None:
         vigia.avisar = canal_avisos.enviar
         silenciadas.telegram = canal_avisos
+        silenciadas.botones = telegram is not None  # sin webhook nadie atiende «Reanudar»
     if telegram is not None:
         from asistente.interfaces.meta.estado import resumen_estado
         from asistente.interfaces.meta.telegram import DespachadorTelegram

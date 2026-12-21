@@ -64,10 +64,12 @@ FRASES_RESPUESTA_AUTOMATICA = (
     "en breve te respondemos",
     "en breve nos comunicamos",
 )
+# En primera persona: «¿esto es un chatbot?» lo escribe una persona que pide atención humana.
 _FRASES_MENU = (
-    "soy un asistente virtual", "asistente virtual", "chatbot", "chat bot", "soy un bot", "soy un robot",
-    "asistente automatico",
+    "soy un asistente virtual", "soy el asistente virtual", "soy tu asistente virtual", "soy un chatbot",
+    "soy un bot", "soy un robot", "soy un asistente automatico",
 )
+_ENVIO_PARTES = timedelta(seconds=10)  # las partes de una misma respuesta salen en segundos
 _TECLADO_EMOJI = re.compile("[0-9]\ufe0f?\u20e3")
 _ORDEN_MENU = re.compile(r"\b(?:escrib|presion|marc|digit|envi|toc|selecciona|elegi)\w* (?:el |la )?(?:numero |opcion )?[0-9]+ para\b")
 _OPCION_NUMERADA = re.compile(r"\bopcion [0-9]+\b")
@@ -113,7 +115,7 @@ def _es_menu(texto: str, tokens: list[str]) -> bool:
         len(_TECLADO_EMOJI.findall(texto)) >= 2
         or bool(_ORDEN_MENU.search(normalizado))
         or len(_OPCION_NUMERADA.findall(normalizado)) >= 2
-        or any(contiene_frase(tokens, f) for f in _FRASES_MENU)
+        or "?" not in texto and "¿" not in texto and any(contiene_frase(tokens, f) for f in _FRASES_MENU)
     )
 
 
@@ -174,8 +176,11 @@ class DetectorBots:
     def registrar_envio(self, conversacion: str, texto: str, momento: datetime) -> None:
         """Anota cuándo le contestamos y una huella de lo que dijimos, para reconocer su eco."""
         estado = self._de(conversacion, momento)
+        trozos = _trozos(normalizar(texto).split())
+        # Una respuesta sale en varias partes (texto y lista): el eco puede venir de cualquiera.
+        misma = estado.envio is not None and momento - estado.envio < _ENVIO_PARTES
+        estado.eco = (estado.eco | trozos) if misma else (trozos or estado.eco)
         estado.envio = momento
-        estado.eco = _trozos(normalizar(texto).split())
 
     def evaluar(self, conversacion: str, texto: str, momento: datetime) -> tuple[str, ...]:
         """Anota el mensaje recibido (`momento` = cuándo lo escribieron) y devuelve las señales de bot vigentes."""
@@ -189,7 +194,7 @@ class DetectorBots:
             estado.observaciones.popleft()
         demora = (momento - estado.envio).total_seconds() if estado.envio else None
         rapida = (
-            demora is not None and -1.0 <= demora < _RAPIDA_SEGUNDOS
+            demora is not None and 0.0 <= demora < _RAPIDA_SEGUNDOS
             and len(texto.strip()) >= _RAPIDA_MIN_CARACTERES and len(tokens) >= _RAPIDA_MIN_PALABRAS
         )
         actual = _Observacion(

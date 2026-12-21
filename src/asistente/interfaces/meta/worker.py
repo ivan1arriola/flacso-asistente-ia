@@ -281,7 +281,7 @@ class ConsumidorMeta:
         preparado = await self.store.siguiente_preparado()
         if preparado is not None:
             if self.pausada:  # lo ya preparado tampoco sale: llegaría tarde y fuera de contexto
-                await self.store.marcar(preparado.key, 'ignored', 'paused')
+                await self.store.marcar(preparado.key, 'done', 'paused')
             else:
                 await self._entregar(preparado)
             return True
@@ -293,12 +293,14 @@ class ConsumidorMeta:
             return True
         # Los frenos rigen siempre, aunque los límites de frecuencia estén apagados.
         if self.pausada:
-            await self.store.marcar(evento.key, 'ignored', 'paused')
+            if self.silenciadas is not None:
+                await self.silenciadas.tocar(evento)  # sigue escribiendo: que no vuelva sola al terminar la pausa
+            await self.store.marcar(evento.key, 'done', 'paused')
             return True
         if self.silenciadas is not None and await self.silenciadas.revisar(
             evento, evento.text if _es_texto_ordinario(evento) else '', self.store,
         ):
-            await self.store.marcar(evento.key, 'ignored', 'conversation_muted')
+            await self.store.marcar(evento.key, 'done', 'conversation_muted')
             return True
         if self._es_saludo_repetido(evento):
             await self.store.marcar(evento.key, 'done', 'repeated_greeting')
@@ -306,7 +308,7 @@ class ConsumidorMeta:
         async def preparar(respuesta: Respuesta, sesion: Sesion | None) -> None:
             if not respuesta.texto:
                 # Rechazo repetido por límite de frecuencia: el aviso ya salió una vez, no se contesta.
-                await self.store.marcar(evento.key, 'ignored', 'rate_limited')
+                await self.store.marcar(evento.key, 'done', 'rate_limited')
                 return
             respuesta = atribuir_respuesta(respuesta, evento.channel)
             mensajes = presentador_de(evento.channel).presentar(respuesta)

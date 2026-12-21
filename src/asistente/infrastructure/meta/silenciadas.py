@@ -91,6 +91,14 @@ class SilenciadasStore:
             ))).mappings().first()
             return _fila(fila) if fila else None
 
+    async def reanudada_en(self, conversation_id: str) -> datetime | None:
+        """Cuándo se reanudó por última vez, si hoy no está silenciada."""
+        await self.inicializar()
+        async with self._engine.connect() as conn:
+            valor = await conn.scalar(select(silenciadas.c.reanudada_en).where(
+                silenciadas.c.conversation_id == conversation_id, silenciadas.c.estado == "reanudada"))
+            return _fecha(valor)
+
     async def tocar(self, id: int, momento: datetime) -> None:
         """Anota que siguió escribiendo: el silencio automático cuenta desde su último mensaje."""
         async with self._lock, self._engine.begin() as conn:

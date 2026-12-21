@@ -6,7 +6,7 @@ import pytest
 from dobles_meta import TelegramFalso
 
 from asistente.infrastructure.meta.silenciadas import SilenciadasStore
-from asistente.interfaces.meta.pausa import TEXTO_SIN_CONFIG, Pausa
+from asistente.interfaces.meta.pausa import TEXTO_SIN_CONFIG, TEXTO_VENCIDO, VIGENCIA_SEGUNDOS, Pausa
 from asistente.interfaces.meta.silenciadas import Silenciadas
 
 T0 = datetime(2026, 12, 21, 17, 0, tzinfo=UTC)
@@ -31,10 +31,10 @@ async def test_pedir_avisa_si_ya_estaba_asi(pausar):
     assert tg.mensajes == [] and len(tg.textos) == 1
 
 
-@pytest.mark.parametrize("pausar,dato", [(True, "z:p"), (False, "z:r")])
+@pytest.mark.parametrize("pausar,dato", [(True, "z:p:1000"), (False, "z:r:1000")])
 async def test_confirmar_cambia_y_edita_el_aviso(pausar, dato):
     tg, sw = TelegramFalso(), Interruptor(pausada=not pausar)
-    pausa = Pausa(tg, lambda: sw.pausada, sw.fijar)
+    pausa = Pausa(tg, lambda: sw.pausada, sw.fijar, reloj=lambda: 1000.4)
     await pausa.pedir(pausar)
     (_, botones), = tg.mensajes
     assert botones[0][0][1] == dato and all(len(d.encode()) <= 64 for fila in botones for _, d in fila)
@@ -48,9 +48,18 @@ async def test_confirmar_cambia_y_edita_el_aviso(pausar, dato):
 async def test_cancelar_sin_config_y_rechazo():
     tg = TelegramFalso(falla_edicion=True)
     assert await Pausa(tg, lambda: False).pulsar("z:x", 3, "1") == "Cancelado."
-    assert await Pausa(tg, lambda: False).pulsar("z:p", 3, "1") == TEXTO_SIN_CONFIG
+    ahora = __import__("time").time()
+    assert await Pausa(tg, lambda: False).pulsar(f"z:p:{int(ahora)}", 3, "1") == TEXTO_SIN_CONFIG
     sw = Interruptor(motivo="No se pudo guardar")
-    assert await Pausa(tg, lambda: False, sw.fijar).pulsar("z:p", None, "1") == "No se pudo guardar"
+    assert await Pausa(tg, lambda: False, sw.fijar).pulsar(f"z:p:{int(ahora)}", None, "1") == "No se pudo guardar"
+
+
+@pytest.mark.parametrize("dato", ["z:r", "z:r:1000"])
+async def test_confirmacion_vieja_o_sin_hora_no_cambia_nada(dato):
+    tg, sw = TelegramFalso(), Interruptor(pausada=True)
+    pausa = Pausa(tg, lambda: sw.pausada, sw.fijar, reloj=lambda: 1000 + VIGENCIA_SEGUNDOS + 1)
+    assert await pausa.pulsar(dato, 5, "1") == "Venció."
+    assert sw.cambios == [] and tg.ediciones[0][1] == TEXTO_VENCIDO
     assert await Pausa(tg, lambda: False).pulsar("otro:p", 3, "1") is None
 
 

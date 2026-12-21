@@ -26,13 +26,16 @@ Botones = list[list[tuple[str, str]]]
 class Silenciadas:
     def __init__(self, store: SilenciadasStore, telegram=None, *, base_url: str = "", zona: ZoneInfo | None = None,
                  mensajes: int = 15, minutos: float = 3, reanudar_minutos: float = 60, deteccion: bool = True,
-                 detector: DetectorBots | None = None, ahora=lambda: datetime.now(UTC)) -> None:
+                 detector: DetectorBots | None = None, ahora=lambda: datetime.now(UTC),
+                 botones: bool = True, enlace_panel: bool = False) -> None:
         self.store, self.telegram = store, telegram
         self.detector = detector or DetectorBots()
         self._base = base_url.strip().rstrip("/")
         self._zona = zona or ZoneInfo("UTC")
         self._mensajes, self._minutos, self._reanudar, self._deteccion = mensajes, minutos, reanudar_minutos, deteccion
         self._ahora = ahora
+        self.botones = botones  # False si nadie atiende los botones de Telegram (sin webhook)
+        self.enlace_panel = enlace_panel  # la pantalla /admin/silenciadas existe
 
     # --- En el consumidor ----------------------------------------------------------------------------
 
@@ -43,7 +46,11 @@ class Silenciadas:
         """
         conversacion = evento.conversation_id
         fila = await self.store.silenciada(conversacion)
-        if fila is not None:
+        desde = None
+        if fila is None:
+            # Lo que mandó antes de que la reanudaran no cuenta para volver a silenciarla.
+            desde = await self.store.reanudada_en(conversacion)
+        else:
             sin_escribir = evento.occurred_at - fila["ultimo_mensaje"]
             if fila["permanente"] or sin_escribir < timedelta(minutes=self._reanudar):
                 await self.store.tocar(fila["id"], evento.occurred_at)
@@ -51,7 +58,7 @@ class Silenciadas:
             if await self.store.reanudar(fila["id"], fila["episodio"], "automático", self._ahora()):
                 self.detector.olvidar(conversacion)
                 await self._cerrar_aviso(fila["mensaje_id"], fila, f"▶️ Reanudada sola tras {self._reanudar:g} minutos sin mensajes.")
-        cantidad = await bandeja.contar_recientes(evento, self._minutos)
+        cantidad = await bandeja.contar_recientes(evento, self._minutos, desde)
         senales = self.detector.evaluar(conversacion, texto, evento.occurred_at) if self._deteccion else ()
         if cantidad > self._mensajes:
             motivo = "rafaga"
@@ -65,6 +72,12 @@ class Silenciadas:
         log.warning("Conversación silenciada (%s, %s)", evento.channel, motivo)
         await self._avisar(fila)
         return True
+
+    async def tocar(self, evento: EventoMeta) -> None:
+        """Durante una pausa: anota que una silenciada siguió escribiendo, para que no vuelva sola."""
+        fila = await self.store.silenciada(evento.conversation_id)
+        if fila is not None:
+            await self.store.tocar(fila["id"], evento.occurred_at)
 
     def registrar_envio(self, conversacion: str, texto: str, momento: datetime) -> None:
         self.detector.registrar_envio(conversacion, texto, momento)
@@ -94,8 +107,8 @@ class Silenciadas:
         """Un solo aviso por silencio. Si Telegram falla queda en el log: el silencio igual rige."""
         if self.telegram is None:
             return
-        botones = self._botones_decision(fila)
-        if self._base.startswith("https://"):
+        botones = self._botones_decision(fila) if self.botones else []
+        if self.enlace_panel and self._base.startswith("https://"):
             botones.append([("Ver en el panel", f"{self._base}/admin/silenciadas")])
         try:
             mensaje_id, motivo = await self.telegram.enviar_con_botones(self._texto(fila), botones)

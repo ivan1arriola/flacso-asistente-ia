@@ -75,13 +75,13 @@ async def test_en_pausa_no_se_llama_a_la_ia_ni_se_envia_y_esos_mensajes_no_se_co
     await mundo.store.guardar_eventos([ev(1), ev(2, user="u2")])
     await mundo.procesar(consumidor)
     assert chat.llamadas == [] and transporte.enviados == []
-    assert await mundo.codigos() == {e: ("ignored", "paused") for e in ("instagram:ig1:message:1", "instagram:ig1:message:2")}
+    assert await mundo.codigos() == {e: ("done", "paused") for e in ("instagram:ig1:message:1", "instagram:ig1:message:2")}
 
     consumidor.pausada = False  # al reanudar solo se contesta lo nuevo
     await mundo.store.guardar_eventos([ev(3)])
     await mundo.procesar(consumidor)
     assert [m.text for m in chat.llamadas] == ["una consulta cualquiera sobre las propuestas"] and len(transporte.enviados) == 1
-    assert (await mundo.codigos())["instagram:ig1:message:1"] == ("ignored", "paused")
+    assert (await mundo.codigos())["instagram:ig1:message:1"] == ("done", "paused")
 
 
 async def test_en_pausa_lo_que_ya_estaba_preparado_tampoco_sale(mundo):
@@ -92,7 +92,7 @@ async def test_en_pausa_lo_que_ya_estaba_preparado_tampoco_sale(mundo):
     consumidor.pausada = True
     await mundo.procesar(consumidor)
     assert transporte.enviados == []
-    assert (await mundo.codigos())["instagram:ig1:message:1"] == ("ignored", "paused")
+    assert (await mundo.codigos())["instagram:ig1:message:1"] == ("done", "paused")
 
 
 # --- Ráfaga ------------------------------------------------------------------------------------------
@@ -105,7 +105,7 @@ async def test_mas_de_15_mensajes_en_3_minutos_silencia_avisa_una_vez_y_el_resto
     await mundo.procesar(consumidor)
     assert len(chat.llamadas) == 15
     codigos = await mundo.codigos()
-    assert [codigos[f"instagram:ig1:message:{n}"] for n in (14, 15, 18)] == [("simulated", "")] + [("ignored", "conversation_muted")] * 2
+    assert [codigos[f"instagram:ig1:message:{n}"] for n in (14, 15, 18)] == [("simulated", "")] + [("done", "conversation_muted")] * 2
     assert len(mundo.telegram.mensajes) == 1
     aviso, botones = mundo.telegram.mensajes[0]
     fila = await mundo.silenciadas_store.silenciada("instagram:ig1:u1")
@@ -194,14 +194,15 @@ async def test_una_conversacion_silenciada_para_siempre_no_se_reanuda_sola(mundo
     await mundo.store.guardar_eventos([ev(300, t=ultimo + timedelta(hours=8))])
     await mundo.procesar(consumidor)
     assert len(chat.llamadas) == llamadas
-    assert (await mundo.codigos())["instagram:ig1:message:300"] == ("ignored", "conversation_muted")
+    assert (await mundo.codigos())["instagram:ig1:message:300"] == ("done", "conversation_muted")
 
 
 async def test_tras_reanudarla_a_mano_responde_y_si_vuelve_la_rafaga_se_silencia_de_nuevo_con_otro_episodio(mundo):
     chat = ChatFicticio()
     consumidor, ultimo = await _silenciar(mundo, chat)
     fila = await mundo.silenciadas_store.silenciada("instagram:ig1:u1")
-    assert await mundo.silenciadas_store.reanudar(fila["id"], fila["episodio"], "telegram:42", mundo.reloj[0])
+    reanudada = ultimo + timedelta(minutes=59)
+    assert await mundo.silenciadas_store.reanudar(fila["id"], fila["episodio"], "telegram:42", reanudada)
     await mundo.store.guardar_eventos([ev(400, t=ultimo + timedelta(hours=1))])
     await mundo.procesar(consumidor)
     assert (await mundo.codigos())["instagram:ig1:message:400"] == ("simulated", "")
@@ -252,15 +253,16 @@ async def test_bucle_con_un_bot_que_contesta_al_instante_el_aviso_de_limite_sale
     bot, codigos = await _bucle(mundo, lambda enviado: BOT + " ", deteccion=False)
     assert len(bot.enviados) == 9  # 8 respuestas dentro de la cuota y un solo aviso de límite
     assert sum(texto.startswith("Recibimos muchos mensajes seguidos") for texto in bot.enviados) == 1
-    assert ("ignored", "rate_limited") in codigos.values()
+    assert ("done", "rate_limited") in codigos.values()
 
 
 async def test_bucle_con_deteccion_de_bots_se_silencia_antes_de_agotar_la_cuota_y_avisa_una_vez(mundo):
     bot, codigos = await _bucle(mundo, lambda enviado: BOT, deteccion=True)
     assert len(bot.enviados) <= 3
-    assert ("ignored", "conversation_muted") in codigos.values()
+    assert ("done", "conversation_muted") in codigos.values()
     fila = await mundo.silenciadas_store.silenciada("instagram:ig1:u1")
-    assert fila["motivo"] == "bot" and "menu" in fila["senales"]["senales"]
+    # El texto del otro bot es una pregunta: no cuenta como menú, pero igual junta dos señales.
+    assert fila["motivo"] == "bot" and len(fila["senales"]["senales"]) >= 2
     assert len(mundo.telegram.mensajes) == 1 and BOT not in mundo.telegram.mensajes[0][0]
 
 
@@ -280,3 +282,27 @@ async def test_una_persona_que_repite_hola_o_escribe_rapido_no_se_silencia(mundo
     await mundo.store.guardar_eventos([*saludos, *rapidos])
     await mundo.procesar(consumidor)
     assert mundo.telegram.mensajes == [] and await mundo.silenciadas_store.contar() == 0
+
+
+async def test_reanudada_a_mano_lo_anterior_no_cuenta_para_la_rafaga(mundo):
+    # Una persona que mandó 16 fotos seguidas, reanudada a mano, escribe enseguida: no se vuelve a silenciar.
+    chat = ChatFicticio()
+    consumidor, ultimo = await _silenciar(mundo, chat)
+    fila = await mundo.silenciadas_store.silenciada("instagram:ig1:u1")
+    assert await mundo.silenciadas_store.reanudar(fila["id"], fila["episodio"], "telegram:42", ultimo + timedelta(seconds=1))
+    await mundo.store.guardar_eventos([ev(600, t=ultimo + timedelta(seconds=20))])
+    await mundo.procesar(consumidor)
+    assert (await mundo.codigos())["instagram:ig1:message:600"] == ("simulated", "")
+    assert await mundo.silenciadas_store.contar() == 0
+
+
+async def test_durante_la_pausa_una_silenciada_no_vuelve_sola(mundo):
+    chat = ChatFicticio()
+    consumidor, ultimo = await _silenciar(mundo, chat)
+    consumidor.pausada = True
+    await mundo.store.guardar_eventos([ev(700, t=ultimo + timedelta(minutes=50))])
+    await mundo.procesar(consumidor)
+    consumidor.pausada = False
+    await mundo.store.guardar_eventos([ev(701, t=ultimo + timedelta(minutes=70))])
+    await mundo.procesar(consumidor)
+    assert (await mundo.codigos())["instagram:ig1:message:701"] == ("done", "conversation_muted")

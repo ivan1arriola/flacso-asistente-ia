@@ -40,7 +40,9 @@ class ConsumidorComentarios:
     def __init__(self, atender: AtenderComentario, store: ComentarioStore, clientes: dict, *,
                  sesiones: SqlSessionStore, enviar: bool = False, ahora=lambda: datetime.now(UTC), pausa: float = 0.25,
                  procesamiento_timeout: float = 180, ventana_horas: float = 24, moderacion=None,
-                 cuentas: frozenset[tuple[str, str]] | None = None, vigia: VigiaRechazos | None = None):
+                 cuentas: frozenset[tuple[str, str]] | None = None, vigia: VigiaRechazos | None = None,
+                 pausada: bool = False):
+        self.pausada = pausada  # freno de emergencia: no se contesta ningún comentario
         self.cuentas = cuentas  # (canal, id de cuenta) del runtime actual; None = sin filtro
         self.atender, self.store, self.clientes = atender, store, clientes
         self.sesiones = sesiones
@@ -77,7 +79,10 @@ class ConsumidorComentarios:
             await self.store.descartar_ajenos(self.cuentas)
         preparado = await self.store.siguiente_preparado()
         if preparado is not None:
-            await self._entregar(*preparado)
+            if self.pausada:  # lo ya preparado tampoco sale: llegaría tarde
+                await self.store.marcar(preparado[0].comentario_id, "ignored", "paused")
+            else:
+                await self._entregar(*preparado)
             return True
         comentario = await self.store.reclamar()
         if comentario is None:
@@ -88,6 +93,9 @@ class ConsumidorComentarios:
         if self.moderacion is not None and await self.moderacion.revisar(
             comentario, self.store, self.clientes.get(comentario.channel)
         ):
+            return True
+        if self.pausada:
+            await self.store.marcar(comentario.comentario_id, "ignored", "paused")
             return True
         # Una persona que vuelve a comentar la misma publicación ya recibió su mensaje privado.
         if await self.store.ya_atendido(comentario.user_id, comentario.publicacion_id, comentario.comentario_id):

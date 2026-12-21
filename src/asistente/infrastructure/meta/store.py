@@ -339,7 +339,7 @@ class MetaEventStore:
             if status in _ESTADOS_TERMINALES:
                 await _vaciar_cuerpos(conn, filtro)
 
-    async def contar_recientes(self, evento: EventoMeta, minutos: float) -> int:
+    async def contar_recientes(self, evento: EventoMeta, minutos: float, desde: datetime | None = None) -> int:
         """Mensajes de la conversación en los `minutos` que terminan en `evento` (incluido). Cuenta también lo ya ignorado."""
         await self.inicializar()
         async with self._engine.connect() as conn:
@@ -347,6 +347,7 @@ class MetaEventStore:
                 *_conversacion(evento), inbox.c.codigo != _ATRIBUCION, inbox.c.event_id.not_like('local-referral-%'),
                 inbox.c.occurred_at > evento.occurred_at - timedelta(minutes=minutos),
                 inbox.c.occurred_at <= evento.occurred_at,
+                *((inbox.c.occurred_at > desde,) if desde is not None else ()),
             ))
 
     async def estado(self, key: str) -> str | None:
