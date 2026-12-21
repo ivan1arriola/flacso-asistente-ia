@@ -18,9 +18,9 @@ from asistente.config import GRUPOS, RIESGO
 class EstadoPanel:
     """Lo que dice el aviso de estado de arriba de cada pantalla."""
     pausada: bool
-    desde: str        # «HH:MM» de la pausa, o "" si no se sabe
+    desde: str        # «las HH:MM» o «el DD/MM a las HH:MM» de la pausa, o "" si no se sabe
     envios: bool      # False = modo prueba
-    silenciadas: int
+    silenciadas: int | None  # None = no se pudo contar
 
 
 @dataclass(frozen=True)
@@ -217,19 +217,19 @@ def _aviso_estado(sesion: SesionVista, seccion: str) -> str:
     admin = sesion.rol == "admin"
     lineas = []
     if e.pausada:
-        desde = f" desde las {_esc(e.desde)}" if e.desde else ""
+        desde = f" desde {_esc(e.desde)}" if e.desde else ""
         lineas.append(("aviso", f"<strong>En pausa{desde}.</strong> No se contesta ningún mensaje.",
                        _form_pausa(sesion, seccion, "reanudar") if admin else ""))
     elif e.envios:
         lineas.append(("ok", "<strong>Respondiendo</strong>", _form_pausa(sesion, seccion, "pausar") if admin else ""))
     if not e.envios:
         lineas.append(("aviso", "<strong>Modo prueba:</strong> no se envía nada · "
-                       '<a href="/admin/configuracion">Ver ajuste</a>',
+                       '<a href="/admin/configuracion">Ver «Envíos reales»</a>',
                        _form_pausa(sesion, seccion, "pausar") if admin and not e.pausada else ""))
-    if e.silenciadas:
+    if e.silenciadas:  # None (sin dato) y 0: no se muestra
         n = e.silenciadas
         lineas.append(("aviso", f"<strong>{n} conversaci{'ón silenciada' if n == 1 else 'ones silenciadas'}</strong> · "
-                       '<a href="/admin/silenciadas">Ver</a>', ""))
+                       '<a href="/admin/silenciadas">Ver silenciadas</a>', ""))
     return (
         '<div class="estado-asistente" role="status" aria-live="polite" aria-label="Estado del asistente">'
         + "".join(f'<div class="estado-linea estado-{clase}"><span>{texto}</span>{acciones}</div>'
@@ -268,7 +268,8 @@ def _marco(
         ("chat", "/admin/chat", "Probar chat"),
         ("moderacion", "/admin/moderacion", "Moderación"),
         ("silenciadas", "/admin/silenciadas",
-         f"Silenciadas ({sesion.estado.silenciadas})" if sesion.estado is not None else "Silenciadas"),
+         f"Silenciadas ({sesion.estado.silenciadas})"
+         if sesion.estado is not None and sesion.estado.silenciadas is not None else "Silenciadas"),
         ("configuracion", "/admin/configuracion", "Configuración"),
     ]
     if sesion.rol == "admin":
@@ -612,16 +613,16 @@ _ETIQUETAS_CONFIG = {
     "meta_messenger_app_secret": "Secreto de la app (Facebook)",
     "meta_instagram_enabled": "Recibir mensajes de Instagram",
     "meta_messenger_enabled": "Recibir mensajes de Facebook",
-    "meta_comentarios_enabled": "Atender comentarios de Instagram",
+    "meta_comentarios_enabled": "Atender comentarios (Instagram y Facebook)",
     "meta_publicaciones_enabled": "Vincular publicaciones de Instagram",
     "meta_send_enabled": "Envíos reales (si está apagado, modo prueba: no se envía nada)",
     "meta_review_retention_enabled": "Borrar mensajes en revisión",
-    "meta_review_retention_days": "Días que se guardan los mensajes en revisión",
+    "meta_review_retention_days": "Tiempo que se guardan los mensajes en revisión",
     "rate_limit_enabled": "Límite de mensajes por persona",
     "respuestas_pausadas": "Pausar todas las respuestas",
     "freno_mensajes": "Mensajes que silencian una conversación",
     "freno_minutos": "Tiempo en que se cuentan esos mensajes",
-    "freno_reanudar_minutos": "Minutos sin mensajes para volver a contestar",
+    "freno_reanudar_minutos": "Tiempo sin mensajes para volver a contestar",
     "deteccion_bots_enabled": "Detectar otros bots",
     "retention_expiration_enabled": "Expiración de sesiones",
     "retention_purge_enabled": "Purga automática",
@@ -635,13 +636,13 @@ _ETIQUETAS_CONFIG = {
     "session_pending_order_ttl_seconds": "Pedido incompleto sin actividad",
     "session_idle_ttl_seconds": "Sesión sin actividad",
     "session_uncertain_reconciliation_ttl_seconds": "Plazo para pedidos de registro incierto",
-    "session_retention_days": "Días sin actividad antes de borrar una conversación",
+    "session_retention_days": "Sin actividad antes de borrar una conversación",
     "retention_purge_interval_seconds": "Cada cuánto corre la purga",
     "meta_comentarios_ventana_horas": "Ventana para responder comentarios",
     "meta_max_pending_events": "Capacidad de la bandeja de entrada",
     "meta_processing_timeout_seconds": "Tiempo máximo por mensaje",
     "flacso_inquiries_token": "Token del puente de pedidos de más información (WordPress)",
-    "meta_moderacion_enabled": "Moderar comentarios",
+    "meta_moderacion_enabled": "Moderar comentarios (aviso por Telegram)",
     "moderacion_palabras_extra": "Palabras extra a marcar",
     "moderacion_palabras_permitidas": "Palabras que nunca se marcan",
     "telegram_bot_token": "Token del bot de Telegram",
@@ -670,16 +671,16 @@ _AYUDA_CONFIG = {
     "meta_messenger_app_secret": "Sirve para comprobar que los mensajes vienen de Meta.",
     "meta_instagram_enabled": "En No, el asistente ignora los mensajes directos de Instagram.",
     "meta_messenger_enabled": "En No, el asistente ignora los mensajes de Facebook.",
-    "meta_comentarios_enabled": "Contesta por mensaje privado a quien comenta con la palabra clave de una oferta.",
+    "meta_comentarios_enabled": "Contesta por mensaje privado a quien comenta con la palabra clave de una oferta, en Instagram y en Facebook.",
     "meta_publicaciones_enabled": "Una vez por día revisa las publicaciones nuevas y pregunta por Telegram a qué oferta corresponden.",
     "meta_send_enabled": "Apagado, el asistente procesa los mensajes pero no envía respuestas ni registra pedidos de más información. "
                          "Encendido, contesta de verdad.",
     "meta_review_retention_enabled": "En Sí, los mensajes que quedaron para revisar se borran pasado el plazo de abajo.",
-    "meta_review_retention_days": "Con el borrado encendido, un mensaje en revisión se borra a los {meta_review_retention_days} días.",
-    "rate_limit_enabled": "En Sí, cada persona tiene un tope de mensajes por ventana de tiempo (se define abajo).",
+    "meta_review_retention_days": "Con el borrado encendido, un mensaje en revisión se borra a los {meta_review_retention_days_u}.",
+    "rate_limit_enabled": "En Sí, rigen el tope de mensajes por persona y, en Avanzado, el tope total de llamadas a la IA y el de mensajes en espera.",
     "respuestas_pausadas": "Freno de emergencia. En Sí, el asistente no contesta a nadie y esos mensajes no se contestan después. "
                            "También se maneja desde el aviso de estado de cada pantalla.",
-    "freno_mensajes": "Si una conversación manda más de {freno_mensajes} mensajes en {freno_minutos_u}, "
+    "freno_mensajes": "Si una conversación manda más de {freno_mensajes_u} en {freno_minutos_u}, "
                       "el bot deja de contestarle y te avisa por Telegram.",
     "freno_minutos": "Es el tiempo en que se cuentan los mensajes del ajuste anterior.",
     "freno_reanudar_minutos": "Una conversación silenciada vuelve a recibir respuesta tras {freno_reanudar_minutos_u} sin mensajes, "
@@ -687,23 +688,23 @@ _AYUDA_CONFIG = {
     "deteccion_bots_enabled": "En Sí, el bot deja de contestar cuando del otro lado parece escribir un bot "
                               "(menús, respuestas automáticas, textos repetidos o devueltos).",
     "retention_expiration_enabled": "En Sí, las sesiones vencen según los tiempos de Avanzado.",
-    "retention_purge_enabled": "En Sí, se borran de forma definitiva los datos vencidos según Retención de datos.",
-    "rate_limit_window_seconds": "Tiempo en que se cuentan los mensajes de cada persona.",
-    "rate_limit_max_messages": "Cada persona puede mandar hasta {rate_limit_max_messages} mensajes por {rate_limit_window_seconds_u}. "
-                               "Pasado el tope se le avisa una sola vez y no se contestan sus mensajes siguientes.",
+    "retention_purge_enabled": "En Sí, se borran de forma definitiva las conversaciones sin actividad por más de {session_retention_days_u}.",
+    "rate_limit_window_seconds": "Tiempo en que se cuentan los mensajes de cada persona. También es la ventana del tope total de llamadas a la IA.",
+    "rate_limit_max_messages": "Cada persona puede mandar hasta {rate_limit_max_messages_u} por {rate_limit_window_seconds_u}. "
+                               "Pasado el tope se le avisa una vez y no se contestan los mensajes de más hasta que pase la ventana.",
     "rate_limit_active_order_margin": "Mensajes que se permiten de más a quien está completando un pedido de más información.",
-    "rate_limit_global_max_llm_calls": "Tope de llamadas a Gemini de todo el asistente en la ventana del límite. Cuida la cuota.",
-    "rate_limit_max_queued_per_session": "Si una persona manda varios mensajes seguidos, se guardan hasta este número mientras se contesta el anterior.",
-    "session_options_ttl_seconds": "Pasado este tiempo, las opciones que se le mostraron a la persona dejan de valer.",
-    "session_confirmation_ttl_seconds": "Pasado este tiempo, un resumen sin confirmar deja de valer y hay que armarlo de nuevo.",
-    "session_pending_order_ttl_seconds": "Un pedido a medio completar se descarta tras este tiempo sin actividad.",
-    "session_idle_ttl_seconds": "Pasado este tiempo sin actividad, la sesión se considera vencida.",
-    "session_uncertain_reconciliation_ttl_seconds": "Plazo para comprobar un pedido cuyo registro quedó incierto.",
-    "session_retention_days": "Con la purga automática encendida, una conversación sin actividad se borra a los {session_retention_days} días.",
+    "rate_limit_global_max_llm_calls": "Tope de llamadas a Gemini de todo el asistente en la ventana del límite. Cuida la cuota. Solo rige con «Límite de mensajes por persona» encendido.",
+    "rate_limit_max_queued_per_session": "Mensajes de una misma persona que pueden esperar mientras se contesta el anterior. Los de más reciben el aviso de límite. Solo rige con «Límite de mensajes por persona» encendido.",
+    "session_options_ttl_seconds": "Pasado este tiempo, las opciones que se le mostraron a la persona dejan de valer. Solo rige con «Expiración de sesiones» encendida (zona de riesgo).",
+    "session_confirmation_ttl_seconds": "Pasado este tiempo, un resumen sin confirmar hay que volver a mostrarlo y confirmarlo. Los datos se conservan. Solo rige con «Expiración de sesiones» encendida (zona de riesgo).",
+    "session_pending_order_ttl_seconds": "Un pedido a medio completar se descarta tras este tiempo sin actividad. Solo rige con «Expiración de sesiones» encendida (zona de riesgo).",
+    "session_idle_ttl_seconds": "Pasado este tiempo sin actividad, el asistente olvida la conversación (historial y tema) y vuelve a empezar. Solo rige con «Expiración de sesiones» encendida (zona de riesgo).",
+    "session_uncertain_reconciliation_ttl_seconds": "Un pedido cuyo registro quedó incierto se guarda este tiempo para reintentarlo sin duplicar. Después se descarta. La purga no lo borra antes. Solo rige con «Expiración de sesiones» encendida (zona de riesgo).",
+    "session_retention_days": "Con la purga automática encendida, una conversación sin actividad se borra a los {session_retention_days_u}.",
     "retention_purge_interval_seconds": "Cada cuánto se buscan datos vencidos. Solo importa con la purga automática encendida.",
     "meta_comentarios_ventana_horas": "Pasado este tiempo no se responde un comentario. Meta admite hasta 7 días.",
-    "meta_max_pending_events": "Tope de mensajes esperando ser procesados.",
-    "meta_processing_timeout_seconds": "Si procesar un mensaje tarda más que esto, pasa a revisión.",
+    "meta_max_pending_events": "Tope de mensajes sin terminar, incluidos los que esperan revisión (y otro igual para comentarios). Si se llena, Meta recibe un error y reintenta más tarde.",
+    "meta_processing_timeout_seconds": "Si procesar un mensaje o comentario tarda más que esto, no se contesta y pasa a revisión.",
     "flacso_inquiries_token": "Lo comparte WordPress. Sin él, los pedidos de más información no se registran de verdad.",
     "meta_moderacion_enabled": "Los comentarios sospechosos llegan a Telegram con botones. Nunca se oculta nada sin que alguien decida.",
     "moderacion_palabras_extra": "Separadas por coma. Se suman a las que el sistema ya marca.",
@@ -730,6 +731,9 @@ _SUBTITULOS_CONFIG = {
     "Solo por SSH": "Si se rompen, el servicio o el panel dejan de funcionar: se cambian en el .env del servidor.",
     "Últimos cambios": "Se registra quién cambió qué variable, nunca el valor.",
 }
+
+
+_UNIDADES_EXTRA = {"freno_mensajes": "mensaje", "rate_limit_max_messages": "mensaje"}
 
 
 def _con_unidad(valor: str, unidad: str, plural_de: str = "") -> str:
@@ -867,7 +871,7 @@ def vista_configuracion(
         valores = {}
         for c in campos:
             valores[c.variable] = c.valor
-            valores[f"{c.variable}_u"] = _con_unidad(c.valor, c.unidad)
+            valores[f"{c.variable}_u"] = _con_unidad(c.valor, c.unidad or _UNIDADES_EXTRA.get(c.variable, ""))
         # WhatsApp todavía no existe en el código: solo se anuncia, sin campos ni variables.
         whatsapp = (
             '<fieldset class="panel-config canal-en-proceso" aria-disabled="true">'
@@ -910,6 +914,12 @@ def vista_configuracion(
                     'formnovalidate>Probar botones de Telegram</button>'
                     '<span class="texto-suave">Envía botones de prueba; no modifican comentarios. Requiere moderación activa.</span>'
                     '</div>'
+                )
+            if grupo == GRUPOS[0]:
+                extra = (
+                    '<div class="campo-config"><label class="casilla"><input type="checkbox" name="confirmar" value="si"> '
+                    "Confirmo que se vuelve a contestar</label>"
+                    '<span class="ayuda-campo">Tildala solo si cambiás «Pausar todas las respuestas» de Sí a No.</span></div>'
                 )
             if grupo == "Servidor":
                 extra = (

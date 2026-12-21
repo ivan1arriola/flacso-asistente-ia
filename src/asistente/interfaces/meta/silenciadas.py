@@ -155,11 +155,12 @@ class Silenciadas:
             return "Ese aviso es viejo: la conversación ya se resolvió o se silenció de nuevo."
         return (await self.decidir(accion, id, int(episodio), f"telegram:{usuario_id}", mensaje_id))[1]
 
-    async def decidir(self, accion: str, id: int, episodio: int, quien: str, mensaje_id: int | None = None) -> tuple[bool, str]:
+    async def decidir(self, accion: str, id: int, episodio: int, quien: str, mensaje_id: int | None = None,
+                     viejo: str = "Ese aviso es viejo: la conversación ya se resolvió o se silenció de nuevo.") -> tuple[bool, str]:
         """Reanuda («r») o silencia siempre («p») un episodio. Devuelve (se hizo, qué decir): lo usan Telegram y el panel."""
         fila = await self.store.obtener(id)
         if fila is None or fila["episodio"] != episodio:
-            return False, "Ese aviso es viejo: la conversación ya se resolvió o se silenció de nuevo."
+            return False, viejo
         if accion == "r":
             if not await self.store.reanudar(id, fila["episodio"], quien, self._ahora()):
                 return False, "Ya estaba reanudada."

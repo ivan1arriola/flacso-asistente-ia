@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
-from asistente.config import EDITABLES, GRUPOS, a_guardable, a_pantalla
+from asistente.config import EDITABLES, GRUPOS, _num, a_guardable, a_pantalla
 from asistente.infrastructure.meta.silenciadas import SilenciadasStore
 from asistente.interfaces import admin_vistas
 from dobles_panel import CLAVE_EDITORA, csrf_de, entrar, fallos_limpios, panel  # noqa: F401
@@ -42,7 +42,7 @@ async def test_estado_cuando_responde_con_envios_reales_dice_respondiendo_y_ofre
 async def test_estado_cuando_los_envios_estan_apagados_avisa_modo_prueba_con_enlace_al_ajuste(config_panel):
     await _admin(config_panel)
     pagina = (await config_panel.http.get("/admin/usuarios")).text
-    assert "Modo prueba:</strong> no se envía nada" in pagina and 'href="/admin/configuracion">Ver ajuste' in pagina
+    assert "Modo prueba:</strong> no se envía nada" in pagina and 'href="/admin/configuracion">Ver «Envíos reales»' in pagina
     assert "Respondiendo" not in pagina
 
 
@@ -124,7 +124,8 @@ async def test_estado_cuando_no_se_pueden_contar_las_silenciadas_la_pantalla_igu
 
     monkeypatch.setattr(SilenciadasStore, "contar", roto)
     r = await config_panel.http.get("/admin/chat")
-    assert r.status_code == 200 and "Silenciadas (0)" in r.text
+    assert r.status_code == 200 and "Silenciadas" in r.text and "Silenciadas (" not in r.text
+    assert "conversaciones silenciadas" not in r.text and "conversación silenciada" not in r.text
 
 
 # --- Pantalla de silenciadas -------------------------------------------------------------------------
@@ -211,7 +212,7 @@ async def test_silenciadas_cuando_el_episodio_es_viejo_no_toca_el_silencio_nuevo
     for accion in ("r", "p"):
         r = await config_panel.http.post("/admin/silenciadas/accion", data={
             "csrf": csrf, "accion": accion, "id": rafaga["id"], "episodio": rafaga["episodio"]})
-        assert "viejo" in _query(r)["error"][0]
+        assert _query(r)["error"] == ["Esa conversación ya cambió: actualizá la lista."]
     fila = await almacen.silenciada("conv-secreta-1")
     assert fila is not None and fila["permanente"] is False
 
@@ -352,3 +353,97 @@ async def test_configuracion_cuando_el_tiempo_no_es_un_numero_lo_rechaza_nombran
     csrf = await _admin(config_panel)
     r = await config_panel.http.post("/admin/configuracion", data={"csrf": csrf, "v__rate_limit_window_seconds": "mucho"})
     assert _query(r)["error"] == ["Valor inválido en: rate_limit_window_seconds."]
+
+
+# --- Revisión: pausa y confirmaciones ----------------------------------------------------------------
+
+
+async def test_estado_cuando_el_historial_falla_con_la_pausa_activa_las_pantallas_cargan(config_panel):
+    csrf = await _admin(config_panel)
+    await config_panel.http.post("/admin/pausa", data={"csrf": csrf, "accion": "pausar"})
+
+    async def roto(limite=20):
+        raise RuntimeError("sin historial")
+
+    config_panel.config.store.historial = roto
+    pagina = (await config_panel.http.get("/admin/chat")).text
+    assert "<strong>En pausa.</strong> No se contesta ningún mensaje." in pagina
+
+
+async def test_estado_cuando_la_pausa_es_de_otro_dia_muestra_la_fecha(config_panel):
+    csrf = await _admin(config_panel)
+    await config_panel.http.post("/admin/pausa", data={"csrf": csrf, "accion": "pausar"})
+
+    async def vieja(limite=20):
+        return [{"variable": "respuestas_pausadas", "fecha": datetime(2020, 3, 5, 15, 30, tzinfo=UTC)}]
+
+    config_panel.config.store.historial = vieja
+    pagina = (await config_panel.http.get("/admin/chat")).text
+    assert re.search(r"En pausa desde el 05/03 a las \d\d:\d\d\.", pagina)
+
+
+async def test_pausa_cuando_ya_esta_en_ese_estado_no_vuelve_a_guardar_y_los_errores_vuelven_a_su_pantalla(config_panel):
+    http = config_panel.http
+    csrf = await _admin(config_panel)
+    await http.post("/admin/pausa", data={"csrf": csrf, "accion": "pausar"})
+    await http.post("/admin/pausa", data={"csrf": csrf, "accion": "pausar"})
+    assert len(await config_panel.config.store.historial()) == 1
+    await http.post("/admin/pausa", data={"csrf": csrf, "accion": "reanudar", "confirmar": "si"})
+    r = await http.post("/admin/pausa", data={"csrf": csrf, "accion": "reanudar", "confirmar": "si"})
+    assert r.status_code == 303 and len(await config_panel.config.store.historial()) == 2
+    r = await http.post("/admin/pausa", data={"csrf": csrf, "accion": "reanudar", "volver": "/admin/silenciadas"})
+    assert r.headers["location"].startswith("/admin/silenciadas?error=")
+    r = await http.post("/admin/pausa", data={"csrf": csrf, "accion": "reanudar", "volver": "/admin/chat"})
+    assert r.headers["location"].startswith("/admin/configuracion?error=")
+
+
+async def test_configuracion_cuando_se_reanuda_desde_el_ajuste_pide_la_misma_confirmacion(config_panel):
+    http = config_panel.http
+    csrf = await _admin(config_panel)
+    await http.post("/admin/pausa", data={"csrf": csrf, "accion": "pausar"})
+    sin = await http.post("/admin/configuracion", data={"csrf": csrf, "v__respuestas_pausadas": "false"})
+    assert "Confirmo que se vuelve a contestar" in _query(sin)["error"][0]
+    assert config_panel.config.efectivos.respuestas_pausadas is True
+    restaurar = await http.post("/admin/configuracion", data={"csrf": csrf, "restaurar__respuestas_pausadas": "si"})
+    assert "error" in _query(restaurar) and config_panel.config.efectivos.respuestas_pausadas is True
+    con = await http.post("/admin/configuracion", data={"csrf": csrf, "v__respuestas_pausadas": "false", "confirmar": "si"})
+    assert "aviso" in _query(con) and config_panel.config.efectivos.respuestas_pausadas is False
+    await http.post("/admin/pausa", data={"csrf": csrf, "accion": "pausar"})
+    con = await http.post("/admin/configuracion", data={
+        "csrf": csrf, "v__respuestas_pausadas": "false", "confirmacion": "CONFIRMAR"})
+    assert "aviso" in _query(con) and config_panel.config.efectivos.respuestas_pausadas is False
+    # Pausar nunca pide confirmación.
+    r = await http.post("/admin/configuracion", data={"csrf": csrf, "v__respuestas_pausadas": "true"})
+    assert "aviso" in _query(r) and config_panel.config.efectivos.respuestas_pausadas is True
+    assert 'name="confirmar" value="si"> Confirmo que se vuelve a contestar' in (await http.get("/admin/configuracion")).text
+
+
+def test_numeros_cuando_son_raros_se_formatean_sin_notacion_cientifica_ni_perdida():
+    assert a_guardable("session_idle_ttl_seconds", "14.00001") == "1209600.864"
+    assert a_pantalla("session_idle_ttl_seconds", "1209600.864") == "14"
+    assert _num(1e6) == "1000000" and _num(2.5) == "2.5" and _num(0.0004) == "0"
+    assert a_guardable("meta_max_pending_events", "1e6") == "1000000"
+    for malo in ("nan", "inf", "-Infinity", "+inf"):
+        assert a_guardable("rate_limit_window_seconds", malo) == ""
+    with pytest.raises(ValueError):
+        _num(float("nan"))
+    assert a_pantalla("rate_limit_window_seconds", "nan") == "nan"
+
+
+async def test_configuracion_cuando_se_escribe_nan_o_inf_lo_rechaza(config_panel):
+    csrf = await _admin(config_panel)
+    for malo in ("nan", "inf"):
+        r = await config_panel.http.post("/admin/configuracion", data={"csrf": csrf, "v__rate_limit_window_seconds": malo})
+        assert "Valor inválido en: rate_limit_window_seconds" in _query(r)["error"][0]
+    assert config_panel.config.efectivos.rate_limit_window_seconds == 60
+
+
+async def test_configuracion_cuando_hay_un_solo_mensaje_o_dia_usa_el_singular(config_panel):
+    csrf = await _admin(config_panel)
+    await config_panel.http.post("/admin/configuracion", data={
+        "csrf": csrf, "v__freno_mensajes": "1", "v__rate_limit_max_messages": "1", "v__session_retention_days": "1"})
+    pagina = (await config_panel.http.get("/admin/configuracion")).text
+    assert "más de 1 mensaje en 3 minutos" in pagina and "hasta 1 mensaje por 1 minuto" in pagina
+    assert "por más de 1 día." in pagina and "1 días" not in pagina and "1 mensajes" not in pagina
+    assert "Solo rige con «Expiración de sesiones» encendida" in pagina
+    assert "Atender comentarios (Instagram y Facebook)" in pagina

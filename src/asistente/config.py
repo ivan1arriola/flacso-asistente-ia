@@ -1,3 +1,4 @@
+import math
 import re
 from dataclasses import dataclass
 from functools import lru_cache
@@ -251,14 +252,17 @@ EDITABLES: dict[str, Editable] = {
 
 
 def _num(x: float) -> str:
-    return str(int(x)) if float(x).is_integer() else f"{x:.6g}"
+    """Sin notación científica; hasta 3 decimales. Lanza ValueError si no es un número finito."""
+    if not math.isfinite(x):
+        raise ValueError("no finito")
+    return str(int(x)) if float(x).is_integer() else f"{x:.3f}".rstrip("0").rstrip(".")
 
 
 def a_pantalla(variable: str, valor: str) -> str:
     """Un número guardado en segundos, en la unidad con que lo muestra el panel (minutos, horas, días)."""
     e = EDITABLES[variable]
     try:
-        return _num(float(valor) / e.factor) if e.tipo == "numero" else valor
+        return _num(round(float(valor) / e.factor, 3)) if e.tipo == "numero" else valor
     except ValueError:
         return valor
 
@@ -266,10 +270,13 @@ def a_pantalla(variable: str, valor: str) -> str:
 def a_guardable(variable: str, texto: str) -> str:
     """Lo escrito en el panel, de vuelta en segundos. Si no es un número queda igual: lo valida el ajuste."""
     e = EDITABLES[variable]
-    try:
-        return _num(round(float(texto.replace(",", ".")) * e.factor, 3)) if e.tipo == "numero" else texto
-    except ValueError:
+    if e.tipo != "numero":
         return texto
+    try:
+        return _num(round(float(texto.replace(",", ".")) * e.factor, 3))
+    except ValueError:
+        # nan e inf son «números» para float(): se vacían para que el ajuste los rechace.
+        return "" if texto.strip().lower().lstrip("+-") in ("nan", "inf", "infinity") else texto
 
 
 def valor_visible(settings: Settings, variable: str) -> str:

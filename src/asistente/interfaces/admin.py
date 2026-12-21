@@ -182,16 +182,21 @@ def crear_router(settings: Settings) -> APIRouter:
         desde = ""
         if actual.respuestas_pausadas and config is not None:
             # El último cambio de la pausa en el historial; más viejo que los últimos 50 cambios: se omite la hora.
-            for h in await config.store.historial(50):
-                if h["variable"] == "respuestas_pausadas":
-                    fecha = h["fecha"] if h["fecha"].tzinfo else h["fecha"].replace(tzinfo=UTC)
-                    desde = fecha.astimezone(ZoneInfo(actual.timezone)).strftime("%H:%M")
-                    break
+            try:
+                zona = ZoneInfo(actual.timezone)
+                for h in await config.store.historial(50):
+                    if h["variable"] == "respuestas_pausadas":
+                        fecha = (h["fecha"] if h["fecha"].tzinfo else h["fecha"].replace(tzinfo=UTC)).astimezone(zona)
+                        hora = fecha.strftime("%H:%M")
+                        desde = f"las {hora}" if fecha.date() == datetime.now(zona).date() else f"el {fecha:%d/%m} a las {hora}"
+                        break
+            except Exception as exc:  # el aviso de estado nunca debe tumbar una pantalla
+                log.warning("No se pudo leer desde cuándo está la pausa (%s)", type(exc).__name__)
         try:
             silenciadas = await servicio_silenciadas(request).store.contar()
-        except Exception as exc:  # el aviso de estado nunca debe tumbar una pantalla
+        except Exception as exc:
             log.warning("No se pudo contar las conversaciones silenciadas (%s)", type(exc).__name__)
-            silenciadas = 0
+            silenciadas = None
         return EstadoPanel(actual.respuestas_pausadas, desde, actual.meta_send_enabled, silenciadas)
 
     async def sesion_actual(request: Request) -> SesionVista:
@@ -354,6 +359,12 @@ def crear_router(settings: Settings) -> APIRouter:
                     valores[k] = d[f"v__{k}"].strip()
             elif f"v__{k}" in d and not _igual(k, d[f"v__{k}"].strip(), valor_visible(actual, k)):
                 valores[k] = a_guardable(k, d[f"v__{k}"].strip())
+        reanuda = actual.respuestas_pausadas and (
+            valores.get("respuestas_pausadas") == "false"
+            or ("respuestas_pausadas" in restaurar and not config.base.respuestas_pausadas))
+        if reanuda and d.get("confirmar") != "si" and d.get("confirmacion", "") != "CONFIRMAR":
+            return RedirectResponse(RUTA + "/configuracion?" + urlencode(
+                {"error": "Para reanudar las respuestas tildá «Confirmo que se vuelve a contestar»."}), status_code=303)
         motivo = await config.aplicar(valores, restaurar, s["usuario"], d.get("confirmacion", ""))
         destino = RUTA + "/configuracion?" + urlencode({"error": motivo} if motivo else {"aviso": "Configuración aplicada."})
         return RedirectResponse(destino, status_code=303)
@@ -372,10 +383,12 @@ def crear_router(settings: Settings) -> APIRouter:
             error = "Para reanudar hay que confirmar."
         elif config is None:
             error = "No se puede pausar: la configuración del panel no está disponible."
-        else:
+        elif (accion == "pausar") != vigente(request).respuestas_pausadas:
             error = await config.fijar_pausa(accion == "pausar", s["usuario"]) or ""
         if error:
-            return RedirectResponse(RUTA + "/configuracion?" + urlencode({"error": error}), status_code=303)
+            # Solo estas pantallas muestran ?error=; desde las demás se vuelve a Configuración.
+            pantalla = volver if volver in (RUTA + "/moderacion", RUTA + "/silenciadas", RUTA + "/configuracion") else RUTA + "/configuracion"
+            return RedirectResponse(pantalla + "?" + urlencode({"error": error}), status_code=303)
         return RedirectResponse(volver, status_code=303)
 
     @router.get("/admin/silenciadas")
@@ -397,7 +410,8 @@ def crear_router(settings: Settings) -> APIRouter:
         servicio = servicio_silenciadas(request)
         hecho, texto = await servicio.decidir(
             d["accion"], int(d["id"]), int(d["episodio"]), f"panel:{s['usuario']}",
-            (await servicio.store.obtener(int(d["id"])) or {}).get("mensaje_id"))
+            (await servicio.store.obtener(int(d["id"])) or {}).get("mensaje_id"),
+            viejo="Esa conversación ya cambió: actualizá la lista.")
         return RedirectResponse(destino + urlencode({"aviso" if hecho else "error": texto}), status_code=303)
 
     chat_lock = asyncio.Lock()
