@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import (
-    JSON, Column, DateTime, Integer, MetaData, String, Table, Text, and_, cast, func, inspect, not_, or_, select,
+    JSON, Column, DateTime, Index, Integer, MetaData, String, Table, Text, and_, cast, func, inspect, not_, or_, select,
 )
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
@@ -21,7 +21,7 @@ _VENTANA_ATRIBUCION = timedelta(minutes=5)
 _TOLERANCIA_ATRIBUCION = timedelta(seconds=10)
 _ATRIBUCION = 'ad_referral'
 _ESTADOS_ACTIVOS = ('pending', 'processing', 'prepared', 'review', 'attribution')
-_ESTADOS_TERMINALES = ('done', 'simulated', 'expired', 'resolved')
+_ESTADOS_TERMINALES = ('done', 'simulated', 'ignored', 'expired', 'resolved')
 _PARTES_ENTREGADAS = ('sent', 'simulated')
 inbox = Table(
     'meta_inbox', _metadata,
@@ -37,6 +37,10 @@ inbox = Table(
     Column('status', String(20), nullable=False, index=True),
     Column('codigo', String(64), nullable=False, default=''),
     *(Column(campo, Text, nullable=False, server_default='') for campo in _CAMPOS_REFERENCIA),
+)
+# Para contar los mensajes recientes de una conversación (freno de ráfagas).
+_indice_conversacion = Index(
+    'ix_meta_inbox_conversacion', inbox.c.channel, inbox.c.account_id, inbox.c.user_id, inbox.c.occurred_at,
 )
 _RETENCION_ANUNCIO = timedelta(days=30)
 anuncios = Table(
@@ -64,6 +68,7 @@ class ColaLlena(Exception):
 
 def _inicializar(conn) -> None:
     _metadata.create_all(conn)
+    _indice_conversacion.create(conn, checkfirst=True)  # create_all no agrega índices a una tabla que ya existía
     columnas = {c['name'] for c in inspect(conn).get_columns(inbox.name)}
     for campo in (*_CAMPOS_REFERENCIA, 'tipo_entrada'):
         if campo not in columnas:
@@ -333,6 +338,17 @@ class MetaEventStore:
             ))
             if status in _ESTADOS_TERMINALES:
                 await _vaciar_cuerpos(conn, filtro)
+
+    async def contar_recientes(self, evento: EventoMeta, minutos: float, desde: datetime | None = None) -> int:
+        """Mensajes de la conversación en los `minutos` que terminan en `evento` (incluido). Cuenta también lo ya ignorado."""
+        await self.inicializar()
+        async with self._engine.connect() as conn:
+            return await conn.scalar(select(func.count()).select_from(inbox).where(
+                *_conversacion(evento), inbox.c.codigo != _ATRIBUCION, inbox.c.event_id.not_like('local-referral-%'),
+                inbox.c.occurred_at > evento.occurred_at - timedelta(minutes=minutos),
+                inbox.c.occurred_at <= evento.occurred_at,
+                *((inbox.c.occurred_at > desde,) if desde is not None else ()),
+            ))
 
     async def estado(self, key: str) -> str | None:
         await self.inicializar()

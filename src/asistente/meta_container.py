@@ -69,6 +69,8 @@ class MetaRuntime:
     avisos_moderacion: object | None = None  # ModeracionStore compartido con el panel
     publicaciones: object | None = None  # Publicaciones: vínculo de publicaciones con programas y eventos
     despachador: object | None = None  # DespachadorTelegram: reparte lo que llega del webhook de Telegram
+    silenciadas: object | None = None  # Silenciadas: freno de ráfagas y de bots, con su aviso por Telegram
+    pausa: object | None = None  # Pausa: /pausa y /reanudar; ConfiguracionViva le conecta cómo guardar el cambio
 
     async def start(self):
         await self.store.inicializar()
@@ -100,7 +102,8 @@ class MetaRuntime:
     async def close(self):
         # Primero los consumidores: lo que procesen hasta terminar todavía usa publicaciones, Telegram y la base.
         await self.detener_consumidores()
-        extras = (self.publicaciones, self.comentarios, self.disparadores, *self.recursos_extra)
+        extras = (self.publicaciones, self.comentarios, self.disparadores, *self.recursos_extra,
+                  getattr(self.silenciadas, 'store', None))
         for recurso in (*(r for r in extras if r), *self.clientes.values(), self.aplicacion, self.store):
             try:
                 await recurso.close()
@@ -169,12 +172,22 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
         )
     vigia = VigiaRechazos()  # compartido: un solo aviso por red, sea por comentarios o por mensajes
     cuentas_runtime = frozenset((canal, c.account_id) for canal, c in cuentas.items())
+    from asistente.infrastructure.meta.silenciadas import SilenciadasStore
+    from asistente.interfaces.meta.pausa import Pausa
+    from asistente.interfaces.meta.silenciadas import Silenciadas
+
+    silenciadas = Silenciadas(
+        SilenciadasStore(settings.database_url), base_url=settings.public_base_url, zona=ZoneInfo(settings.timezone),
+        mensajes=settings.freno_mensajes, minutos=settings.freno_minutos,
+        reanudar_minutos=settings.freno_reanudar_minutos, deteccion=settings.deteccion_bots_enabled,
+    )
     consumidor = ConsumidorMeta(app.agent, store, clientes, enviar=settings.meta_send_enabled,
+                               silenciadas=silenciadas, pausada=settings.respuestas_pausadas,
                                procesamiento_timeout=settings.meta_processing_timeout_seconds,
                                disparadores=disparadores, programas=catalogo_publicaciones, sesiones=app.store,
                                publicaciones=publicaciones, cuentas=cuentas_runtime, anuncios=resolutor_anuncios, vigia=vigia)
     runtime = MetaRuntime(app, store, cuentas, clientes, consumidor,
-                          disparadores=disparadores, publicaciones=publicaciones)
+                          disparadores=disparadores, publicaciones=publicaciones, silenciadas=silenciadas)
     if publicaciones is not None:
         runtime.recursos_extra = (telegram_publicaciones,)
     if resolutor_anuncios is not None:
@@ -233,12 +246,14 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
             sesiones=app.store,
             enviar=settings.meta_send_enabled, ventana_horas=settings.meta_comentarios_ventana_horas,
             procesamiento_timeout=settings.meta_processing_timeout_seconds, moderacion=moderacion,
-            cuentas=cuentas_runtime, vigia=vigia,
+            cuentas=cuentas_runtime, vigia=vigia, pausada=settings.respuestas_pausadas,
         )
     # El webhook de Telegram sirve a la moderación y a las publicaciones: existe si alguna de las dos está activa.
     telegram = telegram_publicaciones if publicaciones is not None else telegram_moderacion
     if (canal_avisos := avisos or telegram) is not None:
         vigia.avisar = canal_avisos.enviar
+        silenciadas.telegram = canal_avisos
+        silenciadas.botones = telegram is not None  # sin webhook nadie atiende «Reanudar»
     if telegram is not None:
         from asistente.interfaces.meta.estado import resumen_estado
         from asistente.interfaces.meta.telegram import DespachadorTelegram
@@ -246,7 +261,9 @@ def build_meta_runtime(settings: Settings) -> MetaRuntime | None:
         async def estado() -> str:
             return await resumen_estado(runtime, enviar=settings.meta_send_enabled, zona=ZoneInfo(settings.timezone))
 
+        runtime.pausa = Pausa(telegram, lambda: consumidor.pausada)
         runtime.despachador = DespachadorTelegram(
-            telegram, settings.operadores_telegram, runtime.decisiones, publicaciones, estado)
+            telegram, settings.operadores_telegram, runtime.decisiones, publicaciones, estado,
+            silenciadas=silenciadas, pausa=runtime.pausa)
         runtime.webhook_telegram = f"{settings.public_base_url.rstrip('/')}/telegram/webhook"
     return runtime

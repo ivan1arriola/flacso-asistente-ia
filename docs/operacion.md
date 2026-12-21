@@ -299,6 +299,24 @@ enmascarados.
 **No verificado con cuentas reales**: cómo clasifican las reglas y Gemini los comentarios de FLACSO (la lista inicial es un punto de partida y se
 completa mirando los primeros avisos), ni que Meta acepte ocultar/eliminar en todas las publicaciones (no funciona en transmisiones en vivo).
 
+## Bucles con otros bots y freno de emergencia
+
+El 21/12/2026 el asistente se respondió en bucle con el bot de otra cuenta de Instagram: 576 envíos en 20 minutos. Desde entonces hay tres frenos, siempre activos:
+
+- **Aviso de límite único.** Si una persona supera el límite por minuto, recibe el aviso una sola vez. Los mensajes siguientes de esa ráfaga no se contestan ni llaman a la IA (`ignored`, `rate_limited`).
+- **Freno de ráfagas.** Si una conversación manda más de `FRENO_MENSAJES` (15) mensajes en `FRENO_MINUTOS` (3), queda silenciada (`ignored`, `conversation_muted`). Vuelve sola tras `FRENO_REANUDAR_MINUTOS` (60) sin mensajes. Se cuenta en la base, así que un reinicio no lo borra.
+- **Detección de bots** (`DETECCION_BOTS_ENABLED`). Silencia una conversación si nos devuelve nuestro texto, o si junta dos señales: contesta en menos de 3 segundos, repite el mismo texto, manda menús numerados, usa frases de respuesta automática o escribe a ritmo constante. Una sola señal débil no alcanza. No se guardan textos, solo huellas cortas en memoria.
+
+Al silenciar una conversación llega **un aviso a Telegram**, sin textos ni datos de la persona, con «▶️ Reanudar» y «🔇 Silenciar siempre». Lo que mandó antes de reanudarla no cuenta para una ráfaga nueva. Una conversación silenciada siempre no vuelve sola.
+
+**Qué hacer ante un bucle:**
+
+1. Mandá `/pausa` al bot de Telegram y confirmá. El asistente deja de contestar mensajes y comentarios en todos los canales, y no usa la IA para responder. La moderación de comentarios sigue avisando por Telegram. Lo que llegue durante la pausa **no** se contesta después. Una confirmación de `/pausa` o `/reanudar` vence a los 15 minutos.
+2. Revisá con `/silenciadas`, de a una con «Siguiente», si el freno ya silenció la conversación. Si no, avisá a quien mantiene el sistema.
+3. Mandá `/reanudar` y confirmá. La pausa queda en el historial de cambios, como cualquier ajuste del panel.
+
+`/estado` muestra si hay pausa y cuántas conversaciones están silenciadas. «Envíos reales» (zona de riesgo) es el interruptor de modo prueba, no el freno: con él apagado el asistente sigue procesando y llamando a la IA.
+
 ## Comentarios de Facebook (Página y anuncios)
 
 Con `META_COMENTARIOS_ENABLED=true` y la Página de Facebook habilitada (`META_MESSENGER_ENABLED`), los comentarios nuevos en
