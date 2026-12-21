@@ -43,6 +43,17 @@ class Settings(BaseSettings):
     rate_limit_global_max_llm_calls: int = 120
     rate_limit_max_queued_per_session: int = 4
 
+    # --- Freno de emergencia y de bucles: siempre activo, aunque los límites de frecuencia estén apagados ---
+    # En pausa no se contesta nada (sin IA ni envío) y esos mensajes no se contestan después.
+    respuestas_pausadas: bool = False
+    # Más de `freno_mensajes` mensajes de una conversación en `freno_minutos` minutos: se la silencia y se avisa.
+    freno_mensajes: int = Field(default=15, ge=1)
+    freno_minutos: float = Field(default=3, gt=0)
+    # Una conversación silenciada vuelve a responder sola tras tantos minutos sin mensajes (salvo «siempre»).
+    freno_reanudar_minutos: float = Field(default=60, gt=0)
+    # Silencia la conversación cuando hay indicios de que del otro lado escribe un bot.
+    deteccion_bots_enabled: bool = True
+
     # --- Propuestas de expiración y retención (purga automática desactivada por defecto) ---
     retention_expiration_enabled: bool = False
     session_options_ttl_seconds: int = 3600
@@ -206,6 +217,11 @@ EDITABLES: dict[str, Editable] = {
     "meta_review_retention_enabled": Editable(_INTERRUPTORES, "bool"),
     "meta_review_retention_days": Editable(_INTERRUPTORES, "numero"),
     "rate_limit_enabled": Editable(_INTERRUPTORES, "bool"),
+    "respuestas_pausadas": Editable(_INTERRUPTORES, "bool"),
+    "freno_mensajes": Editable(_INTERRUPTORES, "numero"),
+    "freno_minutos": Editable(_INTERRUPTORES, "numero"),
+    "freno_reanudar_minutos": Editable(_INTERRUPTORES, "numero"),
+    "deteccion_bots_enabled": Editable(_INTERRUPTORES, "bool"),
     "rate_limit_window_seconds": Editable(_POLITICAS, "numero"),
     "rate_limit_max_messages": Editable(_POLITICAS, "numero"),
     "rate_limit_active_order_margin": Editable(_POLITICAS, "numero"),

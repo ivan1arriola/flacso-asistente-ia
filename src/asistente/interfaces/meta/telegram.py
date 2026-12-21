@@ -6,7 +6,9 @@ Las comprobaciones de chat y de usuario autorizado viven acá, antes de repartir
 import logging
 import re
 
+from asistente.interfaces.meta import pausa as pausa_mod
 from asistente.interfaces.meta import publicaciones as pub
+from asistente.interfaces.meta import silenciadas as sil
 from asistente.interfaces.meta.lista_publicaciones import ListaPublicaciones, codigo_en
 from asistente.interfaces.meta.menu_publicaciones import MenuPublicaciones
 from asistente.interfaces.meta.moderacion import PREFIJO as PREFIJO_MODERACION
@@ -20,6 +22,9 @@ COMANDOS = {
     "pendientes": "Ver lo que espera una decisión",
     "ver": "Ver todas las publicaciones y vincularlas a mano",
     "publicaciones": "Buscar publicaciones nuevas",
+    "silenciadas": "Ver las conversaciones silenciadas",
+    "pausa": "Pausar todas las respuestas",
+    "reanudar": "Volver a responder tras una pausa",
     "estado": "Ver si el asistente está funcionando",
     "ayuda": "Ver qué se puede hacer desde acá",
 }
@@ -32,10 +37,11 @@ AYUDA = "\n".join([
 
 class DespachadorTelegram:
     def __init__(self, telegram, usuarios_autorizados: frozenset[str] = frozenset(), decisiones=None,
-                 publicaciones: pub.Publicaciones | None = None, estado=None) -> None:
+                 publicaciones: pub.Publicaciones | None = None, estado=None, silenciadas=None, pausa=None) -> None:
         self._telegram, self._autorizados = telegram, usuarios_autorizados
         self._decisiones, self._publicaciones = decisiones, publicaciones
         self._estado = estado  # función que arma el texto de /estado
+        self._silenciadas, self._pausa = silenciadas, pausa
         self._menu = MenuPublicaciones(publicaciones) if publicaciones is not None else None
         self._lista = ListaPublicaciones(publicaciones) if publicaciones is not None else None
 
@@ -83,13 +89,19 @@ class DespachadorTelegram:
         usuario_id = str(usuario.get("id", ""))
         pulsacion_id = str(pulsacion.get("id", ""))
         prefijo = str(pulsacion.get("data", "")).split(":", 1)[0]
-        if (self._autorizados or prefijo in (PREFIJO_MODERACION, pub.PREFIJO)) and not self._autorizado(usuario_id):
+        controles = (PREFIJO_MODERACION, pub.PREFIJO, sil.PREFIJO, pausa_mod.PREFIJO)
+        if (self._autorizados or prefijo in controles) and not self._autorizado(usuario_id):
             await self._telegram.responder_pulsacion(pulsacion_id, texto_no_autorizado(usuario_id), alerta=True)
             return
         if prefijo == PREFIJO_MODERACION and self._decisiones is not None:
             await self._decisiones.desde_telegram(actualizacion)
         elif prefijo == pub.PREFIJO and self._publicaciones is not None:
             await self._decidir_publicacion(pulsacion, usuario_id, pulsacion_id, mensaje.get("message_id"))
+        elif (servicio := {sil.PREFIJO: self._silenciadas, pausa_mod.PREFIJO: self._pausa}.get(prefijo)) is not None:
+            mensaje_id = mensaje.get("message_id")
+            respuesta = await servicio.pulsar(
+                str(pulsacion.get("data", "")), mensaje_id if isinstance(mensaje_id, int) else None, usuario_id)
+            await self._telegram.responder_pulsacion(pulsacion_id, respuesta or "")
         elif prefijo == "prueba":
             await self._telegram.responder_pulsacion(pulsacion_id, "Botón de prueba recibido correctamente.")
         else:
@@ -146,6 +158,11 @@ class DespachadorTelegram:
             await self._lista.enviar()
         elif nombre == "pendientes":
             await self._pendientes()
+        elif nombre == "silenciadas" and self._silenciadas is not None:
+            if respuesta := await self._silenciadas.enviar_siguiente():
+                await self._telegram.enviar(respuesta)
+        elif nombre in ("pausa", "reanudar") and self._pausa is not None:
+            await self._pausa.pedir(nombre == "pausa")
         elif nombre == "estado" and self._estado is not None:
             await self._telegram.enviar(await self._estado())
         else:

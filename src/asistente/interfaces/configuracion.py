@@ -65,7 +65,7 @@ class ConfiguracionViva:
             log.warning("No se pudo cargar la configuración del panel (%s); se usa el .env", type(exc).__name__)
             ajustes, efectivos = {}, self.base
         try:
-            runtime = self._construir(efectivos)
+            runtime = self._enlazar(self._construir(efectivos))
         except ValueError as exc:
             # Configuración incompleta (p. ej. moderación sin token): el panel sigue accesible para corregirla.
             log.error("No se pudo armar la integración con Meta: %s", exc)
@@ -75,6 +75,36 @@ class ConfiguracionViva:
         self.ajustes = ajustes
         self._estado.settings = efectivos
         self._estado.runtime = runtime
+
+    def _enlazar(self, runtime):
+        """Le da al runtime nuevo la vía para pausar y reanudar desde Telegram."""
+        pausa = getattr(runtime, "pausa", None)
+        if pausa is not None:
+            pausa.fijar = self.fijar_pausa
+        return runtime
+
+    async def fijar_pausa(self, pausada: bool, usuario: str) -> str | None:
+        """Pausa o reanuda las respuestas al instante, sin reconstruir la integración.
+
+        Guarda el ajuste igual que el panel (con su historial) y lo aplica al consumidor en marcha: un freno de
+        emergencia no puede esperar a que se drene y se rearme todo. Devuelve un motivo de rechazo, o None.
+        """
+        valor = "true" if pausada else "false"
+        async with self._lock:
+            ajustes = self.ajustes | {"respuestas_pausadas": valor}
+            try:
+                nuevos = con_ajustes(self.base, ajustes)
+                await self.store.guardar({"respuestas_pausadas": valor}, [], usuario)
+            except Exception as exc:
+                log.warning("No se pudo guardar la pausa (%s)", type(exc).__name__)
+                return "No se pudo guardar el cambio. Probá de nuevo o hacelo desde el panel."
+            self.ajustes = ajustes
+            self._estado.settings = nuevos
+            consumidor = getattr(self._estado.runtime, "consumidor", None)
+            if consumidor is not None:
+                consumidor.pausada = pausada
+            log.info("Configuración cambiada por %s: respuestas_pausadas", usuario)
+            return None
 
     async def aplicar(self, valores: dict[str, str], restaurar: list[str], usuario: str,
                       confirmacion: str = "") -> str | None:
@@ -119,7 +149,7 @@ class ConfiguracionViva:
                         return f"Gemini no aceptó la configuración con el modelo {modelo} ({type(exc).__name__}). No se cambió nada."
 
             try:
-                nuevo_runtime = self._construir(nuevos)
+                nuevo_runtime = self._enlazar(self._construir(nuevos))
             except ValueError as exc:
                 return f"{exc} No se cambió nada."
 
@@ -153,7 +183,7 @@ class ConfiguracionViva:
         """True si la integración anterior volvió a andar (o no había); False si quedó detenida."""
         runtime = None
         try:
-            runtime = self._construir(anteriores)
+            runtime = self._enlazar(self._construir(anteriores))
             if runtime is not None:
                 await runtime.start()
         except Exception as exc:

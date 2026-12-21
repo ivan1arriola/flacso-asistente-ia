@@ -5,7 +5,7 @@ import logging
 from collections import deque
 from datetime import UTC, datetime, timedelta, timezone
 
-from asistente.application.guardrails import LimitadorFrecuencia, Limits
+from asistente.application.guardrails import Admision, LimitadorFrecuencia, Limits
 from asistente.application.ports import Sesion
 from asistente.application.respuesta import Opcion
 from asistente.application.retencion import (
@@ -51,9 +51,9 @@ def test_admitir_llamada_ia_sin_tope_siempre_admite():
 def test_admitir_mensaje_cuando_la_ventana_vence_descarta_la_cola_de_la_sesion():
     reloj = [0.0]
     lim = LimitadorFrecuencia(Limits(ventana_frecuencia_segundos=10.0, max_mensajes_por_ventana=1), lambda: reloj[0])
-    assert lim.admitir_mensaje("k") and not lim.admitir_mensaje("k")
+    assert lim.admitir_mensaje("k") is Admision.ADMITIDO and lim.admitir_mensaje("k") is Admision.PRIMER_RECHAZO
     reloj[0] = 20.0
-    assert lim.admitir_mensaje("k") is True
+    assert lim.admitir_mensaje("k") is Admision.ADMITIDO
 
 
 def test_limpiar_con_ventana_cero_vacia_la_cola():
@@ -246,7 +246,7 @@ async def test_tarea_periodica_cuando_la_purga_falla_sigue_viva_y_no_filtra_el_m
 
 def test_admitir_mensaje_sin_tope_siempre_admite():
     lim = LimitadorFrecuencia(Limits(max_mensajes_por_ventana=0))
-    assert all(lim.admitir_mensaje("k") for _ in range(50))
+    assert all(lim.admitir_mensaje("k") is Admision.ADMITIDO for _ in range(50))
 
 
 def test_trim_history_cuando_cabe_devuelve_el_historial_tal_cual():

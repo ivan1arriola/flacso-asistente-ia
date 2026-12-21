@@ -35,6 +35,8 @@ async def resumen_estado(runtime, *, enviar: bool, zona: ZoneInfo) -> str:
     lineas.append("✅ Telegram: botones registrados" if runtime.webhook_telegram_ok
                   else f"❌ Telegram: botones sin registrar ({runtime.webhook_telegram_motivo or 'sin intento'})")
     lineas.append("✅ Respuestas reales activas" if enviar else "⚠️ Modo ensayo: no responde a las personas")
+    lineas.append("⏸ En pausa: no se contesta a nadie. /reanudar para volver."
+                  if getattr(getattr(runtime, "consumidor", None), "pausada", False) else "✅ Sin pausa: el asistente responde")
     lineas.append("")
     if runtime.comentarios is not None:
         ultimo = await _dato(runtime.comentarios.ultimo_recibido())
@@ -44,6 +46,9 @@ async def resumen_estado(runtime, *, enviar: bool, zona: ZoneInfo) -> str:
                    for canal, n in rechazadas.items()]
     mensajes = await _dato(runtime.store.recuentos())
     lineas.append(f"Mensajes para revisar: {mensajes if isinstance(mensajes, str) else mensajes.get('review', 0)}")
+    if getattr(runtime, "silenciadas", None) is not None:
+        silenciadas = await _dato(runtime.silenciadas.store.contar())
+        lineas.append(f"Conversaciones silenciadas: {silenciadas}" + (" (/silenciadas)" if silenciadas not in (0, "sin datos") else ""))
     if runtime.decisiones is not None:
         lineas.append(f"Comentarios por decidir: {await _dato(runtime.decisiones.contar_pendientes())}")
     if runtime.publicaciones is not None:

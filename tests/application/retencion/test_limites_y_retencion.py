@@ -55,7 +55,9 @@ async def test_rafaga_de_30_mensajes_del_mismo_usuario_corta_sin_invocar_al_mode
     respuestas = [await agente.responder(mensaje(f"consulta {i}", usuario="u1")) for i in range(30)]
     assert llm.cantidad == 5
     assert respuestas[4].texto == vistas.TEXTO_FUERA_DE_ALCANCE
-    assert all(r.texto == vistas.TEXTO_LIMITE_FRECUENCIA for r in respuestas[5:])
+    # El aviso sale una sola vez; el resto de la ráfaga queda en silencio (texto vacío).
+    assert respuestas[5].texto == vistas.TEXTO_LIMITE_FRECUENCIA
+    assert all(r.texto == "" for r in respuestas[6:])
 
     # Otra persona en el mismo instante tiene su propia cuota y no se ve afectada.
     r_otro = await agente.responder(mensaje("consulta de otra persona", usuario="u2"))

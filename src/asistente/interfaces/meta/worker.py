@@ -14,6 +14,9 @@ from asistente.application.clasificacion_publicaciones import clasificar_publica
 from asistente.application.comentarios import (
     RepositorioDisparadores, Vinculos, es_apertura_referencia, resolver_publicacion,
 )
+from asistente.application.deteccion_bot import (
+    INTERROGATIVOS, VERBOS_SOLICITUD, contiene_frase as _contiene_frase, es_respuesta_automatica as _es_respuesta_automatica,
+)
 from asistente.application.formato import enmascarar_datos_personales
 from asistente.application.heuristicas import es_trivial, tipo_trivial
 from asistente.application.messages import IncomingMessage, PREFIJO_CONFIRMACION, VALOR_LEGADO_CONFIRMACION
@@ -51,41 +54,13 @@ _CORTESIA_SALUDO = frozenset({
     "todos", "todas", "a", "y", "un", "muy", "en", "breve", "pronto", "te", "le", "les",
     "responderemos", "atenderemos", "podemos", "puedo", "ayudarte", "ayudar",
 })
-_VERBOS_SOLICITUD_MENCION = frozenset({
-    "quiero", "quisiera", "necesito", "solicito", "consulto", "consultar", "consulta",
-    "pregunto", "preguntar", "pregunta", "busco", "averiguar", "tienen", "tiene",
-    "hay", "pasan", "pasame", "pueden", "podrian", "queria", "duda", "dudas",
-})
-_INTERROGATIVOS_MENCION = frozenset({
-    "cuando", "donde", "como", "cual", "cuales", "cuanto", "cuantos", "cuanta", "cuantas",
-})
+_VERBOS_SOLICITUD_MENCION = VERBOS_SOLICITUD
+_INTERROGATIVOS_MENCION = INTERROGATIVOS
 _ELOGIOS_MENCION = frozenset({
     "lindo", "linda", "bueno", "buena", "excelente", "genial", "hermoso", "hermosa",
     "interesante", "gran", "maravilloso", "maravillosa", "increible",
 })
 _NEGACIONES_MENCION = ("no quiero", "no necesito", "no busco", "no solicito", "no me interesa", "ya no")
-_FRASES_RESPUESTA_AUTOMATICA = (
-    "en este momento no estamos disponibles",
-    "no estamos disponibles",
-    "fuera de horario",
-    "nuestro horario de atencion",
-    "te responderemos a la brevedad",
-    "responderemos a la brevedad",
-    "nos pondremos en contacto",
-    "dejanos tu mensaje",
-    "deja tu mensaje",
-    "deje su mensaje",
-    "mensaje automatico",
-    "respuesta automatica",
-    "en breve te respondemos",
-    "en breve nos comunicamos",
-)
-
-
-def _contiene_frase(tokens: list[str], frase: str) -> bool:
-    buscada = frase.split()
-    n = len(buscada)
-    return bool(n) and any(tokens[i : i + n] == buscada for i in range(len(tokens) - n + 1))
 
 
 def _segmento_mencion_con_solicitud(segmento: str) -> bool:
@@ -129,19 +104,6 @@ def _es_texto_ordinario(evento: EventoMeta) -> bool:
     if texto == VALOR_LEGADO_CONFIRMACION or texto.startswith(PREFIJO_CONFIRMACION):
         return False
     return True
-
-
-def _es_respuesta_automatica(texto: str) -> bool:
-    """Detecta respuestas automáticas de otras cuentas sin silenciar consultas humanas genuinas."""
-    limpio = texto.strip()
-    if not limpio or "?" in limpio or "¿" in limpio:
-        return False
-    tokens = normalizar_comentario(limpio).split()
-    if not tokens:
-        return False
-    if any(t in _VERBOS_SOLICITUD_MENCION or t in _INTERROGATIVOS_MENCION for t in tokens):
-        return False
-    return any(_contiene_frase(tokens, frase) for frase in _FRASES_RESPUESTA_AUTOMATICA)
 
 
 @dataclass(frozen=True)
@@ -241,10 +203,12 @@ class ConsumidorMeta:
                  programas: ProgramasRepository | None = None,
                  sesiones: SqlSessionStore | None = None, publicaciones=None,
                  cuentas: frozenset[tuple[str, str]] | None = None, anuncios=None,
-                 vigia: VigiaRechazos | None = None):
+                 vigia: VigiaRechazos | None = None, silenciadas=None, pausada: bool = False):
         self.cuentas = cuentas  # (canal, id de cuenta) del runtime actual; None = sin filtro
         self.chat, self.store, self.clientes = chat, store, clientes
         self.vigia = vigia or VigiaRechazos()
+        self.silenciadas = silenciadas  # Silenciadas (opcional): freno de ráfagas y de bots
+        self.pausada = pausada  # freno de emergencia: no se contesta nada; se cambia en caliente desde Telegram o el panel
         self.enviar, self.ahora, self.pausa = enviar, ahora, pausa
         self._tarea = None
         self._recuperacion_pendiente = False
@@ -316,7 +280,10 @@ class ConsumidorMeta:
             await self.store.descartar_ajenas(self.cuentas)
         preparado = await self.store.siguiente_preparado()
         if preparado is not None:
-            await self._entregar(preparado)
+            if self.pausada:  # lo ya preparado tampoco sale: llegaría tarde y fuera de contexto
+                await self.store.marcar(preparado.key, 'ignored', 'paused')
+            else:
+                await self._entregar(preparado)
             return True
         evento = await self.store.reclamar(self.ahora())
         if evento is None:
@@ -324,10 +291,23 @@ class ConsumidorMeta:
         if not self._vigente(evento):
             await self.store.marcar(evento.key, 'expired', 'outside_window')
             return True
+        # Los frenos rigen siempre, aunque los límites de frecuencia estén apagados.
+        if self.pausada:
+            await self.store.marcar(evento.key, 'ignored', 'paused')
+            return True
+        if self.silenciadas is not None and await self.silenciadas.revisar(
+            evento, evento.text if _es_texto_ordinario(evento) else '', self.store,
+        ):
+            await self.store.marcar(evento.key, 'ignored', 'conversation_muted')
+            return True
         if self._es_saludo_repetido(evento):
             await self.store.marcar(evento.key, 'done', 'repeated_greeting')
             return True
         async def preparar(respuesta: Respuesta, sesion: Sesion | None) -> None:
+            if not respuesta.texto:
+                # Rechazo repetido por límite de frecuencia: el aviso ya salió una vez, no se contesta.
+                await self.store.marcar(evento.key, 'ignored', 'rate_limited')
+                return
             respuesta = atribuir_respuesta(respuesta, evento.channel)
             mensajes = presentador_de(evento.channel).presentar(respuesta)
             # La plantilla genérica Graph no tiene texto introductorio propio.
@@ -505,6 +485,8 @@ class ConsumidorMeta:
             await self.vigia.registrar(evento.channel, 'un mensaje directo', resultado)
             if resultado.estado != 'enviada':
                 return
+            if self.silenciadas is not None:
+                self.silenciadas.registrar_envio(evento.conversation_id, parte['mensaje'].get('texto', ''), self.ahora())
 
     async def _bucle(self):
         while not self._cerrando:

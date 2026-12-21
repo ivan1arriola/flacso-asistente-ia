@@ -8,7 +8,7 @@ from datetime import date
 from functools import reduce
 
 from asistente.application.formato import a_texto_plano, enmascarar_datos_personales
-from asistente.application.guardrails import LimitadorFrecuencia, Limits, trim_history
+from asistente.application.guardrails import Admision, LimitadorFrecuencia, Limits, trim_history
 from asistente.application.heuristicas import es_trivial, tipo_trivial
 from asistente.application.llm import Message
 from asistente.application.locks import KeyedLock
@@ -132,7 +132,7 @@ class Agent:
             self._limits.max_en_espera_por_sesion > 0
             and self._locks.en_espera(message.session_key) >= self._limits.max_en_espera_por_sesion
         ):
-            respuesta = Respuesta(vistas.TEXTO_LIMITE_FRECUENCIA)
+            respuesta = self._aviso_limite(message.session_key, False, ())
             if preparar is not None:
                 await preparar(respuesta, None)
             return respuesta
@@ -168,11 +168,13 @@ class Agent:
             elif pedido_activo and frase in _FRASES_CANCELAR:
                 salida = Salida(TEXTO_CANCELADO, redactar=True, actualiza_proceso=True)
                 respuesta = self._cerrar(sesion, texto_efectivo, salida)
-            elif not self._limitador.admitir_mensaje(
+            elif (admision := self._limitador.admitir_mensaje(
                 message.session_key, pedido_activo=pedido_activo
-            ):
+            )) is not Admision.ADMITIDO:
                 log.info("Límite de frecuencia alcanzado para sesión")
-                respuesta = Respuesta(vistas.texto_limite_frecuencia(pedido_activo), sesion.opciones)
+                respuesta = self._aviso_limite(
+                    message.session_key, pedido_activo, sesion.opciones, admision,
+                )
                 if preparar is not None:
                     await preparar(respuesta, None)
                 return respuesta
@@ -186,6 +188,18 @@ class Agent:
                     sesion.estado = self._invalidar_resumen(sesion.estado)
             await self._guardar_turno(message, sesion, respuesta, preparar)
             return respuesta
+
+    def _aviso_limite(
+        self, session_key: str, pedido_activo: bool, opciones, admision: Admision | None = None,
+    ) -> Respuesta:
+        """El aviso de límite sale una vez por ráfaga; después, texto vacío: el adaptador no envía nada.
+
+        Si no, un bot del otro lado que contesta cada aviso arma un bucle.
+        """
+        admision = admision or self._limitador.rechazar(session_key)
+        if admision is Admision.RECHAZO_REPETIDO:
+            return Respuesta("")
+        return Respuesta(vistas.texto_limite_frecuencia(pedido_activo), opciones)
 
     async def abrir(
         self, message: IncomingMessage, nombre: str, args: dict, *, preparar: PrepararRespuesta | None = None,
@@ -323,7 +337,7 @@ class Agent:
             salida = await self._informacion.confirmar(ctx, original, opcion_vigente)
             if salida is None:
                 if not self._limitador.admitir_llamada_ia():
-                    return Respuesta(vistas.texto_limite_frecuencia(True), sesion.opciones)
+                    return self._aviso_limite(message.session_key, True, sesion.opciones)
                 texto_datos = (
                     original[: self._limits.max_user_text_chars]
                     if opcion is not None and opcion.valor.startswith(PREFIJO_CONFIRMACION)
@@ -343,9 +357,8 @@ class Agent:
             nombre, args = "saludo", {"tipo": tipo_trivial(text)}
         else:
             if not self._limitador.admitir_llamada_ia():
-                return Respuesta(
-                    vistas.texto_limite_frecuencia(sesion.estado.informacion is not None),
-                    sesion.opciones,
+                return self._aviso_limite(
+                    message.session_key, sesion.estado.informacion is not None, sesion.opciones,
                 )
             historial = [] if referencia_sin_resolver else list(sesion.history)
             if message.origen:
