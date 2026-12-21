@@ -645,3 +645,44 @@ async def test_pregunta_habre_pronto_sin_llamada_al_modelo():
     agente, _, _ = armar(ScriptLLM(), _repo_fechas())
     r = await agente.responder(mensaje('que habre pronto?'))
     assert [o.titulo for o in r.opciones] == ['Maestría C', 'Seminarios (2)']
+
+
+# --- Niveles que FLACSO Uruguay no ofrece ------------------------------------------------------
+
+EDUCACION = [
+    resumen(20, "Maestría en Educación, Sociedad y Política", "maestria"),
+    resumen(21, "Educación y territorio", "seminario"),
+    resumen(22, "Maestría en Género", "maestria"),
+]
+
+
+@pytest.mark.parametrize("consulta", ["licenciaturas", "Tienen licenciaturas ?", "carreras de grado", "tecnicatura"])
+async def test_licenciaturas_dice_que_solo_hay_posgrados_y_ofrece_verlos(consulta):
+    r, _ = await _responder(elegir("buscar_programas", consulta=consulta), RepoProgramas(EDUCACION))
+    assert r.texto.startswith("FLACSO Uruguay ofrece solo posgrados")
+    assert "licenciaturas" in r.texto and "Escribir" not in r.texto
+    assert [o.titulo for o in r.opciones] == ["Ver posgrados"]
+
+
+@pytest.mark.parametrize("consulta", ["doctorados", "¿Tienen doctorado?", "PhD"])
+async def test_doctorados_dice_que_hoy_no_se_ofrecen(consulta):
+    r, _ = await _responder(elegir("buscar_programas", consulta=consulta, tipo="maestria"), RepoProgramas(EDUCACION))
+    assert r.texto.startswith("FLACSO Uruguay actualmente no ofrece doctorados.")
+    assert [o.titulo for o in r.opciones] == ["Ver posgrados"]
+
+
+async def test_doctorado_con_tema_ofrece_los_posgrados_del_tema_sin_seminarios():
+    r, _ = await _responder(elegir("buscar_programas", consulta="doctorado en educación"), RepoProgramas(EDUCACION))
+    assert r.texto.startswith("FLACSO Uruguay actualmente no ofrece doctorados.")
+    assert [o.titulo for o in r.opciones] == ["Maestría en Educación, Sociedad y Política"]
+
+
+@pytest.mark.parametrize("consulta", ["título de grado", "requisitos de grado"])
+async def test_el_titulo_de_grado_como_requisito_no_dispara_la_respuesta(consulta):
+    r, _ = await _responder(elegir("buscar_programas", consulta=consulta), RepoProgramas(EDUCACION))
+    assert not r.texto.startswith("FLACSO Uruguay")
+
+
+async def test_seminarios_que_acreditan_para_doctorado_siguen_la_busqueda_normal():
+    r, _ = await _responder(elegir("buscar_programas", consulta="doctorado", tipo="seminario"), RepoProgramas(EDUCACION))
+    assert not r.texto.startswith("FLACSO Uruguay")

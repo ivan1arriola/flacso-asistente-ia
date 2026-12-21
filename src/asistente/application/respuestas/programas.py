@@ -17,7 +17,7 @@ from asistente.application.use_cases.programas import (
     ObtenerPrograma,
     ResolverPrograma,
 )
-from asistente.domain.busqueda import palabras_clave
+from asistente.domain.busqueda import PALABRAS_DE_NIVEL, nivel_no_ofrecido, palabras_clave
 from asistente.domain.conversacion import BusquedaRealizada, ProgramaConsultado
 from asistente.domain.programas import Categoria, ResumenPrograma
 
@@ -40,7 +40,10 @@ class PlantillaBuscarProgramas(Plantilla):
     class Params(BaseModel):
         consulta: str = Field(
             default="",
-            description="Tema, sigla o palabras del nombre. Vacío para el catálogo general o si solo pide un tipo.",
+            description=(
+                "Tema, sigla o palabras del nombre. Vacío para el catálogo general o si solo pide un tipo. "
+                "Si pide licenciaturas, carreras de grado o doctorados, incluí esa palabra."
+            ),
         )
         tipo: Tipo = "cualquiera"
         modalidad: Literal['cualquiera', 'virtual', 'presencial'] = Field(
@@ -55,6 +58,8 @@ class PlantillaBuscarProgramas(Plantilla):
         self._correo = correo
 
     async def ejecutar(self, params: Params, ctx: Contexto) -> Salida:
+        if params.tipo != "seminario" and (nivel := nivel_no_ofrecido(params.consulta)):
+            return vistas.nivel_no_ofrecido(nivel, await self._relacionados(params.consulta))
         consulta = params.consulta if palabras_clave(params.consulta) - PALABRAS_DE_CATALOGO else ""
         tipo = a_tipo(params.tipo)
         resultado = await self._buscar.coincidencias(consulta, tipo=tipo)
@@ -87,6 +92,14 @@ class PlantillaBuscarProgramas(Plantilla):
         if params.modalidad != "cualquiera":
             intro = vistas.intro_de_modalidad(params.modalidad)
         return vistas.lista_de_programas(encontrados, intro)
+
+    async def _relacionados(self, consulta: str) -> tuple[ResumenPrograma, ...]:
+        """Posgrados (sin seminarios) del tema que acompaña al nivel: «doctorado en educación» → educación."""
+        tema = palabras_clave(consulta) - PALABRAS_DE_CATALOGO - PALABRAS_DE_NIVEL
+        if not tema:
+            return ()
+        resultado = await self._buscar.coincidencias(" ".join(sorted(tema)))
+        return tuple(p for p in resultado.programas if p.categoria is not Categoria.SEMINARIO)
 
     async def _seminarios_abiertos(self, programas: list[ResumenPrograma], ctx: Contexto) -> dict[str, int]:
         """Cuántos seminarios tienen la inscripción abierta, para el botón; vacío si no hay o no se puede saber."""

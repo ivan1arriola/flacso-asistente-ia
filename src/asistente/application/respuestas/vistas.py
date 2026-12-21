@@ -188,6 +188,25 @@ def lista_de_programas(programas: list[ResumenPrograma] | tuple[ResumenPrograma,
     )
 
 
+_TEXTO_NIVEL = {
+    "grado": "FLACSO Uruguay ofrece solo posgrados: maestrías, especializaciones, diplomas, diplomados y "
+             "seminarios. No dictamos licenciaturas ni otras carreras de grado.",
+    "doctorado": "FLACSO Uruguay actualmente no ofrece doctorados. Sí ofrecemos maestrías, especializaciones, "
+                 "diplomas, diplomados y seminarios.",
+}
+
+
+def nivel_no_ofrecido(nivel: str, relacionados: tuple[ResumenPrograma, ...]) -> Salida:
+    """Pidió licenciaturas o doctorados: se dice que no hay y se ofrecen los posgrados (o los del mismo tema)."""
+    if relacionados:
+        texto = f"{_TEXTO_NIVEL[nivel]} Estos posgrados tratan el tema que busca:"
+        opciones = tuple(opcion_programa(p, singular(p.tipo)) for p in relacionados[:3])
+    else:
+        texto = f"{_TEXTO_NIVEL[nivel]} ¿Quiere ver los posgrados disponibles?"
+        opciones = (MENU_INICIAL[0],)
+    return Salida(texto, opciones, (BusquedaRealizada(len(relacionados)),))
+
+
 def sin_coincidencias(
     consulta: str, parciales: tuple[ResumenPrograma, ...], correo: str, *, modalidad: str | None = None,
 ) -> Salida:
