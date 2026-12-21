@@ -16,6 +16,23 @@ def _palabras(texto: str) -> set[str]:
     return {p[:-1] if len(p) > 3 and p.endswith("s") else p for p in palabras}
 
 
+# FLACSO Uruguay solo dicta posgrados, y hoy ningún doctorado.
+_DOCTORADO = _palabras("doctorado doctorados phd")
+_GRADO = _palabras("licenciatura licenciaturas tecnicatura tecnicaturas")
+_CONTEXTO_GRADO = _palabras("carrera carreras estudio estudios curso cursos")  # «título de grado» es un requisito
+PALABRAS_DE_NIVEL = _DOCTORADO | _GRADO | {"grado"}
+
+
+def nivel_no_ofrecido(texto: str) -> str | None:
+    """«doctorado» o «grado» si se pide un nivel que FLACSO Uruguay no ofrece; None si no."""
+    palabras = _palabras(texto)
+    if palabras & _DOCTORADO:
+        return "doctorado"
+    if palabras & _GRADO or "grado" in palabras and palabras & _CONTEXTO_GRADO:
+        return "grado"
+    return None
+
+
 def cantidad_palabras(texto: str) -> int:
     return len(_palabras(texto))
 
