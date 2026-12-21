@@ -10,6 +10,7 @@ import httpx
 
 from asistente.infrastructure.meta.errores import ErrorMeta, codigo_de
 from asistente.infrastructure.meta.models import MetaCuenta, PublicacionMeta, ResultadoEnvio
+from asistente.infrastructure.meta.permisos import Permisos, de_debug_token
 from asistente.infrastructure.meta.publicaciones import codigo_de_publicacion
 from asistente.interfaces.presentacion import (
     Mensaje,
@@ -156,6 +157,28 @@ class MetaClient:
         except Exception:
             return "error_transporte"
         return "" if respuesta.is_success else codigo_de(respuesta)
+
+    async def permisos(self) -> Permisos | None:
+        """Permisos del token según Meta (`debug_token` del propio token). None si el canal no permite consultarlos."""
+        if self.cuenta.channel != "messenger":
+            return None  # graph.instagram.com no tiene debug_token
+        token = self.cuenta.access_token
+        try:
+            respuesta = await self._http.get(
+                f"{self._base()}/debug_token", params=self._params({"input_token": token}),
+                headers={"Authorization": f"Bearer {token}"}, follow_redirects=False, timeout=5.0,
+            )
+        except httpx.TimeoutException:
+            return Permisos(codigo="timeout")
+        except Exception:
+            return Permisos(codigo="error_transporte")
+        if not respuesta.is_success:
+            return Permisos(codigo=codigo_de(respuesta))
+        try:
+            datos = respuesta.json()
+        except ValueError:
+            return Permisos(codigo="respuesta_invalida")
+        return de_debug_token(datos if isinstance(datos, dict) else {})
 
     # Si Meta rechaza algún campo (400), se reintenta con menos: lo mínimo es el ID y el enlace.
     _CAMPOS_PUBLICACION = (
